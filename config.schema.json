@@ -43,8 +43,8 @@
         "enabled": { "type": "boolean", "default": true },
         "zhInject": {
           "type": "boolean",
-          "default": true,
-          "description": "Enable built-in dynamic Chinese localization for Antigravity 2.x client UI."
+          "default": false,
+          "description": "Enable built-in dynamic Chinese localization for Antigravity 2.x client UI (auto-enabled on first run under Chinese system locales)."
         },
         "zhScriptPath": {
           "type": "string",
@@ -75,7 +75,12 @@
         "notifyOnError": { "type": "boolean", "default": true },
         "notifyMinDurationSec": { "type": "integer", "minimum": 0, "default": 60 },
         "notifyOnStuckSec": { "type": "integer", "minimum": 10, "default": 45 },
-        "notifyLowQuota": { "type": "boolean", "default": true }
+        "notifyLowQuota": { "type": "boolean", "default": true },
+        "notifyQuotaRefill": {
+          "type": "boolean",
+          "default": true,
+          "description": "Send a recovery alert when a previously low or exhausted quota pool refills to healthy capacity (>= 80%)."
+        }
       }
     },
     "webhook": {
@@ -121,7 +126,11 @@
       "type": "object",
       "properties": {
         "enabled": { "type": "boolean", "default": false },
-        "cliPath": { "type": "string", "default": "~/.local/bin/colab-safe" },
+        "cliPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional path to an external Colab CLI orchestrator; leave empty to use built-in OAuth only."
+        },
         "pollIntervalSec": { "type": "integer", "minimum": 15, "default": 60 },
         "monthlyAllowance": { "type": "number", "minimum": 1, "default": 2000 },
         "warnActiveMinutes": { "type": "integer", "minimum": 1, "default": 30 },

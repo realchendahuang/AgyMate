@@ -95,30 +95,73 @@ type TurnTool struct {
 
 // TurnDetail represents one LLM turn for the interactive growth curve and per-turn inspector.
 type TurnDetail struct {
-	Turn           int        `json:"turn"`
-	GenIndex       int        `json:"genIndex"`
-	Timestamp      int64      `json:"timestamp"`
-	TimeStr        string     `json:"timeStr,omitempty"`
-	ModelName      string     `json:"modelName,omitempty"`
-	PromptTokens   int64      `json:"promptTokens"`
-	InputTokens    int64      `json:"inputTokens"`
-	CacheTokens    int64      `json:"cacheTokens"`
-	ContextDelta   int64      `json:"contextDelta"`
-	OutputTokens   int64      `json:"outputTokens"`
-	ThinkingTokens int64      `json:"thinkingTokens"`
-	ResponseTokens int64      `json:"responseTokens"`
-	TTFTMs         int64      `json:"ttftMs"`
-	StreamMs       int64      `json:"streamMs"`
-	TotalMs        int64      `json:"totalMs"`
-	TPS            float64    `json:"tps"`
-	StreamTPS      float64    `json:"streamTps"`
-	PrefillTPS     float64    `json:"prefillTps"`
-	CacheHitPct    float64    `json:"cacheHitPct"`
-	CostUSD        float64    `json:"costUsd"`
-	Compacted      bool       `json:"compacted,omitempty"`
-	UserSnippet    string     `json:"userSnippet,omitempty"`
-	AgentSnippet   string     `json:"agentSnippet,omitempty"`
-	Tools          []TurnTool `json:"tools,omitempty"`
+	Turn            int        `json:"turn"`
+	GenIndex        int        `json:"genIndex"`
+	Timestamp       int64      `json:"timestamp"`
+	TimeStr         string     `json:"timeStr,omitempty"`
+	ModelName       string     `json:"modelName,omitempty"`
+	PromptTokens    int64      `json:"promptTokens"`
+	InputTokens     int64      `json:"inputTokens"`
+	CacheTokens     int64      `json:"cacheTokens"`
+	ContextDelta    int64      `json:"contextDelta"`
+	OutputTokens    int64      `json:"outputTokens"`
+	ThinkingTokens  int64      `json:"thinkingTokens"`
+	ResponseTokens  int64      `json:"responseTokens"`
+	TTFTMs          int64      `json:"ttftMs"`
+	StreamMs        int64      `json:"streamMs"`
+	TotalMs         int64      `json:"totalMs"`
+	TPS             float64    `json:"tps"`
+	StreamTPS       float64    `json:"streamTps"`
+	PrefillTPS      float64    `json:"prefillTps"`
+	CacheHitPct     float64    `json:"cacheHitPct"`
+	CostUSD         float64    `json:"costUsd"`
+	Compacted       bool       `json:"compacted,omitempty"`
+	Spike           bool       `json:"spike,omitempty"`
+	CacheBust       bool       `json:"cacheBust,omitempty"`
+	CacheBustReason string     `json:"cacheBustReason,omitempty"`
+	WastedUSD       float64    `json:"wastedUsd,omitempty"`
+	UserSnippet     string     `json:"userSnippet,omitempty"`
+	AgentSnippet    string     `json:"agentSnippet,omitempty"`
+	Tools           []TurnTool `json:"tools,omitempty"`
+}
+
+// ForensicsEvent pinpoints one context spike or prompt-cache bust turn inside a session.
+type ForensicsEvent struct {
+	Turn         int     `json:"turn"`
+	TimeStr      string  `json:"timeStr,omitempty"`
+	Kind         string  `json:"kind"`             // spike | cache_bust
+	Reason       string  `json:"reason,omitempty"` // tool_payload | model_switch | idle_ttl | compaction | prefix_change
+	DeltaTokens  int64   `json:"deltaTokens,omitempty"`
+	PromptTokens int64   `json:"promptTokens,omitempty"`
+	CacheHitPct  float64 `json:"cacheHitPct,omitempty"`
+	WastedUSD    float64 `json:"wastedUsd,omitempty"`
+	ModelName    string  `json:"modelName,omitempty"`
+	TopTool      string  `json:"topTool,omitempty"`
+	TopToolNote  string  `json:"topToolNote,omitempty"`
+}
+
+// ToolTokenStat ranks tools by cumulative token footprint inside one conversation.
+type ToolTokenStat struct {
+	Name        string `json:"name"`
+	Calls       int    `json:"calls"`
+	TotalTokens int64  `json:"totalTokens"`
+	MaxTokens   int64  `json:"maxTokens"`
+	Sample      string `json:"sample,omitempty"`
+}
+
+// ForensicsSummary synthesizes deterministic context-health diagnostics for one conversation.
+type ForensicsSummary struct {
+	HealthGrade        string           `json:"healthGrade"` // healthy | watch | critical
+	TotalTurns         int              `json:"totalTurns"`
+	PeakPromptTokens   int64            `json:"peakPromptTokens"`
+	SpikeCount         int              `json:"spikeCount"`
+	CacheBustCount     int              `json:"cacheBustCount"`
+	EstimatedWastedUSD float64          `json:"estimatedWastedUsd"`
+	CompactRecommended bool             `json:"compactRecommended"`
+	CompactReason      string           `json:"compactReason,omitempty"` // high_usage | cache_drop | long_uncompacted
+	Spikes             []ForensicsEvent `json:"spikes,omitempty"`
+	CacheBusts         []ForensicsEvent `json:"cacheBusts,omitempty"`
+	TopTools           []ToolTokenStat  `json:"topTools,omitempty"`
 }
 
 // CheckpointDetail describes a recorded conversation checkpoint step.
@@ -152,6 +195,19 @@ type ConversationDetail struct {
 	CompactedCount int                `json:"compactedCount"`
 	Turns          []TurnDetail       `json:"turns"`
 	Checkpoints    []CheckpointDetail `json:"checkpoints,omitempty"`
+	Forensics      *ForensicsSummary  `json:"forensics,omitempty"`
+	// Restored is set when the conversation's transcript DB is gone and the
+	// content was rebuilt from the conversations_fts full-text index.
+	Restored       bool            `json:"restored,omitempty"`
+	RestoredChunks []RestoredChunk `json:"restoredChunks,omitempty"`
+}
+
+// RestoredChunk is one full-text index slice of a conversation whose
+// <cascadeId>.db transcript no longer exists on disk.
+type RestoredChunk struct {
+	Index int    `json:"index"`
+	User  string `json:"user,omitempty"`
+	Agent string `json:"agent,omitempty"`
 }
 
 // SummarizeLatestByCascade computes fast speed/compaction summaries per conversation from cached telemetry.
@@ -336,6 +392,75 @@ func (s *Store) BuildHeatmap(instList []instances.Instance, instFilter, mode str
 }
 
 // QueryConversationDetail parses per-turn timing, snippets, tool token bills, and checkpoints for one cascade.
+// restoreTranscriptFromFTS rebuilds a readable transcript from conversations_fts
+// when the per-conversation SQLite transcript has been pruned. Returns nil when
+// the index holds no body text for the cascade.
+func (s *Store) restoreTranscriptFromFTS(instList []instances.Instance, instFilter, cascadeID string) *ConversationDetail {
+	if !uuidRe.MatchString(cascadeID) {
+		return nil
+	}
+	tryInstance := func(inst instances.Instance) (*ConversationDetail, bool) {
+		for _, gdir := range inst.GeminiDirs {
+			sumDB := filepath.Join(gdir, "conversation_summaries.db")
+			if _, err := os.Stat(sumDB); err != nil {
+				continue
+			}
+			con, err := openReadOnlySQLite(sumDB)
+			if err != nil {
+				continue
+			}
+			var title, ws string
+			_ = con.QueryRow(`SELECT title, workspace_uris FROM conversation_summaries WHERE conversation_id = ?`, cascadeID).Scan(&title, &ws)
+			rows, err := con.Query(`SELECT chunk_index, user_body, agent_body FROM conversations_fts WHERE conversation_id = ? AND chunk_index >= 0 ORDER BY chunk_index ASC`, cascadeID)
+			if err != nil {
+				con.Close()
+				continue
+			}
+			detail := ConversationDetail{
+				CascadeID:  cascadeID,
+				InstanceID: inst.ID,
+				Title:      title,
+				Workspace:  cleanWorkspaceURI(ws),
+				Restored:   true,
+			}
+			for rows.Next() {
+				var idx int
+				var user, agent string
+				if rows.Scan(&idx, &user, &agent) == nil && (strings.TrimSpace(user) != "" || strings.TrimSpace(agent) != "") {
+					detail.RestoredChunks = append(detail.RestoredChunks, RestoredChunk{Index: idx, User: user, Agent: agent})
+				}
+			}
+			rows.Close()
+			con.Close()
+			if len(detail.RestoredChunks) > 0 {
+				return &detail, true
+			}
+		}
+		return nil, false
+	}
+
+	for _, inst := range instList {
+		if instFilter != "" && instFilter != "all" && inst.ID != instFilter {
+			continue
+		}
+		if d, ok := tryInstance(inst); ok {
+			return d
+		}
+	}
+	// Fallback: the cascade may belong to a companion slot of the same account.
+	if instFilter != "" && instFilter != "all" {
+		for _, inst := range instList {
+			if inst.ID == instFilter {
+				continue
+			}
+			if d, ok := tryInstance(inst); ok {
+				return d
+			}
+		}
+	}
+	return nil
+}
+
 func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.Instance, instFilter, cascadeID, mode string) ConversationDetail {
 	detail := ConversationDetail{
 		CascadeID: cascadeID,
@@ -397,6 +522,30 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 	}
 	detail.InstanceID = resolvedInst
 	if dbPath == "" {
+		if restored := s.restoreTranscriptFromFTS(instList, instFilter, cascadeID); restored != nil {
+			if detail.Title != "" {
+				restored.Title = detail.Title
+			}
+			if detail.Workspace != "" {
+				restored.Workspace = detail.Workspace
+			}
+			return *restored
+		}
+		// Transcript gone and nothing indexed: still resolve metadata by cascade
+		// across instances so the history title is not lost.
+		if detail.Title == "" {
+			for _, inst := range instList {
+				if instFilter != "" && instFilter != "all" && inst.ID != instFilter {
+					continue
+				}
+				if sm, ok := metas[inst.ID+":"+cascadeID]; ok {
+					detail.InstanceID = inst.ID
+					detail.Title = sm.Title
+					detail.Workspace = sm.Workspace
+					break
+				}
+			}
+		}
 		return detail
 	}
 
@@ -500,6 +649,9 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 
 	var turns []TurnDetail
 	var prevPrompt int64
+	var prevCachePct float64
+	var prevTS int64
+	var prevModel string
 	var tpsSum float64
 	var tpsCount int
 	var totalMS int64
@@ -567,12 +719,44 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 				detail.CompactedCount++
 			}
 		}
-		prevPrompt = prompt
 
 		ttftMs := parseProtoDurationMs(m1.firstBytes(11))
 		streamMs := parseProtoDurationMs(m1.firstBytes(12))
 		sm := computeSpeedMetrics(inp, cache, out, resp, ttftMs, streamMs)
 		cc := ComputeCallCost(modelName, mid, inp, cache, out, think, resp, mode)
+
+		isSpike := false
+		if len(turns) > 0 && !compacted && (delta >= 25_000 || (prevPrompt > 0 && delta >= 15_000 && float64(delta) >= float64(prevPrompt)*0.25)) {
+			isSpike = true
+		}
+
+		isCacheBust := false
+		bustReason := ""
+		var wastedUSD float64
+		if len(turns) > 0 && prompt >= 15_000 && sm.CachePct < 40.0 {
+			if compacted {
+				isCacheBust = true
+				bustReason = "compaction"
+			} else if prevPrompt >= 15_000 && (prevCachePct >= 70.0 || (prevModel != "" && prevModel != modelName)) {
+				isCacheBust = true
+				switch {
+				case prevModel != "" && prevModel != modelName:
+					bustReason = "model_switch"
+				case prevTS > 0 && ts > 0 && ts-prevTS >= 300:
+					bustReason = "idle_ttl"
+				default:
+					bustReason = "prefix_change"
+				}
+				wastedUSD = estimateCacheBustWasteUSD(modelName, mid, inp, cache, mode)
+			}
+		}
+
+		prevPrompt = prompt
+		prevCachePct = sm.CachePct
+		if ts > 0 {
+			prevTS = ts
+		}
+		prevModel = modelName
 
 		detail.TotalInput += inp
 		detail.TotalCache += cache
@@ -606,30 +790,34 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 		}
 
 		turns = append(turns, TurnDetail{
-			Turn:           len(turns) + 1,
-			GenIndex:       gidx,
-			Timestamp:      ts,
-			TimeStr:        timeStr,
-			ModelName:      modelName,
-			PromptTokens:   prompt,
-			InputTokens:    inp,
-			CacheTokens:    cache,
-			ContextDelta:   delta,
-			OutputTokens:   out,
-			ThinkingTokens: think,
-			ResponseTokens: resp,
-			TTFTMs:         ttftMs,
-			StreamMs:       streamMs,
-			TotalMs:        sm.TotalMs,
-			TPS:            sm.TPS,
-			StreamTPS:      sm.StreamTPS,
-			PrefillTPS:     sm.PrefillTPS,
-			CacheHitPct:    sm.CachePct,
-			CostUSD:        cc.TotalUSD,
-			Compacted:      compacted,
-			UserSnippet:    userByGen[gidx],
-			AgentSnippet:   agentByGen[gidx],
-			Tools:          toolsByGen[gidx],
+			Turn:            len(turns) + 1,
+			GenIndex:        gidx,
+			Timestamp:       ts,
+			TimeStr:         timeStr,
+			ModelName:       modelName,
+			PromptTokens:    prompt,
+			InputTokens:     inp,
+			CacheTokens:     cache,
+			ContextDelta:    delta,
+			OutputTokens:    out,
+			ThinkingTokens:  think,
+			ResponseTokens:  resp,
+			TTFTMs:          ttftMs,
+			StreamMs:        streamMs,
+			TotalMs:         sm.TotalMs,
+			TPS:             sm.TPS,
+			StreamTPS:       sm.StreamTPS,
+			PrefillTPS:      sm.PrefillTPS,
+			CacheHitPct:     sm.CachePct,
+			CostUSD:         cc.TotalUSD,
+			Compacted:       compacted,
+			Spike:           isSpike,
+			CacheBust:       isCacheBust,
+			CacheBustReason: bustReason,
+			WastedUSD:       wastedUSD,
+			UserSnippet:     userByGen[gidx],
+			AgentSnippet:    agentByGen[gidx],
+			Tools:           toolsByGen[gidx],
 		})
 	}
 	_ = totalMS
@@ -640,11 +828,146 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 	if promptDen := detail.TotalInput + detail.TotalCache; promptDen > 0 {
 		detail.CacheHitPct = round1(float64(detail.TotalCache) * 100.0 / float64(promptDen))
 	}
+	if len(turns) > 0 {
+		detail.Forensics = buildForensicsSummary(turns, detail.CacheHitPct)
+	}
 	if len(turns) > 60 {
 		turns = turns[len(turns)-60:]
 	}
 	detail.Turns = turns
 	return detail
+}
+
+func buildForensicsSummary(turns []TurnDetail, overallCachePct float64) *ForensicsSummary {
+	if len(turns) == 0 {
+		return nil
+	}
+	fs := &ForensicsSummary{
+		HealthGrade: "healthy",
+		TotalTurns:  len(turns),
+	}
+	toolAgg := make(map[string]*ToolTokenStat)
+	turnsSinceCompact := 0
+	var nonCompactBusts int
+
+	for _, t := range turns {
+		if t.PromptTokens > fs.PeakPromptTokens {
+			fs.PeakPromptTokens = t.PromptTokens
+		}
+		if t.Compacted {
+			turnsSinceCompact = 0
+		} else {
+			turnsSinceCompact++
+		}
+
+		var topToolName, topToolNote string
+		var topToolTok int64
+		for _, tl := range t.Tools {
+			if tl.Tokens >= topToolTok {
+				topToolTok = tl.Tokens
+				topToolName = tl.Name
+				topToolNote = tl.Summary
+			}
+			st := toolAgg[tl.Name]
+			if st == nil {
+				st = &ToolTokenStat{Name: tl.Name}
+				toolAgg[tl.Name] = st
+			}
+			st.Calls++
+			st.TotalTokens += tl.Tokens
+			if tl.Tokens > st.MaxTokens {
+				st.MaxTokens = tl.Tokens
+				if tl.Summary != "" {
+					st.Sample = tl.Summary
+				}
+			} else if st.Sample == "" && tl.Summary != "" {
+				st.Sample = tl.Summary
+			}
+		}
+
+		if t.Spike {
+			fs.SpikeCount++
+			reason := "context_growth"
+			if topToolName != "" {
+				reason = "tool_payload"
+			}
+			fs.Spikes = append(fs.Spikes, ForensicsEvent{
+				Turn:         t.Turn,
+				TimeStr:      t.TimeStr,
+				Kind:         "spike",
+				Reason:       reason,
+				DeltaTokens:  t.ContextDelta,
+				PromptTokens: t.PromptTokens,
+				ModelName:    t.ModelName,
+				TopTool:      topToolName,
+				TopToolNote:  topToolNote,
+			})
+		}
+
+		if t.CacheBust {
+			if t.CacheBustReason != "compaction" {
+				nonCompactBusts++
+				fs.CacheBustCount++
+				fs.EstimatedWastedUSD += t.WastedUSD
+			}
+			fs.CacheBusts = append(fs.CacheBusts, ForensicsEvent{
+				Turn:         t.Turn,
+				TimeStr:      t.TimeStr,
+				Kind:         "cache_bust",
+				Reason:       t.CacheBustReason,
+				PromptTokens: t.PromptTokens,
+				CacheHitPct:  t.CacheHitPct,
+				WastedUSD:    t.WastedUSD,
+				ModelName:    t.ModelName,
+			})
+		}
+	}
+
+	tools := make([]ToolTokenStat, 0, len(toolAgg))
+	for _, st := range toolAgg {
+		tools = append(tools, *st)
+	}
+	sort.Slice(tools, func(i, j int) bool {
+		if tools[i].TotalTokens == tools[j].TotalTokens {
+			return tools[i].Calls > tools[j].Calls
+		}
+		return tools[i].TotalTokens > tools[j].TotalTokens
+	})
+	if len(tools) > 8 {
+		tools = tools[:8]
+	}
+	fs.TopTools = tools
+
+	last := turns[len(turns)-1]
+	recentBust := false
+	for i := maxInt(0, len(turns)-2); i < len(turns); i++ {
+		if turns[i].CacheBust && turns[i].CacheBustReason != "compaction" && turns[i].PromptTokens >= 40_000 {
+			recentBust = true
+			break
+		}
+	}
+	switch {
+	case last.PromptTokens >= 120_000 && !last.Compacted:
+		fs.CompactRecommended = true
+		fs.CompactReason = "high_usage"
+	case recentBust:
+		fs.CompactRecommended = true
+		fs.CompactReason = "cache_drop"
+	case turnsSinceCompact >= 20 && last.PromptTokens >= 80_000:
+		fs.CompactRecommended = true
+		fs.CompactReason = "long_uncompacted"
+	}
+
+	switch {
+	case nonCompactBusts >= 2 || fs.EstimatedWastedUSD >= 0.50 || (len(turns) >= 12 && overallCachePct < 55.0 && fs.PeakPromptTokens >= 40_000):
+		fs.HealthGrade = "critical"
+	case nonCompactBusts >= 1 || fs.SpikeCount >= 2 || fs.PeakPromptTokens >= 120_000:
+		fs.HealthGrade = "watch"
+	default:
+		fs.HealthGrade = "healthy"
+	}
+
+	return fs
 }
 
 func parsePositiveInt(s string) (int, bool) {

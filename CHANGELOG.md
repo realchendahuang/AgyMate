@@ -2,6 +2,25 @@
 
 All notable changes to AgyMate are documented in this file.
 
+## [0.6.0] - 2026-11-29
+
+### Fixed
+- **Antigravity 2.36 Isolated-Instance Account Leak (`main` account bleeding into sandboxes)**: Antigravity 2.36 replaced the `SSH_CONNECTION`-based keychain bypass with an active `authstore.keychainAvailable` probe, so an isolated profile that symlinked the host `Library/Keychains` silently authenticated as the main account. `healHomeSymlinks` no longer creates that link and now removes it from existing sandboxes (reported via `symlinksRemoved`); verified on-device that the sandbox falls back to its own `jetski-standalone-oauth-token` once the link is gone. No tokens are deleted or rotated by the repair.
+- **Silent Account Overwrite in Hub**: When a sandbox's live RPC email disagreed with its own OAuth token, the poll loop rewrote the instance (and `state.json`) to the foreign account, merging isolated profiles into the main account row. The sandbox token is now authoritative: the instance keeps its own identity, the mismatch is surfaced via `accountMismatch`, and the leaked account's plan/quota/context is never attributed to the sandbox or used for quota alerts and refill bookkeeping.
+- **Keychain-Leak Diagnostics**: `agymate doctor` and `profile list` now report sandboxes that still share the host keychain (`hostKeychainLinked`), and isolated profiles expose `sandboxAccount` / `accountMismatch` in `/api/overview` instead of failing silently.
+
+### Added
+- **`agymate export` Conversation Export**: Read-only Markdown export of local sessions in `digest` / `full` / `handoff` modes, with `--redact` masking home directories, email addresses, bearer tokens, API keys, Telegram bot tokens, and PEM private keys. Also available as `GET /api/conversation/export`.
+- **Workspace-Scoped Telemetry & Search**: `agymate search --workspace` and `QueryTelemetryFiltered` / `SearchConversationsFiltered` let the CLI, Web UI, and HUD scope token billing and conversation hits to a single project workspace.
+- **Quota Refill Recovery Alerts**: New `telegram.notifyQuotaRefill` (default on) sends a bilingual alert when a previously low or exhausted quota pool recovers to >= 80%, deduplicated per reset window via `state.quotaRefillSent`.
+- **Forensics Summary & Cache-Bust Waste**: Conversation detail now includes a forensics summary and `estimateCacheBustWasteUSD`, plus a compact context-window hint in the HUD (`buildHUDCompactHint`).
+
+### Changed
+- **Chinese Localization Auto-Detection**: `cdp.zhInject` now defaults to `false` in config/schema and is auto-enabled on first run when the system locale is Chinese (`IsChineseSystemLocale`), instead of being forced on for every user.
+- **Colab CLI Path Optional**: `colab.cliPath` defaults to empty and falls back to the built-in OAuth flow, so an external orchestrator is no longer assumed to exist.
+- **HUD, Dashboard & MCP App Refresh**: Updated `internal/cdp/hud.js`, the Notion-Tatami dashboard (`frontend/`), the native MCP App (`mcpapp-ui/`), and the Magpie plugin page/icon for the new export, workspace, and forensics surfaces.
+- **Sidecar & Config Plumbing**: Reworked `internal/doctor/sidecar.go` registration/repair paths and extended `config.schema.json` for the new notification, Colab, and CDP defaults.
+
 ## [0.5.1] - 2026-11-24
 
 ### Added

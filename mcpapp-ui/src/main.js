@@ -444,7 +444,7 @@ function renderQuotaRings(buckets, ctx, cachedQuota) {
     });
   const items = active.slice(0, 4).map((b) => {
     const pct = Math.max(0, Math.min(100, Number(b.remainingPct || 0)));
-    const exhaustSoon = Boolean(b.exhaustsBeforeReset && b.hoursUntilEmpty > 0);
+    const exhaustSoon = Boolean(b.exhaustsBeforeReset && b.hoursUntilEmpty > 0 && (pct <= 50 || b.hoursUntilEmpty <= 6));
     const tone = pct <= 15 ? "danger" : (pct <= 35 || exhaustSoon) ? "warn" : "";
     const resetLong = fmtResetLeft(b.resetUnix);
     const resetShort = fmtResetShort(b.resetUnix);
@@ -797,10 +797,14 @@ function render() {
     <header class="topbar">
       <div class="brand-row">
         <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <rect x="3.25" y="3.25" width="17.5" height="17.5" rx="4" stroke="currentColor" stroke-width="1.75"/>
-          <path d="M3.5 9.25H20.5M10.25 9.25V20.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-          <rect x="6" y="12.25" width="2" height="2" rx="0.6" fill="currentColor"/>
-          <path d="M13.25 13.25H17.5M13.25 16.5H16.25" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+          <g stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+            <line x1="12" y1="2.5" x2="12" y2="7.5"/>
+            <line x1="12" y1="16.5" x2="12" y2="21.5"/>
+            <line x1="3.8" y1="7.2" x2="8.1" y2="9.7"/>
+            <line x1="15.9" y1="14.3" x2="20.2" y2="16.8"/>
+            <line x1="20.2" y1="7.2" x2="15.9" y2="9.7"/>
+            <line x1="8.1" y1="14.3" x2="3.8" y2="16.8"/>
+          </g>
         </svg>
         <span class="brand-title">AgyMate</span>
         ${srcBadge}

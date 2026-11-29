@@ -1,26 +1,28 @@
 # AgyMate
 
-**Local telemetry hub, quota monitor, read-only SQLite billing analyzer, isolated multi-profile manager, and native MCP App companion for Antigravity.**
+**Local cockpit & flight recorder for Antigravity — real-time quota monitor, context forensics, per-project read-only SQLite billing, Markdown/handoff exporter, shareable usage recap cards, isolated multi-profile manager, and native MCP App.**
 
 English | [简体中文](README_ZH.md)
 
-> **Community Disclaimer:** AgyMate is an independent, unofficial open-source companion tool. It reads local Antigravity SQLite databases in strictly read-only mode (`mode=ro&query_only=1`) and talks only to local loopback interfaces (`127.0.0.1`). It does not modify official client binaries and collects zero remote telemetry.
+> **Community Disclaimer:** AgyMate is an independent, unofficial open-source companion tool. It reads local Antigravity SQLite databases in strictly read-only mode (`mode=ro&query_only=1`) and talks only to local loopback interfaces (`127.0.0.1`). It does not modify official client binaries, never proxies/intercepts accounts, and collects zero remote telemetry.
 
 ---
 
 ## Highlights
 
-- **Per-Account Multi-Instance Overview** — Automatically discovers official `Antigravity`, optional `Antigravity IDE`, isolated profiles (`~/.antigravity-profiles/<name>`), and ad-hoc `--user-data-dir` processes. Groups multiple slots signed into the same Google account under one card with offline quota snapshot persistence.
-- **Real-Time Quota, Reset Countdown & Runway Alerts** — Polls active local Language Server Connect-RPC daemons for 5-hour / weekly quota buckets, per-model remaining percentages, hourly burn-rate runway estimates, and live context-window breakdowns.
-- **Read-Only SQLite Token Billing & Subscription ROI** — Scans local conversation WAL databases in read-only mode (`today`, `yesterday`, `last_5h`, `last_7d`, `this_month`, `all`) to estimate equivalent API cost (USD / CNY), prompt-cache savings, and Pro (`$20`) / Ultra (`$200`) subscription ROI. Supports custom model rates via `~/.config/agymate/pricing.json`.
+- **Zero-Friction Single-Account First Run (Plus Optional Multi-Profile Isolation)** — Works out of the box for single-account Antigravity users with locale-aware defaults, clean EN/ZH switching, and URL `#hash` deep-linking (`#overview`, `#telemetry`, `#sessions`, `#doctor`, `#storage`, `#settings`). Power users can also provision, heal, launch, stop, and delete isolated sandboxes (`agymate profile ...`) while official `main` and `ide` slots stay strictly read-only.
+- **Context Forensics & Real-Time `/compact` Advisor** — Inspects per-turn context growth directly from local SQLite WAL files to flag **Context Spikes**, **Prompt-Cache Busts** (`model_switch`, `idle_ttl`, `compaction`, `prefix_change`), **estimated cache-miss waste**, and **top context-heavy tools**, with live `/compact` guidance inside both the Web Console and floating Window HUD.
+- **Per-Project SQLite Billing, Subagent Rollup & Subscription ROI** — Aggregates equivalent API cost (USD / CNY), prompt-cache savings, and Pro (`$20`) / Ultra (`$200`) ROI by **Project Workspace** (automatically rolling up child subagent calls into the parent workspace), model, and account across `today`, `yesterday`, `last_5h`, `last_7d`, `this_month`, and `all`. Supports custom model rates via `~/.config/agymate/pricing.json`.
+- **Dual-Engine Export, Session Handoff & Shareable Usage Recap Cards** —
+  - Export any local session (including pruned sessions restored read-only from FTS) as clean **Digest** or **Full** Markdown (`agymate export` or Web UI), or copy a structured **Handoff Prompt** (`--mode handoff`) to resume work cleanly in a new chat or alternate account without session amnesia;
+  - Generate local **Claude-editorial SVG / PNG Usage Recap Cards** (Warm Light & App Dark) right from the Billing tab;
+  - Explicit **privacy redaction toggle** (`--redact` / checkbox) lets you choose whether to mask home paths, emails, API keys/tokens, and project names.
+- **Real-Time Quota, Runway Alerts & Refill Recovery Notifications** — Polls local Language Server Connect-RPC daemons for 5-hour / weekly quota buckets, hourly burn-rate runway, and live context-window breakdowns. Merges only the `"agymate"` key into `~/.gemini/config/hooks.json` and dispatches completion, error, approval-wait, **low-quota**, and **quota-refill recovery** alerts via **Telegram** and/or **Webhooks** (Slack, Discord, Feishu/Lark, DingTalk, WeCom, Bark, or HMAC-signed JSON).
 - **Multi-Surface Native Experience**
   - **Antigravity Native Plugin & MCP App (v2.34+)** — Sidebar (`Plugins > AgyMate`), auxiliary pane (`+ > AgyMate`), and inline conversation cards (`agymate_hub`), with graceful text fallback in CLI/IDE.
-  - **Standalone Web Dashboard** — `http://127.0.0.1:3778` (no heavy Electron/WebView wrapper), supporting instant Chinese / English switching.
-  - **Built-In Antigravity Chinese UI Localization & Floating Window HUD** — Embeds a dynamic Antigravity 2.x Chinese localization engine (`zh_inject.js`, with optional external script override) plus a draggable top-right Shadow-DOM status capsule. Isolated profiles enable CDP automatically; for Antigravity `2.33+` official clients, launch with `agymate launch` (or macOS `agymate launch --install-app` → `Antigravity (AgyMate).app`) without modifying the official app bundle.
-  - **Antigravity Sidecar & Magpie Page Plugin** — Narrow-pane adaptive Sidecar (`AUX_PANE`) and optional [Magpie](https://github.com/yetone/magpie) theme-synced integration.
-- **Safe Isolated Multi-Account Profiles** — Provision, heal, launch, stop, and delete isolated Antigravity sandboxes (`agymate profile ...`) with strict read-only protection on official `main` and `ide` slots.
-- **Multi-Account Google Colab Compute Pool** — Built-in PKCE OAuth2 binding (`agymate colab login`), CCU balance & hourly burn tracking, eligible GPU/TPU discovery, and one-click orphan VM teardown (`agymate colab nuke`).
-- **Non-Destructive Hooks & Flexible Notifications** — Merges only the `"agymate"` key into `~/.gemini/config/hooks.json` (never touching existing third-party hooks or permission dialogs) and dispatches completion, error, approval-wait, and low-quota alerts via **Telegram** and/or **Webhooks** (auto-detects Slack, Discord, Feishu/Lark, DingTalk, WeCom, Bark, or generic signed JSON).
+  - **Standalone Web Dashboard** — `http://127.0.0.1:3778` (no Electron/WebView wrapper), featuring Warm Parchment / App Dark design and `⌘K` Quick Find.
+  - **Floating Window HUD & Optional Chinese UI Localization** — Draggable Shadow-DOM status capsule plus a built-in Antigravity 2.x Chinese localization engine (auto-enabled on first run under Chinese system locales; toggle anytime via `agymate zh on|off`). Launch official Antigravity `2.33+` with `agymate launch` (or `agymate launch --install-app`) without modifying the app bundle.
+  - **Optional Multi-Account Google Colab Compute Pool** — Built-in PKCE OAuth2 binding (`agymate colab login`), CCU balance & hourly burn tracking, and one-click orphan VM teardown (`agymate colab nuke`).
 
 ---
 
@@ -120,11 +122,12 @@ agymate config path | show | set <key> <val> | reset --yes
 agymate service status | install | restart | uninstall
 agymate serve [--addr 127.0.0.1:3778]
 
-# Status, quota & billing
+# Status, quota, billing, search & export
 agymate status [--json]
 agymate quota [--json]
 agymate tokens --preset last_7d [--mode std|promo|nc_std|nc_promo] [--csv | --json]
-agymate search "<keyword>" [--limit 25]
+agymate search "<keyword>" [--workspace <path>] [--limit 25]
+agymate export [cascade-id|latest] [--mode digest|full|handoff] [--redact] [--out recap.md]
 
 # Multi-profile isolation (main and ide are strictly read-only)
 agymate profile list

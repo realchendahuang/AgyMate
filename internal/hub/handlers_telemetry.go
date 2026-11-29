@@ -30,9 +30,13 @@ func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 	if instFilter == "" {
 		instFilter = "all"
 	}
+	wsFilter := q.Get("workspace")
+	if wsFilter == "" {
+		wsFilter = "all"
+	}
 
 	instList := s.cachedInstancesOrDiscover(cfg)
-	rep := s.store.QueryTelemetry(instList, preset, mode, instFilter, s.effectiveMonthlySubUSD(cfg))
+	rep := s.store.QueryTelemetryFiltered(instList, preset, mode, instFilter, wsFilter, s.effectiveMonthlySubUSD(cfg))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"report":  rep,
 		"pricing": cfg.Pricing,
@@ -54,9 +58,13 @@ func (s *Server) handleTelemetryCSV(w http.ResponseWriter, r *http.Request) {
 	if instFilter == "" {
 		instFilter = "all"
 	}
+	wsFilter := q.Get("workspace")
+	if wsFilter == "" {
+		wsFilter = "all"
+	}
 
 	instList := s.cachedInstancesOrDiscover(cfg)
-	rep := s.store.QueryTelemetry(instList, preset, mode, instFilter, s.effectiveMonthlySubUSD(cfg))
+	rep := s.store.QueryTelemetryFiltered(instList, preset, mode, instFilter, wsFilter, s.effectiveMonthlySubUSD(cfg))
 	csvBytes := s.store.ExportCSV(rep)
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="agymate-telemetry-%s.csv"`, sanitizeFilenameToken(preset)))
@@ -68,19 +76,21 @@ func (s *Server) handleTelemetrySaveCSV(w http.ResponseWriter, r *http.Request) 
 	cfg := s.Config()
 	q := r.URL.Query()
 	var req struct {
-		Preset   string `json:"preset"`
-		Mode     string `json:"mode"`
-		Instance string `json:"instance"`
+		Preset    string `json:"preset"`
+		Mode      string `json:"mode"`
+		Instance  string `json:"instance"`
+		Workspace string `json:"workspace"`
 	}
 	_ = decodeOptionalJSON(r, &req)
 
 	preset := firstNonEmpty(req.Preset, q.Get("preset"), "last_7d")
 	mode := firstNonEmpty(req.Mode, q.Get("mode"), cfg.Pricing.Mode)
 	instFilter := firstNonEmpty(req.Instance, q.Get("instance"), "all")
+	wsFilter := firstNonEmpty(req.Workspace, q.Get("workspace"), "all")
 	safePreset := sanitizeFilenameToken(preset)
 
 	instList := s.cachedInstancesOrDiscover(cfg)
-	rep := s.store.QueryTelemetry(instList, preset, mode, instFilter, s.effectiveMonthlySubUSD(cfg))
+	rep := s.store.QueryTelemetryFiltered(instList, preset, mode, instFilter, wsFilter, s.effectiveMonthlySubUSD(cfg))
 	csvBytes := s.store.ExportCSV(rep)
 
 	outDir := os.TempDir()
@@ -144,6 +154,10 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	if instFilter == "" {
 		instFilter = "all"
 	}
+	wsFilter := q.Get("workspace")
+	if wsFilter == "" {
+		wsFilter = "all"
+	}
 	limit := 40
 	if l, err := strconv.Atoi(q.Get("limit")); err == nil && l > 0 && l <= 200 {
 		limit = l
@@ -174,7 +188,7 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	hits := s.store.SearchConversations(r.Context(), instList, query, instFilter, limit)
+	hits := s.store.SearchConversationsFiltered(r.Context(), instList, query, instFilter, wsFilter, limit)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"live":     s.tracker.Snapshot(),
 		"contexts": contexts,
@@ -261,6 +275,63 @@ func (s *Server) handleConversation(w http.ResponseWriter, r *http.Request) {
 		"context":    rpcCtx,
 		"detail":     detail,
 		"pricing":    cfg.Pricing,
+	})
+}
+
+func (s *Server) handleConversationExport(w http.ResponseWriter, r *http.Request) {
+	cfg := s.Config()
+	q := r.URL.Query()
+	instID := strings.TrimSpace(q.Get("instance"))
+	if instID == "" {
+		instID = "all"
+	}
+	cascadeID := strings.TrimSpace(firstNonEmpty(q.Get("cascadeId"), q.Get("id")))
+	mode := telemetry.NormalizeExportMode(q.Get("mode"))
+	pricingMode := firstNonEmpty(q.Get("pricingMode"), cfg.Pricing.Mode)
+	lang := firstNonEmpty(q.Get("lang"), config.EffectiveLanguage(cfg.Language))
+	redactRaw := strings.ToLower(strings.TrimSpace(q.Get("redact")))
+	redact := redactRaw == "1" || redactRaw == "true" || redactRaw == "yes"
+	download := q.Get("download") == "1" || strings.EqualFold(q.Get("format"), "md")
+
+	instList := s.cachedInstancesOrDiscover(cfg)
+	if cascadeID == "" {
+		s.mu.RLock()
+		for _, inst := range instList {
+			if instID != "all" && inst.ID != instID {
+				continue
+			}
+			if snap, ok := s.snapshots[inst.ID]; ok && snap.Context != nil && snap.Context.CascadeID != "" {
+				cascadeID = snap.Context.CascadeID
+				instID = inst.ID
+				break
+			}
+		}
+		s.mu.RUnlock()
+	}
+	if cascadeID == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing cascadeId")
+		return
+	}
+
+	exp, err := s.store.ExportConversation(r.Context(), instList, instID, cascadeID, pricingMode, telemetry.ExportOptions{
+		Mode:   mode,
+		Redact: redact,
+		Lang:   lang,
+	})
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if download {
+		w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, sanitizeFilenameToken(strings.TrimSuffix(exp.Filename, ".md"))+".md"))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(exp.Markdown))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"export": exp,
 	})
 }
 

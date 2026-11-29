@@ -219,6 +219,8 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	// 4. Isolated profile broken symlinks & macOS launcher bundles
 	var brokenProfiles []string
 	var missingApps []string
+	var leakedKeychains []string
+	var accountMismatches []string
 	for _, inst := range profiles {
 		if inst.BrokenSymlinks > 0 {
 			brokenProfiles = append(brokenProfiles, fmt.Sprintf("%s(%d)", inst.ID, inst.BrokenSymlinks))
@@ -226,6 +228,12 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		appStub := filepath.Join(home, "Applications", fmt.Sprintf("Antigravity (%s).app", inst.ID))
 		if _, err := os.Stat(appStub); err != nil {
 			missingApps = append(missingApps, inst.ID)
+		}
+		if inst.HostKeychainLinked {
+			leakedKeychains = append(leakedKeychains, inst.ID)
+		}
+		if inst.AccountMismatch != "" {
+			accountMismatches = append(accountMismatches, fmt.Sprintf("%s(实时:%s / 沙盒:%s)", inst.ID, inst.AccountMismatch, inst.SandboxAccount))
 		}
 	}
 	c4 := CheckResult{
@@ -237,14 +245,15 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	case len(profiles) == 0:
 		c4.Status = "ok"
 		c4.Summary = "暂无隔离实例（单实例模式无需沙盒）"
-	case len(brokenProfiles) == 0 && len(missingApps) == 0:
+	case len(brokenProfiles) == 0 && len(missingApps) == 0 && len(leakedKeychains) == 0:
 		c4.Status = "ok"
 		c4.Summary = fmt.Sprintf("已扫描 %d 个隔离实例，0 个损坏符号链接 / 缺失启动器", len(profiles))
 	default:
 		c4.Status = "warn"
 		c4.Fixable = true
-		c4.Summary = fmt.Sprintf("发现异常（损坏链接: %d，缺失启动器: %d）", len(brokenProfiles), len(missingApps))
-		c4.Detail = fmt.Sprintf("损坏链接: [%s] · 缺失启动器: [%s]", strings.Join(brokenProfiles, ", "), strings.Join(missingApps, ", "))
+		c4.Summary = fmt.Sprintf("发现异常（损坏链接: %d，缺失启动器: %d，共享宿主钥匙串: %d）", len(brokenProfiles), len(missingApps), len(leakedKeychains))
+		c4.Detail = fmt.Sprintf("损坏链接: [%s] · 缺失启动器: [%s] · 共享宿主钥匙串: [%s]",
+			strings.Join(brokenProfiles, ", "), strings.Join(missingApps, ", "), strings.Join(leakedKeychains, ", "))
 	}
 	checks = append(checks, c4)
 

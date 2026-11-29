@@ -55,6 +55,15 @@ type Instance struct {
 	AccessTokenExp    string   `json:"accessTokenExp,omitempty"`
 	HasRefreshToken   bool     `json:"hasRefreshToken"`
 	BrokenSymlinks    int      `json:"brokenSymlinks"`
+	// SandboxAccount is the identity embedded in the sandbox's own OAuth token file.
+	// It is authoritative for isolated profiles: a mismatch with the live RPC email
+	// means Antigravity read the host keychain instead of the sandbox token.
+	SandboxAccount string `json:"sandboxAccount,omitempty"`
+	// AccountMismatch records the live account that differs from SandboxAccount.
+	AccountMismatch string `json:"accountMismatch,omitempty"`
+	// HostKeychainLinked reports that the sandbox still symlinks the host Keychains dir,
+	// which makes Antigravity >= 2.36 ignore the sandbox token.
+	HostKeychainLinked bool `json:"hostKeychainLinked,omitempty"`
 }
 
 type procEntry struct {
@@ -250,27 +259,44 @@ func discoverProfile(profileDir, name, appPath string, procs []procEntry) Instan
 	}
 
 	return Instance{
-		ID:                name,
-		Label:             label,
-		Kind:              KindProfile,
-		ReadOnlyLifecycle: false,
-		AppPath:           appPath,
-		UserDataDir:       dataDir,
-		HomeDir:           homeDir,
-		GeminiDirs:        geminiDirs,
-		PrimaryGeminiDir:  primaryGemini,
-		ProfileDir:        profileDir,
-		Description:       meta.Description,
-		Running:           running,
-		MainPID:           pid,
-		Hub:               hub,
-		CDPPort:           cdpPort,
-		Account:           acc.Email,
-		AuthState:         authState,
-		AccessTokenExp:    acc.TokenExp,
-		HasRefreshToken:   acc.HasRefreshToken,
-		BrokenSymlinks:    countBrokenSymlinks(homeDir),
+		ID:                 name,
+		Label:              label,
+		Kind:               KindProfile,
+		ReadOnlyLifecycle:  false,
+		AppPath:            appPath,
+		UserDataDir:        dataDir,
+		HomeDir:            homeDir,
+		GeminiDirs:         geminiDirs,
+		PrimaryGeminiDir:   primaryGemini,
+		ProfileDir:         profileDir,
+		Description:        meta.Description,
+		Running:            running,
+		MainPID:            pid,
+		Hub:                hub,
+		CDPPort:            cdpPort,
+		Account:            acc.Email,
+		SandboxAccount:     acc.Email,
+		AuthState:          authState,
+		AccessTokenExp:     acc.TokenExp,
+		HasRefreshToken:    acc.HasRefreshToken,
+		BrokenSymlinks:     countBrokenSymlinks(homeDir),
+		HostKeychainLinked: hostKeychainLinked(homeDir),
 	}
+}
+
+// hostKeychainLinked reports whether the sandbox home still symlinks the host Keychains
+// directory. Antigravity >= 2.36 probes the default keychain before falling back to the
+// sandbox token file, so this link leaks the host account into isolated instances.
+func hostKeychainLinked(profileHome string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	link := filepath.Join(profileHome, "Library", "Keychains")
+	linfo, err := os.Lstat(link)
+	if err != nil || linfo.Mode()&os.ModeSymlink == 0 {
+		return false
+	}
+	return true
 }
 
 func classifyAuthState(acc AccountInfo, emptyDefault string) string {

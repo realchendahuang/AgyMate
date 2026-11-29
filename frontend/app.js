@@ -18,8 +18,13 @@
     preset: 'today',
     mode: 'std',
     telInst: 'all',
+    telWs: 'all',
     searchInst: 'all',
+    searchWs: 'all',
     cacheInst: 'all',
+    recapTheme: 'light',
+    recapRedact: true,
+    knownWorkspaces: [],
     cdpPos: 'top-right',
     cfgPriceMode: 'std',
     cfgPriceCur: 'USD',
@@ -29,7 +34,27 @@
     syncMeta: '',
   };
 
+  function activeLocale() {
+    const lang = window.AgyI18n?.getLang ? window.AgyI18n.getLang() : (document.documentElement.lang || 'zh');
+    return String(lang).toLowerCase().startsWith('en') ? 'en-US' : 'zh-CN';
+  }
+
+  function isEnglishUI() {
+    return activeLocale().startsWith('en');
+  }
+
   const SELECT_DEFS = {
+    'tel-ws-filter': {
+      get: () => state.telWs,
+      set: (v) => { state.telWs = v; },
+      options: [
+        { value: 'all', label: '全部项目' },
+      ],
+      onChange: () => {
+        syncHashRoute();
+        loadTelemetry();
+      },
+    },
     'tel-inst-filter': {
       get: () => state.telInst,
       set: (v) => { state.telInst = v; },
@@ -48,6 +73,17 @@
         { value: 'nc_promo', label: '优惠无缓存', desc: '按优惠单价估算未命中缓存成本' },
       ],
       onChange: () => loadTelemetry(),
+    },
+    'session-search-ws': {
+      get: () => state.searchWs,
+      set: (v) => { state.searchWs = v; },
+      options: [
+        { value: 'all', label: '全部项目' },
+      ],
+      onChange: () => {
+        syncHashRoute();
+        loadSessions();
+      },
     },
     'session-search-inst': {
       get: () => state.searchInst,
@@ -969,6 +1005,7 @@
       });
     }
     const allowed = new Set(base.map((o) => o.value));
+    const singleAccountOnly = acctList.length <= 1 && instList.length <= 1;
     ['tel-inst-filter', 'session-search-inst', 'cache-inst-filter'].forEach((id) => {
       const def = SELECT_DEFS[id];
       if (!def) return;
@@ -977,6 +1014,43 @@
         def.set('all');
       }
       syncFieldLabel(id);
+      const btn = $(id);
+      if (btn) btn.hidden = singleAccountOnly;
+    });
+  }
+
+  function syncWorkspaceSelectOptions(byWorkspace) {
+    const list = Array.isArray(byWorkspace) ? byWorkspace : [];
+    const seen = new Set();
+    const merged = [];
+    const pushWS = (ws, name) => {
+      const val = ws || '__unassigned__';
+      if (seen.has(val)) return;
+      seen.add(val);
+      merged.push({
+        value: val,
+        label: val === '__unassigned__' ? '未关联工作区' : (name || ws),
+        desc: val === '__unassigned__' ? '' : ws,
+      });
+    };
+    list.forEach((item) => pushWS(item.workspace, item.name));
+    (state.knownWorkspaces || []).forEach((item) => pushWS(item.workspace, item.name));
+    if (list.length > 0) {
+      state.knownWorkspaces = list.map((w) => ({ workspace: w.workspace, name: w.name }));
+    }
+    const base = [{ value: 'all', label: '全部项目' }, ...merged];
+    const allowed = new Set(base.map((o) => o.value));
+    ['tel-ws-filter', 'session-search-ws'].forEach((id) => {
+      const def = SELECT_DEFS[id];
+      if (!def) return;
+      def.options = base.slice();
+      if (!allowed.has(def.get()) && def.get() !== 'all') {
+        const cur = def.get();
+        def.options.push({ value: cur, label: cur === '__unassigned__' ? '未关联工作区' : cur.split(/[\\/]/).pop() || cur });
+      }
+      syncFieldLabel(id);
+      const btn = $(id);
+      if (btn) btn.hidden = base.length <= 1 && def.get() === 'all';
     });
   }
 
@@ -1179,8 +1253,38 @@
     settings: '设置',
   };
 
+  const VALID_VIEWS = new Set(['overview', 'telemetry', 'sessions', 'doctor', 'storage', 'settings']);
+
+  function parseHashRoute() {
+    const raw = String(location.hash || '').replace(/^#\/?/, '').trim();
+    if (!raw) return null;
+    const qIdx = raw.indexOf('?');
+    const viewPart = (qIdx >= 0 ? raw.slice(0, qIdx) : raw).toLowerCase();
+    if (!VALID_VIEWS.has(viewPart)) return null;
+    const params = qIdx >= 0 ? new URLSearchParams(raw.slice(qIdx + 1)) : new URLSearchParams();
+    return { view: viewPart, workspace: params.get('workspace') || '' };
+  }
+
+  function syncHashRoute() {
+    try {
+      const view = VALID_VIEWS.has(state.view) ? state.view : 'overview';
+      const params = new URLSearchParams();
+      if (view === 'telemetry' && state.telWs && state.telWs !== 'all') {
+        params.set('workspace', state.telWs);
+      } else if (view === 'sessions' && state.searchWs && state.searchWs !== 'all') {
+        params.set('workspace', state.searchWs);
+      }
+      const suffix = params.toString();
+      const target = '#' + view + (suffix ? '?' + suffix : '');
+      if (location.hash !== target) {
+        history.replaceState(null, '', location.pathname + location.search + target);
+      }
+    } catch {}
+  }
+
   // ---- 视图切换 ----
-  function switchView(view) {
+  function switchView(view, opts = {}) {
+    if (!VALID_VIEWS.has(view)) view = 'overview';
     state.view = view;
     hideTip(true);
     closePop();
@@ -1196,6 +1300,7 @@
     document.querySelectorAll('.view-panel').forEach((sec) => {
       sec.hidden = sec.id !== `view-${view}`;
     });
+    if (!opts.fromHash) syncHashRoute();
     requestAnimationFrame(() => syncAllSegs(true));
     if (view === 'telemetry') loadTelemetry();
     if (view === 'sessions') loadSessions();
@@ -1233,7 +1338,7 @@
     }
     syncCurrencyButtons();
 
-    const ts = ov.updatedAt ? new Date(ov.updatedAt * 1000).toLocaleTimeString('zh-CN', { hour12: false }) : '--';
+    const ts = ov.updatedAt ? new Date(ov.updatedAt * 1000).toLocaleTimeString(activeLocale(), { hour12: false }) : '--';
     state.syncMeta = ts;
 
     const accounts = ov.accounts || [];
@@ -1369,7 +1474,7 @@
       const ctx = acct.context;
       const rings = activeBuckets.slice(0, 4).map((b) => {
         const pct = Math.max(0, Math.min(100, b.remainingPct || 0));
-        const exhaustSoon = Boolean(b.exhaustsBeforeReset && b.hoursUntilEmpty > 0);
+        const exhaustSoon = Boolean(b.exhaustsBeforeReset && b.hoursUntilEmpty > 0 && (pct <= 50 || b.hoursUntilEmpty <= 6));
         const tone = pct <= 15 ? 'danger' : (pct <= 35 || exhaustSoon) ? 'warn' : '';
         const reset = fmtResetLeft(b.resetUnix);
         const resetShort = fmtResetShort(b.resetUnix);
@@ -1501,7 +1606,7 @@
       const hasOrphan = orphanCount > 0;
       const email = ca.account || '';
 
-      const checkedTime = ca.checkedAt ? new Date(ca.checkedAt * 1000).toLocaleTimeString('zh-CN', { hour12: false }) : '--';
+      const checkedTime = ca.checkedAt ? new Date(ca.checkedAt * 1000).toLocaleTimeString(activeLocale(), { hour12: false }) : '--';
       const subMsg = ca.ok ? `${checkedTime} · 运行 ${activeCount} 台` : (ca.lastError || '需重新授权');
 
       let statusBadge = `<span class="badge pill ok" data-tip="${esc(subMsg)}"><i class="b-dot"></i>空闲</span>`;
@@ -1605,6 +1710,7 @@
         preset: state.preset,
         mode: state.mode,
         instance: state.telInst,
+        workspace: state.telWs || 'all',
       }).toString();
       const [res, hm] = await Promise.all([
         api('/api/telemetry?' + qsStr),
@@ -1620,11 +1726,49 @@
     }
   }
 
+  function renderTelemetryHealthStrip(sum) {
+    const el = $('tel-health-strip');
+    if (!el) return;
+    if (!sum || !sum.calls) {
+      el.hidden = true;
+      return;
+    }
+    const busts = Number(sum.cacheBustCount || 0);
+    const compacted = Number(sum.compactedTurns || 0);
+    const wasted = Number(sum.estimatedWastedUsd || 0);
+    const cacheRate = Number(sum.cacheHitRate || 0);
+    let tone = 'tone-healthy';
+    let lead = `缓存健康 · 命中率 ${cacheRate.toFixed(1)}%`;
+    if (busts >= 3 || wasted >= 0.5) {
+      tone = 'tone-critical';
+      lead = `检测到 ${busts} 次缓存断崖 · 估算多花 ${fmtMoney(wasted)}`;
+    } else if (busts > 0 || (sum.calls >= 8 && cacheRate < 55)) {
+      tone = 'tone-watch';
+      lead = busts > 0
+        ? `检测到 ${busts} 次缓存断崖${wasted >= 0.01 ? ` · 估算多花 ${fmtMoney(wasted)}` : ''}`
+        : `当前缓存命中率偏低（${cacheRate.toFixed(1)}%）`;
+    }
+    const meta = [
+      compacted > 0 ? `上下文压缩 ${compacted} 次` : '',
+      sum.savedByCacheUsd > 0 ? `缓存累计省下 ${fmtMoney(sum.savedByCacheUsd)}` : '',
+    ].filter(Boolean).join(' · ');
+    el.className = `forensics-banner ${tone}`;
+    el.innerHTML = `
+      <div class="forensics-banner-main">
+        <strong>${esc(lead)}</strong>
+        ${meta ? `<span>${esc(meta)}</span>` : ''}
+      </div>
+      <span class="mono" style="font-size:11.5px;color:var(--claude-ink-muted)">点击任意调用或会话查看法医详情</span>
+    `;
+    el.hidden = false;
+  }
+
   function renderTelemetry() {
     const data = state.telemetry;
     if (!data || !data.report) return;
     const rep = data.report;
     const sum = rep.summary || {};
+    syncWorkspaceSelectOptions(rep.byWorkspace || []);
 
     const pLabel = localizePresetLabel(rep.presetLabel, state.preset);
     const gLabel = localizeGranularity(rep.granularity);
@@ -1658,8 +1802,52 @@
       </div>
     `;
 
+    renderTelemetryHealthStrip(sum);
     renderTrendSVG(rep.trend || []);
     renderHeatmapCard(state.heatmap);
+
+    const wsList = rep.byWorkspace || [];
+    const wsSec = $('tel-projects-section');
+    const wsActs = $('tel-ws-head-acts');
+    if (wsSec) {
+      if (wsList.length > 0) {
+        wsSec.hidden = false;
+        if (wsActs) {
+          wsActs.innerHTML = state.telWs !== 'all'
+            ? `<button type="button" class="text ghost" data-ws-clear="1">查看全部项目</button>`
+            : '';
+        }
+        const maxWsUsd = Math.max(0.0001, ...wsList.map((w) => w.totalUsd || 0));
+        $('tel-ws-list').innerHTML = wsList.map((w) => {
+          const val = w.workspace || '__unassigned__';
+          const isActive = state.telWs === val;
+          const sharePct = Math.max(2, Math.round(((w.totalUsd || 0) / maxWsUsd) * 100));
+          const dispName = val === '__unassigned__' ? '未关联工作区' : (w.name || w.workspace);
+          const subParts = [
+            `${w.sessions || 0} 会话`,
+            w.subagentCalls ? `含子代理 ${w.subagentCalls} 次` : '',
+            `缓存 ${(w.cacheRate || 0).toFixed(0)}%`,
+            w.topModel || '',
+          ].filter(Boolean).join(' · ');
+          const wTip = [w.workspace || '未关联工作区', `${w.calls || 0} 次调用`, `已省 ${fmtMoney(w.savedUsd)}`].join(' · ');
+          return `
+            <div class="row stat clickable${isActive ? ' is-active' : ''}" data-ws-filter="${esc(val)}" data-tip-title="${esc(dispName)}" data-tip="${esc(wTip)}">
+              <div class="who">
+                <div class="name">${esc(dispName)}</div>
+                <div class="ws-meta">${esc(subParts)}</div>
+              </div>
+              <div class="share"><i style="width:${sharePct}%"></i></div>
+              <div class="num"><b>${fmtTokens(w.totalTokens)}</b></div>
+              <div class="cost">${fmtMoney(w.totalUsd)}</div>
+              <div class="ws-actions">
+                <button type="button" class="text ghost" data-ws-sessions="${esc(val)}">会话</button>
+              </div>
+            </div>`;
+        }).join('');
+      } else {
+        wsSec.hidden = true;
+      }
+    }
 
     const models = rep.byModel || [];
     const maxModelUsd = Math.max(0.0001, ...models.map((m) => m.totalUsd || 0));
@@ -1678,6 +1866,9 @@
     }).join('') : renderEmptyState('暂无模型统计');
 
     const accts = (rep.byAccount && rep.byAccount.length) ? rep.byAccount : (rep.byInstance || []);
+    const instSec = $('tel-inst-section');
+    const singleAcct = (state.overview?.accounts?.length || accts.length) <= 1 && (state.overview?.instances?.length || 0) <= 1;
+    if (instSec) instSec.hidden = singleAcct && accts.length <= 1;
     const maxAcctUsd = Math.max(0.0001, ...accts.map((a) => a.totalUsd || 0));
     $('tel-inst-list').innerHTML = accts.length ? accts.map((a) => {
       const sharePct = Math.max(2, Math.round(((a.totalUsd || 0) / maxAcctUsd) * 100));
@@ -1700,7 +1891,7 @@
       <tr class="clickable" data-call-idx="${idx}">
         <td class="mono">${esc(rc.timeStr)}</td>
         <td class="clip" data-tip="${esc(rc.account || rc.instanceId)}">${esc(rc.account || rc.instanceId)}</td>
-        <td class="clip" data-tip="${esc(rc.title || rc.cascadeId || '未命名')}">${esc(rc.title || rc.cascadeId || '未命名')}</td>
+        <td class="clip" data-tip="${esc([rc.title || rc.cascadeId || '未命名', rc.workspace || ''].filter(Boolean).join(' · '))}">${esc(rc.title || rc.cascadeId || '未命名')}</td>
         <td class="clip">${esc(rc.modelName)}</td>
         <td class="num">${fmtTokens(rc.inputTokens)}</td>
         <td class="num">${fmtTokens(rc.cacheTokens)}</td>
@@ -1820,8 +2011,17 @@
   async function loadSessions() {
     try {
       const q = $('session-search-input').value.trim();
-      const data = await api('/api/sessions?' + new URLSearchParams({ q, instance: state.searchInst, limit: '30' }).toString());
+      const data = await api('/api/sessions?' + new URLSearchParams({
+        q,
+        instance: state.searchInst,
+        workspace: state.searchWs || 'all',
+        limit: '30',
+      }).toString());
       state.sessions = data;
+      const wsFromHits = (data.hits || [])
+        .filter((h) => h.workspace)
+        .map((h) => ({ workspace: h.workspace, name: h.workspace.split(/[\\/]/).pop() || h.workspace }));
+      if (wsFromHits.length > 0) syncWorkspaceSelectOptions(wsFromHits);
       renderSessions();
     } catch (e) {
       showStatus('加载会话失败：' + humanizeError(e), 'err');
@@ -2055,6 +2255,7 @@
       setSwitch('cfg-tg-stop', !!cfg.telegram?.notifyOnStop);
       setSwitch('cfg-tg-err', !!cfg.telegram?.notifyOnError);
       setSwitch('cfg-tg-lowq', !!cfg.telegram?.notifyLowQuota);
+      setSwitch('cfg-tg-refill', cfg.telegram?.notifyQuotaRefill !== false);
 
       setSwitch('cfg-wh-enabled', !!cfg.webhook?.enabled);
       if ($('cfg-wh-url')) $('cfg-wh-url').value = cfg.webhook?.url || '';
@@ -2073,7 +2274,7 @@
       $('cfg-colab-allowance').value = cfg.colab?.monthlyAllowance ?? 2000;
       $('cfg-colab-warnmin').value = cfg.colab?.warnActiveMinutes ?? 30;
       $('cfg-colab-lowccu').value = cfg.colab?.lowBalanceCcu ?? 200;
-      $('cfg-colab-cli').value = cfg.colab?.cliPath || '~/.local/bin/colab-safe';
+      $('cfg-colab-cli').value = cfg.colab?.cliPath || '';
       syncAllSelectLabels();
       if (notifyLoaded) showStatus('已重新读取当前配置', 'ok');
     } catch (e) {
@@ -2145,9 +2346,173 @@
     return html;
   }
 
+  // 原始 transcript 被客户端修剪后，正文仍留在 conversation_summaries.db 的
+  // conversations_fts 索引里。这里按分块顺序还原成可读对话稿。
+  function renderRestoredTranscriptHTML(detail) {
+    if (!detail?.restored) return '';
+    const chunks = detail.restoredChunks || [];
+    if (!chunks.length) {
+      return '<div style="font-size:11.5px;color:var(--muted);padding:6px 0">该会话正文未进入全文索引，仅保留标题与元数据。</div>';
+    }
+    const blocks = chunks.map((c) => `
+      ${c.user ? `<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 18%, transparent)">
+        <div style="font-size:10.5px;color:var(--muted);margin-bottom:3px">用户 · 分块 ${c.index}</div>
+        <pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:12px;line-height:1.55">${esc(c.user)}</pre>
+      </div>` : ''}
+      ${c.agent ? `<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:color-mix(in srgb, var(--fg) 4%, transparent);border:1px solid color-mix(in srgb, var(--fg) 10%, transparent)">
+        <div style="font-size:10.5px;color:var(--muted);margin-bottom:3px">助手 · 分块 ${c.index}</div>
+        <pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:12px;line-height:1.55">${esc(c.agent)}</pre>
+      </div>` : ''}
+    `).join('');
+    return `<div class="dtl-section-title">已从全文索引还原（原始 transcript 已不在本地 · ${chunks.length} 个分块）</div>
+      <div style="max-height:360px;overflow:auto;padding-right:4px">${blocks}</div>`;
+  }
+
+  function localizeBustReason(reason) {
+    switch (String(reason || '').toLowerCase()) {
+      case 'model_switch': return '切换模型';
+      case 'idle_ttl': return '缓存超时过期';
+      case 'compaction': return '上下文压缩';
+      case 'prefix_change': return '系统前缀变动';
+      default: return reason || '缓存失效';
+    }
+  }
+
+  function localizeCompactAdvice(reason) {
+    switch (String(reason || '').toLowerCase()) {
+      case 'cache_drop': return '最近轮次出现缓存命中断崖，建议尽快执行 /compact 止损。';
+      case 'high_usage': return '当前上下文体量偏高，建议执行 /compact 释放窗口并降低每轮边际费用。';
+      case 'long_uncompacted': return '连续多轮未压缩且上下文较长，建议执行 /compact 保持响应轻盈。';
+      default: return '建议适时执行 /compact 保持上下文轻盈。';
+    }
+  }
+
+  function renderForensicsHTML(detail) {
+    const f = detail?.forensics;
+    if (!f) return '';
+    const gradeMap = {
+      healthy: ['健康', 'ok'],
+      watch: ['关注', 'warn'],
+      critical: ['偏高', 'err'],
+    };
+    const [gradeLabel, gradeCls] = gradeMap[f.healthGrade] || gradeMap.healthy;
+    const topTools = Array.isArray(f.topTools) ? f.topTools.slice(0, 5) : [];
+    const maxToolTok = Math.max(1, ...topTools.map((tl) => tl.totalTokens || 0));
+    const toolsSection = topTools.length ? `
+      <div>
+        <div class="dtl-section-title" style="margin-top:2px">最吃上下文的工具排行</div>
+        <div class="forensics-tools">
+          ${topTools.map((tl) => {
+            const w = Math.max(4, Math.round(((tl.totalTokens || 0) / maxToolTok) * 100));
+            return `
+              <div class="ftool-row" title="${esc(tl.sample || tl.name)}">
+                <span class="mono clip" style="color:var(--fg)">${esc(tl.name)} ×${tl.calls || 0}</span>
+                <span class="ftool-bar"><i style="width:${w}%"></i></span>
+                <span class="mono" style="text-align:right;color:var(--muted)">${fmtTokens(tl.totalTokens)}</span>
+              </div>`;
+          }).join('')}
+        </div>
+      </div>` : '';
+
+    return `
+      <div class="forensics-card">
+        <div class="forensics-head">
+          <span class="dtl-section-title" style="margin:0">上下文法医诊断</span>
+          <span class="badge pill ${gradeCls}">${gradeLabel}</span>
+        </div>
+        <div class="forensics-metrics">
+          <div class="forensics-metric">
+            <span class="k">峰值上下文</span>
+            <span class="v">${fmtTokens(f.peakPromptTokens)}</span>
+          </div>
+          <div class="forensics-metric">
+            <span class="k">膨胀拐点</span>
+            <span class="v${f.spikeCount > 0 ? ' warn' : ''}">${f.spikeCount || 0} 次</span>
+          </div>
+          <div class="forensics-metric">
+            <span class="k">缓存断崖</span>
+            <span class="v${f.cacheBustCount > 0 ? ' err' : ''}">${f.cacheBustCount || 0} 次</span>
+          </div>
+          <div class="forensics-metric">
+            <span class="k">估算缓存浪费</span>
+            <span class="v${f.estimatedWastedUsd >= 0.05 ? ' err' : ''}">${fmtMoney(f.estimatedWastedUsd || 0)}</span>
+          </div>
+        </div>
+        ${f.compactRecommended ? `<div class="forensics-advice">${esc(localizeCompactAdvice(f.compactReason))}</div>` : ''}
+        ${toolsSection}
+      </div>`;
+  }
+
+  function renderExportToolbarHTML(cascadeId, instId) {
+    if (!cascadeId) return '';
+    return `
+      <div class="export-toolbar" data-exp-cid="${esc(cascadeId)}" data-exp-inst="${esc(instId || 'all')}">
+        <div class="export-toolbar-left">
+          <label class="redact-toggle">
+            <input type="checkbox" data-exp-redact="1" checked>
+            <span>脱敏路径与密钥</span>
+          </label>
+        </div>
+        <div class="export-toolbar-right">
+          <button type="button" class="text" data-exp-act="digest">精简 Markdown</button>
+          <button type="button" class="text" data-exp-act="full">完整 Markdown</button>
+          <button type="button" class="text primary" data-exp-act="handoff">复制交接简报</button>
+        </div>
+      </div>`;
+  }
+
+  async function triggerConversationExport(toolbarEl, mode) {
+    const cid = toolbarEl?.dataset?.expCid || '';
+    const inst = toolbarEl?.dataset?.expInst || 'all';
+    if (!cid) return;
+    const redact = Boolean(toolbarEl.querySelector('[data-exp-redact]')?.checked);
+    const lang = isEnglishUI() ? 'en' : 'zh';
+    const q = new URLSearchParams({
+      cascadeId: cid,
+      instance: inst,
+      mode,
+      redact: redact ? '1' : '0',
+      lang,
+    }).toString();
+
+    if (mode === 'handoff') {
+      try {
+        const res = await api('/api/conversation/export?' + q);
+        const md = res?.export?.markdown || '';
+        if (!md) throw new Error('导出内容为空');
+        await copyText(md, '交接简报');
+      } catch (e) {
+        showStatus('生成交接简报失败：' + humanizeError(e), 'err');
+      }
+      return;
+    }
+
+    try {
+      const res = await api('/api/conversation/export?' + q);
+      const exp = res?.export;
+      if (!exp || !exp.markdown) throw new Error('导出内容为空');
+      const blob = new Blob([exp.markdown], { type: 'text/markdown;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = exp.filename || `agymate-${mode}.md`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showStatus(`已导出 ${a.download}${exp.redacted ? '（已脱敏）' : ''}`, 'ok');
+    } catch (e) {
+      showStatus('导出 Markdown 失败：' + humanizeError(e), 'err');
+    }
+  }
+
   function renderTurnCurveAndListHTML(detail, maxTok) {
+    const exportBar = renderExportToolbarHTML(detail?.cascadeId, detail?.instanceId);
+    const restoredHtml = renderRestoredTranscriptHTML(detail);
+    if (restoredHtml) return exportBar + restoredHtml;
     const turns = detail?.turns || [];
-    if (!turns.length) return '';
+    if (!turns.length) return exportBar;
+    const forensicsHtml = renderForensicsHTML(detail);
     const W = 440;
     const H = 92;
     const padL = 6;
@@ -2162,8 +2527,18 @@
     });
     const poly = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
     const area = `${padL},${H - padB} ${poly} ${pts[pts.length - 1].x.toFixed(1)},${H - padB}`;
-    const markers = pts.filter((p) => p.t.compacted).map((p) => `<line x1="${p.x.toFixed(1)}" y1="${padT}" x2="${p.x.toFixed(1)}" y2="${H - padB}" stroke="#a78bfa" stroke-dasharray="3 2" stroke-width="1"></line>`).join('');
-    const dots = pts.map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="2.2" fill="${p.t.compacted ? '#a78bfa' : 'var(--accent)'}"><title>Turn #${p.t.turn} · ${fmtTokens(p.t.promptTokens)}${p.t.tps ? ` · ${p.t.tps} t/s` : ''}</title></circle>`).join('');
+    const markers = pts.filter((p) => p.t.compacted).map((p) => `<line x1="${p.x.toFixed(1)}" y1="${padT}" x2="${p.x.toFixed(1)}" y2="${H - padB}" stroke="var(--claude-plum)" stroke-dasharray="3 2" stroke-width="1"></line>`).join('');
+    const dots = pts.map((p) => {
+      const isBust = p.t.cacheBust && p.t.cacheBustReason !== 'compaction';
+      const fill = isBust ? 'var(--claude-error)' : p.t.compacted ? 'var(--claude-plum)' : p.t.spike ? 'var(--claude-clay)' : 'var(--accent)';
+      const r = (isBust || p.t.spike) ? 3.2 : 2.1;
+      const flags = [
+        p.t.spike ? `膨胀 +${fmtTokens(p.t.contextDelta)}` : '',
+        isBust ? `缓存断崖(${localizeBustReason(p.t.cacheBustReason)})` : '',
+        p.t.compacted ? '已压缩' : '',
+      ].filter(Boolean).join(' · ');
+      return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}" fill="${fill}"><title>Turn #${p.t.turn} · ${fmtTokens(p.t.promptTokens)}${p.t.tps ? ` · ${p.t.tps} t/s` : ''}${flags ? ` · ${flags}` : ''}</title></circle>`;
+    }).join('');
     const curveHtml = turns.length >= 2 ? `
       <div class="dtl-section-title">上下文增长曲线（轮次 × Prompt）</div>
       <div class="curve-box">
@@ -2177,18 +2552,36 @@
         </svg>
       </div>` : '';
 
+    const spikeCnt = turns.filter((t) => t.spike).length;
+    const bustCnt = turns.filter((t) => t.cacheBust && t.cacheBustReason !== 'compaction').length;
+    const cmpCnt = turns.filter((t) => t.compacted).length;
+    const filterBar = (spikeCnt + bustCnt + cmpCnt > 0) ? `
+      <div class="turn-filter-bar" role="group" aria-label="轮次筛选">
+        <button type="button" class="turn-pill on" data-turn-filter="all">全部 (${turns.length})</button>
+        ${spikeCnt > 0 ? `<button type="button" class="turn-pill" data-turn-filter="spike">膨胀拐点 (${spikeCnt})</button>` : ''}
+        ${bustCnt > 0 ? `<button type="button" class="turn-pill" data-turn-filter="bust">缓存断崖 (${bustCnt})</button>` : ''}
+        ${cmpCnt > 0 ? `<button type="button" class="turn-pill" data-turn-filter="compact">压缩点 (${cmpCnt})</button>` : ''}
+      </div>` : '';
+
     const listHtml = `
       <div class="dtl-section-title">每轮调用与速度审计（共 ${turns.length} 轮）</div>
+      ${filterBar}
       <div class="turn-acc-list">
-        ${turns.slice().reverse().slice(0, 16).map((t) => {
+        ${turns.slice().reverse().slice(0, 24).map((t) => {
           const delta = t.contextDelta > 0 ? `+${fmtTokens(t.contextDelta)}` : (t.contextDelta < 0 ? fmtTokens(t.contextDelta) : '0');
+          const isBust = t.cacheBust && t.cacheBustReason !== 'compaction';
+          const tagsHtml = [
+            t.spike ? '<span class="turn-tag spike">膨胀</span>' : '',
+            isBust ? `<span class="turn-tag bust">断崖 · ${esc(localizeBustReason(t.cacheBustReason))}</span>` : '',
+            t.compacted ? '<span class="turn-tag compact">压缩</span>' : '',
+          ].filter(Boolean).join('');
           const toolsHtml = (t.tools || []).map((tl) => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted)"><span class="mono" style="color:var(--fg)">${esc(tl.name)}</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(tl.summary || '')}</span><span class="mono">${tl.tokens ? fmtTokens(tl.tokens) : ''}</span></div>`).join('');
           return `
-            <details class="turn-acc">
+            <details class="turn-acc" data-t-spike="${t.spike ? '1' : '0'}" data-t-bust="${isBust ? '1' : '0'}" data-t-compact="${t.compacted ? '1' : '0'}">
               <summary>
-                <span class="mono" style="color:var(--muted)">#${t.turn}${t.compacted ? ' ⚡' : ''}</span>
-                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.userSnippet || t.modelName || '模型生成')}</span>
-                <span class="mono" style="color:var(--muted)">${esc(delta)}</span>
+                <span class="mono" style="color:var(--muted)">#${t.turn}</span>
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.userSnippet || t.modelName || '模型生成')}${tagsHtml}</span>
+                <span class="mono" style="color:${t.spike ? 'var(--claude-clay)' : 'var(--muted)'}">${esc(delta)}</span>
                 <span class="mono" style="color:var(--accent);font-weight:600">${t.tps > 0 ? `${t.tps.toFixed(1)} t/s` : '--'}</span>
                 <span class="mono" style="color:var(--muted)">${fmtMsShort(t.ttftMs)}</span>
               </summary>
@@ -2197,27 +2590,41 @@
                   <span>输入/缓存：<b style="color:var(--fg)">${fmtTokens(t.inputTokens)} / ${fmtTokens(t.cacheTokens)}</b>（命中 ${Math.round(t.cacheHitPct || 0)}%）</span>
                   <span>输出(思/答)：<b style="color:var(--fg)">${fmtTokens(t.thinkingTokens)} / ${fmtTokens(t.responseTokens)}</b></span>
                   <span>TTFT/流式：<b style="color:var(--fg)">${fmtMsShort(t.ttftMs)} / ${fmtMsShort(t.streamMs)}</b></span>
-                  <span>费用：<b style="color:var(--green)">${fmtMoney(t.costUsd)}</b></span>
+                  <span>费用：<b style="color:var(--green)">${fmtMoney(t.costUsd)}</b>${t.wastedUsd >= 0.01 ? ` · 浪费 <b style="color:var(--claude-error)">${fmtMoney(t.wastedUsd)}</b>` : ''}</span>
                 </div>
                 ${toolsHtml}
               </div>
             </details>`;
         }).join('')}
       </div>`;
-    return curveHtml + listHtml;
+    return exportBar + forensicsHtml + curveHtml + listHtml;
   }
 
   function showCallDetailModal(rc) {
     if (!rc) return;
     const tot = (rc.inputTokens || 0) + (rc.cacheTokens || 0) + (rc.outputTokens || 0);
+    const actions = rc.cascadeId ? [{
+      label: '会话法医与导出',
+      cls: 'primary',
+      onClick: () => showSessionHitDetailModal({
+        cascadeId: rc.cascadeId,
+        instanceId: rc.instanceId,
+        account: rc.account,
+        title: rc.title,
+        workspace: rc.workspace,
+        modifiedAt: rc.timeStr,
+      }),
+    }] : [];
     openDetailModal({
       title: '模型调用详情',
       sub: `${rc.timeStr || '--'} · ${rc.modelName || '未知模型'}`,
       tone: 'accent',
+      actions,
       bodyHtml: `
         <div class="dtl-grid">
           <div class="dtl-row"><span class="dtl-k">所属账号</span><span class="dtl-val">${esc(rc.account || rc.instanceId || '--')}</span></div>
           <div class="dtl-row"><span class="dtl-k">会话标题</span><span class="dtl-val">${esc(rc.title || '未命名会话')}</span></div>
+          ${rc.workspace ? `<div class="dtl-row"><span class="dtl-k">所属项目</span><span class="dtl-val mono">${esc(rc.workspace)}</span></div>` : ''}
           <div class="dtl-row"><span class="dtl-k">调用模型</span><span class="dtl-val">${esc(rc.modelName || '--')}</span></div>
           <div class="dtl-row"><span class="dtl-k">输入量</span><span class="dtl-val mono">${fmtTokens(rc.inputTokens)}（${(rc.inputTokens || 0).toLocaleString()}）</span></div>
           <div class="dtl-row"><span class="dtl-k">缓存命中</span><span class="dtl-val mono">${fmtTokens(rc.cacheTokens)}（${(rc.cacheTokens || 0).toLocaleString()}）</span></div>
@@ -3034,7 +3441,12 @@
       try {
         const res = await api('/api/telemetry/save-csv', {
           method: 'POST',
-          body: JSON.stringify({ preset: state.preset, mode: state.mode, instance: state.telInst }),
+          body: JSON.stringify({
+            preset: state.preset,
+            mode: state.mode,
+            instance: state.telInst,
+            workspace: state.telWs || 'all',
+          }),
         });
         showStatus(`账单已导出至 ${res.path}`, 'ok', 4200);
       } catch (e) {
@@ -3042,6 +3454,290 @@
       } finally {
         btn.disabled = false;
       }
+    });
+
+    // 项目账单点击下钻 / 跳转该项目会话
+    $('tel-ws-list')?.addEventListener('click', (e) => {
+      const sessBtn = e.target.closest('button[data-ws-sessions]');
+      if (sessBtn) {
+        e.stopPropagation();
+        state.searchWs = sessBtn.dataset.wsSessions || 'all';
+        syncFieldLabel('session-search-ws');
+        switchView('sessions');
+        return;
+      }
+      const row = e.target.closest('.row[data-ws-filter]');
+      if (!row) return;
+      const val = row.dataset.wsFilter || 'all';
+      state.telWs = state.telWs === val ? 'all' : val;
+      syncFieldLabel('tel-ws-filter');
+      syncHashRoute();
+      loadTelemetry();
+    });
+    $('tel-ws-head-acts')?.addEventListener('click', (e) => {
+      if (!e.target.closest('[data-ws-clear]')) return;
+      state.telWs = 'all';
+      syncFieldLabel('tel-ws-filter');
+      syncHashRoute();
+      loadTelemetry();
+    });
+
+    // 会话详情法医轮次筛选 & Markdown/交接简报导出
+    $('dtl-body')?.addEventListener('click', async (e) => {
+      const pill = e.target.closest('button[data-turn-filter]');
+      if (pill) {
+        const bar = pill.closest('.turn-filter-bar');
+        const mode = pill.dataset.turnFilter || 'all';
+        bar?.querySelectorAll('.turn-pill').forEach((b) => b.classList.toggle('on', b === pill));
+        const list = bar?.nextElementSibling;
+        if (list && list.classList.contains('turn-acc-list')) {
+          list.querySelectorAll('.turn-acc').forEach((item) => {
+            if (mode === 'all') item.hidden = false;
+            else if (mode === 'spike') item.hidden = item.dataset.tSpike !== '1';
+            else if (mode === 'bust') item.hidden = item.dataset.tBust !== '1';
+            else if (mode === 'compact') item.hidden = item.dataset.tCompact !== '1';
+          });
+        }
+        return;
+      }
+      const expBtn = e.target.closest('button[data-exp-act]');
+      if (expBtn) {
+        const toolbar = expBtn.closest('.export-toolbar');
+        expBtn.disabled = true;
+        try {
+          await triggerConversationExport(toolbar, expBtn.dataset.expAct);
+        } finally {
+          expBtn.disabled = false;
+        }
+      }
+    });
+
+    // Claude 风格账单分享卡片模态框
+    const buildRecapSVG = () => {
+      const rep = state.telemetry?.report || {};
+      const sum = rep.summary || {};
+      const roi = rep.monthRoi || {};
+      const dark = state.recapTheme === 'dark';
+      const hideProj = !!state.recapRedact;
+      const en = isEnglishUI();
+
+      const bg = dark ? '#262624' : '#faf9f5';
+      const cardBg = dark ? '#30302e' : '#ffffff';
+      const recessed = dark ? '#1f1e1d' : '#f5f4ed';
+      const border = dark ? '#3d3d3a' : '#e8e6dc';
+      const ink = dark ? '#faf9f5' : '#141413';
+      const inkSub = dark ? '#c2c0b6' : '#5e5d59';
+      const inkMuted = dark ? '#8c8a80' : '#87867f';
+      const clay = dark ? '#d97757' : '#c6613f';
+      const mineral = dark ? '#72ae99' : '#528876';
+      const heat = dark
+        ? ['#30302e', '#4c342b', '#754433', '#a6573d', '#d97757']
+        : ['#eeece2', '#f3d8cb', '#eaad95', '#e08968', '#d97757'];
+
+      const W = 800;
+      const H = 460;
+      const pLabelRaw = localizePresetLabel(rep.presetLabel, state.preset);
+      const pLabel = en && window.AgyI18n?.t ? window.AgyI18n.t(pLabelRaw) : pLabelRaw;
+      const titleTxt = en ? 'Antigravity Usage Recap' : 'Antigravity 用量复盘';
+      const subTxt = `${pLabel} · ${en ? 'Local Read-Only Telemetry' : '100% 本地只读遥测'}`;
+
+      const roiTxt = roi.subUsd > 0 && roi.roiMultiple > 0
+        ? `${roi.roiMultiple.toFixed(1)}×`
+        : fmtMoney(roi.allMonthUsd || sum.totalUsd || 0);
+      const roiLbl = roi.subUsd > 0
+        ? (en ? 'Monthly ROI' : '本月回本倍率')
+        : (en ? 'This Month' : '本月累计');
+
+      const kpis = [
+        { k: en ? 'Equivalent Value' : `${pLabel}等效费用`, v: fmtMoney(sum.totalUsd || 0), sub: `${(sum.calls || 0).toLocaleString()} ${en ? 'calls' : '次调用'}`, accent: ink },
+        { k: en ? 'Saved by Cache' : '缓存省下', v: fmtMoney(sum.savedByCacheUsd || 0), sub: `${(sum.cacheHitRate || 0).toFixed(1)}% ${en ? 'hit rate' : '命中率'}`, accent: mineral },
+        { k: en ? 'Total Tokens' : '总 Tokens', v: fmtTokens(sum.totalTokens || 0), sub: `${fmtTokens(sum.inputTokens || 0)} in · ${fmtTokens(sum.outputTokens || 0)} out`, accent: ink },
+        { k: roiLbl, v: roiTxt, sub: roi.subUsd > 0 ? `${fmtMoney(roi.allMonthUsd || 0)} / ${fmtMoney(roi.subUsd)}` : (en ? 'All accounts' : '月度汇总'), accent: clay },
+      ];
+
+      const kpiCards = kpis.map((item, idx) => {
+        const x = 36 + idx * 184;
+        return `
+          <rect x="${x}" y="96" width="172" height="92" rx="12" fill="${cardBg}" stroke="${border}" stroke-width="1"/>
+          <text x="${x + 14}" y="118" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="${inkMuted}">${esc(item.k)}</text>
+          <text x="${x + 14}" y="152" font-family="Newsreader, Georgia, serif" font-size="24" font-weight="500" fill="${item.accent}">${esc(item.v)}</text>
+          <text x="${x + 14}" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="${inkSub}">${esc(item.sub)}</text>`;
+      }).join('');
+
+      const days = (state.heatmap?.days || []).slice(-182);
+      let hmCells = '';
+      const cellSize = 10;
+      const cellGap = 3;
+      const hmX0 = 36;
+      const hmY0 = 228;
+      for (let i = 0; i < days.length; i++) {
+        const col = Math.floor(i / 7);
+        const row = i % 7;
+        const lv = Math.max(0, Math.min(4, Number(days[i].level || 0)));
+        hmCells += `<rect x="${hmX0 + col * (cellSize + cellGap)}" y="${hmY0 + row * (cellSize + cellGap)}" width="${cellSize}" height="${cellSize}" rx="2.5" fill="${heat[lv]}"/>`;
+      }
+
+      const topModels = (rep.byModel || []).slice(0, 3);
+      const modelRows = topModels.map((m, idx) => {
+        const y = 236 + idx * 34;
+        const pct = Math.max(4, Math.min(100, Math.round(m.sharePct || 0)));
+        const name = (m.modelName || '--').slice(0, 26);
+        return `
+          <text x="412" y="${y}" font-family="Inter, -apple-system, sans-serif" font-size="11.5" font-weight="500" fill="${ink}">${esc(name)}</text>
+          <text x="762" y="${y}" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="11.5" fill="${inkSub}">${esc(fmtMoney(m.totalUsd || 0))}</text>
+          <rect x="412" y="${y + 7}" width="350" height="5" rx="2.5" fill="${recessed}"/>
+          <rect x="412" y="${y + 7}" width="${Math.round(350 * pct / 100)}" height="5" rx="2.5" fill="${clay}"/>`;
+      }).join('');
+
+      const topProj = (!hideProj ? (rep.byWorkspace || []).filter((w) => w.workspace).slice(0, 3) : []);
+      const projLine = topProj.length
+        ? `${en ? 'Top Projects' : '活跃项目'}: ${topProj.map((w) => `${w.name} (${fmtMoney(w.totalUsd || 0)})`).join(' · ')}`
+        : (en ? 'Privacy-safe summary · No account emails or local paths included' : '隐私脱敏摘要 · 不含账号邮箱与本机路径');
+
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
+        <rect width="${W}" height="${H}" rx="18" fill="${bg}" stroke="${border}" stroke-width="1"/>
+        <g transform="translate(36, 30)" stroke="${clay}" stroke-width="2" stroke-linecap="round">
+          <line x1="12" y1="2.5" x2="12" y2="7.5"/>
+          <line x1="12" y1="16.5" x2="12" y2="21.5"/>
+          <line x1="3.8" y1="7.2" x2="8.1" y2="9.7"/>
+          <line x1="15.9" y1="14.3" x2="20.2" y2="16.8"/>
+          <line x1="20.2" y1="7.2" x2="15.9" y2="9.7"/>
+          <line x1="8.1" y1="14.3" x2="3.8" y2="16.8"/>
+        </g>
+        <text x="70" y="48" font-family="Newsreader, Georgia, serif" font-size="22" font-weight="500" fill="${ink}">${esc(titleTxt)}</text>
+        <text x="70" y="68" font-family="Inter, -apple-system, sans-serif" font-size="12" fill="${inkMuted}">${esc(subTxt)}</text>
+        <text x="764" y="48" text-anchor="end" font-family="Newsreader, Georgia, serif" font-size="15" font-weight="500" fill="${inkSub}">AgyMate</text>
+        <text x="764" y="66" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="11" fill="${inkMuted}">${esc(new Date().toISOString().slice(0, 10))}</text>
+        ${kpiCards}
+        <text x="36" y="216" font-family="Inter, -apple-system, sans-serif" font-size="11.5" font-weight="500" fill="${inkMuted}">${en ? '26-WEEK ACTIVITY' : '26 周活跃热力'}</text>
+        ${hmCells || `<text x="36" y="264" font-family="Inter, sans-serif" font-size="12" fill="${inkMuted}">${en ? 'No activity data yet' : '暂无热力数据'}</text>`}
+        <text x="412" y="216" font-family="Inter, -apple-system, sans-serif" font-size="11.5" font-weight="500" fill="${inkMuted}">${en ? 'TOP MODELS' : '主力模型'}</text>
+        ${modelRows || `<text x="412" y="252" font-family="Inter, sans-serif" font-size="12" fill="${inkMuted}">${en ? 'No model usage in this period' : '当前区间暂无模型记录'}</text>`}
+        <line x1="36" y1="398" x2="764" y2="398" stroke="${border}" stroke-width="1"/>
+        <text x="36" y="426" font-family="Inter, -apple-system, sans-serif" font-size="11.5" fill="${inkSub}">${esc(projLine.slice(0, 86))}</text>
+        <text x="764" y="426" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="11" fill="${inkMuted}">github.com/realchendahuang/AgyMate</text>
+      </svg>`;
+    };
+
+    const renderRecapPreview = () => {
+      const host = $('recap-preview');
+      if (!host) return;
+      host.innerHTML = buildRecapSVG();
+    };
+
+    const svgToPngBlob = (svgStr) => new Promise((resolve, reject) => {
+      const svgBlob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = 1600;
+          canvas.height = 920;
+          const ctx = canvas.getContext('2d');
+          ctx.scale(2, 2);
+          ctx.drawImage(img, 0, 0, 800, 460);
+          URL.revokeObjectURL(url);
+          canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('PNG encode failed'))), 'image/png');
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
+        }
+      };
+      img.onerror = (err) => {
+        URL.revokeObjectURL(url);
+        reject(err);
+      };
+      img.src = url;
+    });
+
+    $('btn-share-recap')?.addEventListener('click', () => {
+      state.recapTheme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+      document.querySelectorAll('#recap-theme-seg .opt').forEach((b) => b.classList.toggle('on', b.dataset.recapTheme === state.recapTheme));
+      const chk = $('recap-redact-chk');
+      if (chk) chk.checked = !!state.recapRedact;
+      renderRecapPreview();
+      openModal($('recap-modal'), $('recap-copy-png'));
+      requestAnimationFrame(() => syncSegThumb($('recap-theme-seg'), true));
+    });
+    $('recap-close-btn')?.addEventListener('click', () => closeModal($('recap-modal')));
+    $('recap-modal')?.addEventListener('click', (e) => {
+      if (e.target === $('recap-modal')) closeModal($('recap-modal'));
+    });
+    $('recap-theme-seg')?.addEventListener('click', (e) => {
+      const b = e.target.closest('.opt[data-recap-theme]');
+      if (!b) return;
+      state.recapTheme = b.dataset.recapTheme;
+      document.querySelectorAll('#recap-theme-seg .opt').forEach((t) => t.classList.toggle('on', t === b));
+      syncSegThumb($('recap-theme-seg'), false);
+      renderRecapPreview();
+    });
+    $('recap-redact-chk')?.addEventListener('change', (e) => {
+      state.recapRedact = !!e.target.checked;
+      renderRecapPreview();
+    });
+    $('recap-dl-svg')?.addEventListener('click', () => {
+      const svg = buildRecapSVG();
+      const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `agymate-recap-${state.preset}.svg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showStatus('SVG 复盘卡片已下载', 'ok');
+    });
+    $('recap-dl-png')?.addEventListener('click', async () => {
+      try {
+        const blob = await svgToPngBlob(buildRecapSVG());
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `agymate-recap-${state.preset}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showStatus('PNG 复盘卡片已下载', 'ok');
+      } catch (e) {
+        showStatus('生成 PNG 失败：' + humanizeError(e), 'err');
+      }
+    });
+    $('recap-copy-png')?.addEventListener('click', async () => {
+      try {
+        const blob = await svgToPngBlob(buildRecapSVG());
+        if (navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          showStatus('复盘卡片已复制到剪贴板', 'ok');
+        } else {
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `agymate-recap-${state.preset}.png`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          showStatus('当前浏览器不支持直接复制图片，已改为下载 PNG', 'ok');
+        }
+      } catch (e) {
+        showStatus('复制图片失败：' + humanizeError(e), 'err');
+      }
+    });
+
+    window.addEventListener('hashchange', () => {
+      const parsed = parseHashRoute();
+      if (!parsed) return;
+      if (parsed.view === 'telemetry') {
+        state.telWs = parsed.workspace || 'all';
+        syncFieldLabel('tel-ws-filter');
+      } else if (parsed.view === 'sessions') {
+        state.searchWs = parsed.workspace || 'all';
+        syncFieldLabel('session-search-ws');
+      }
+      switchView(parsed.view, { fromHash: true });
     });
 
     // 会话检索提交
@@ -3202,6 +3898,7 @@
           notifyMinDurationSec: Number($('cfg-tg-mindur').value || 60),
           notifyOnStuckSec: Number($('cfg-tg-stuck').value || 45),
           notifyLowQuota: getSwitch('cfg-tg-lowq'),
+          notifyQuotaRefill: getSwitch('cfg-tg-refill'),
         },
         webhook: {
           enabled: getSwitch('cfg-wh-enabled'),
@@ -3218,7 +3915,7 @@
         paths: base.paths || {},
         colab: {
           enabled: getSwitch('cfg-colab-enabled'),
-          cliPath: $('cfg-colab-cli').value.trim() || '~/.local/bin/colab-safe',
+          cliPath: $('cfg-colab-cli').value.trim(),
           pollIntervalSec: Number($('cfg-colab-poll').value || 60),
           monthlyAllowance: Number($('cfg-colab-allowance').value || 2000),
           warnActiveMinutes: Number($('cfg-colab-warnmin').value || 30),
@@ -3325,7 +4022,17 @@
   requestAnimationFrame(() => syncAllSegs(true));
   connectSSE();
   loadOverview(false);
-  if (qs.get('mode') === 'sidecar' && qs.get('conversationId')) {
+  const initialRoute = parseHashRoute();
+  if (initialRoute) {
+    if (initialRoute.view === 'telemetry' && initialRoute.workspace) {
+      state.telWs = initialRoute.workspace;
+      syncFieldLabel('tel-ws-filter');
+    } else if (initialRoute.view === 'sessions' && initialRoute.workspace) {
+      state.searchWs = initialRoute.workspace;
+      syncFieldLabel('session-search-ws');
+    }
+    switchView(initialRoute.view, { fromHash: true });
+  } else if (qs.get('mode') === 'sidecar' && qs.get('conversationId')) {
     switchView('sessions');
   }
 })();

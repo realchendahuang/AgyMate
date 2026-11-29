@@ -68,6 +68,11 @@ type HUDData struct {
 	ContextMax       int64                      `json:"contextMax"`
 	ContextPct       float64                    `json:"contextPct"`
 	ContextWarnPct   int                        `json:"contextWarnPct"`
+	ContextHealth    string                     `json:"contextHealth,omitempty"`
+	CompactHint      string                     `json:"compactHint,omitempty"`
+	SpikeCount       int                        `json:"spikeCount,omitempty"`
+	CacheBustCount   int                        `json:"cacheBustCount,omitempty"`
+	WastedLabel      string                     `json:"wastedLabel,omitempty"`
 	QuotaLabel       string                     `json:"quotaLabel"`
 	QuotaPct         float64                    `json:"quotaPct"`
 	TodayCostLabel   string                     `json:"todayCostLabel"`
@@ -159,9 +164,12 @@ type HUDTurnBrief struct {
 	StreamMs       int64   `json:"streamMs,omitempty"`
 	TPS            float64 `json:"tps,omitempty"`
 	PrefillTPS     float64 `json:"prefillTps,omitempty"`
-	CacheHitPct    float64 `json:"cacheHitPct,omitempty"`
-	Compacted      bool    `json:"compacted,omitempty"`
-	UserSnippet    string  `json:"userSnippet,omitempty"`
+	CacheHitPct     float64 `json:"cacheHitPct,omitempty"`
+	Compacted       bool    `json:"compacted,omitempty"`
+	Spike           bool    `json:"spike,omitempty"`
+	CacheBust       bool    `json:"cacheBust,omitempty"`
+	CacheBustReason string  `json:"cacheBustReason,omitempty"`
+	UserSnippet     string  `json:"userSnippet,omitempty"`
 }
 
 // HUDAccountBrief summarizes an account's tightest quota in the multi-account strip.
@@ -386,14 +394,15 @@ func (w *Watcher) SyncAll(ctx context.Context, instList []instances.Instance, cf
 						if (typeof window.__agymateHudRemove === 'function') {
 							try { window.__agymateHudRemove(); } catch (e) {}
 						}
-						window.__agymateHudFp = %s;
+						try { delete window.__agymateHudRemove; } catch (e) { window.__agymateHudRemove = undefined; }
 						%s
+						window.__agymateHudFp = %s;
 						if (typeof window.__agymateHudUpdate === 'function') {
 							window.__agymateHudUpdate(%s);
 							return true;
 						}
 						return false;
-					})()`, hfpJSON, hudScript, dataJSON)
+					})()`, hudScript, hfpJSON, dataJSON)
 					if ival, ierr := Eval(ctx, tgt.WSURL, installExpr); ierr != nil {
 						if tgt.LastError == "" {
 							tgt.LastError = ierr.Error()

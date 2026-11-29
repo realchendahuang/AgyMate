@@ -54,6 +54,7 @@ func main() {
 		cmdColab(),
 		cmdTokens(),
 		cmdSearch(),
+		cmdExport(),
 		cmdProfile(),
 		cmdDoctor(),
 		cmdZh(),
@@ -679,6 +680,7 @@ func cmdTokens() *cobra.Command {
 
 func cmdSearch() *cobra.Command {
 	var instFilter string
+	var wsFilter string
 	var limit int
 	var asJSON bool
 	cmd := &cobra.Command{
@@ -692,7 +694,7 @@ func cmdSearch() *cobra.Command {
 			instList := instances.DiscoverAll(cfg)
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
-			hits := store.SearchConversations(ctx, instList, q, instFilter, limit)
+			hits := store.SearchConversationsFiltered(ctx, instList, q, instFilter, wsFilter, limit)
 			if asJSON {
 				printJSON(hits)
 				return
@@ -702,7 +704,7 @@ func cmdSearch() *cobra.Command {
 				return
 			}
 			for _, h := range hits {
-				fmt.Printf("[%s] %s (%s · %d 步 · %s)\n", h.InstanceID, h.Title, h.Workspace, h.StepCount, h.ModifiedAt)
+				fmt.Printf("[%s] %s (%s · %d 步 · %s · %s)\n", h.InstanceID, h.Title, h.Workspace, h.StepCount, h.ModifiedAt, h.CascadeID)
 				if h.Snippet != "" {
 					fmt.Printf("  %s\n", strings.ReplaceAll(h.Snippet, "\n", " "))
 				}
@@ -710,8 +712,79 @@ func cmdSearch() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&instFilter, "instance", "all", "过滤实例")
+	cmd.Flags().StringVar(&wsFilter, "workspace", "all", "按项目工作区过滤")
 	cmd.Flags().IntVar(&limit, "limit", 25, "最大结果数")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "JSON 输出")
+	return cmd
+}
+
+func cmdExport() *cobra.Command {
+	var instFilter string
+	var mode string
+	var lang string
+	var outPath string
+	var redact bool
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "export [cascade-id|latest]",
+		Short: "只读导出本地会话为 Markdown（digest / full / handoff，支持 --redact 脱敏）",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			cfg := loadCfg()
+			instList := instances.DiscoverAll(cfg)
+			rpcCli := rpc.NewClient()
+			store := telemetry.NewStore(rpcCli.ModelLabel)
+
+			cascadeID := ""
+			if len(args) > 0 {
+				cascadeID = strings.TrimSpace(args[0])
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if cascadeID == "" || strings.EqualFold(cascadeID, "latest") {
+				hits := store.SearchConversations(ctx, instList, "", instFilter, 1)
+				if len(hits) == 0 {
+					return fmt.Errorf("未找到可导出的本地会话")
+				}
+				cascadeID = hits[0].CascadeID
+				if instFilter == "" || instFilter == "all" {
+					instFilter = hits[0].InstanceID
+				}
+			}
+
+			effLang := lang
+			if strings.TrimSpace(effLang) == "" {
+				effLang = config.EffectiveLanguage(cfg.Language)
+			}
+			exp, err := store.ExportConversation(ctx, instList, instFilter, cascadeID, cfg.Pricing.Mode, telemetry.ExportOptions{
+				Mode:   mode,
+				Redact: redact,
+				Lang:   effLang,
+			})
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				printJSON(exp)
+				return nil
+			}
+			if strings.TrimSpace(outPath) != "" {
+				if err := os.WriteFile(outPath, []byte(exp.Markdown), 0o600); err != nil {
+					return err
+				}
+				fmt.Printf("已导出 (%s, redact=%v) → %s\n", exp.Mode, exp.Redacted, outPath)
+				return nil
+			}
+			fmt.Print(exp.Markdown)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&mode, "mode", "digest", "导出模式: digest|full|handoff")
+	cmd.Flags().BoolVar(&redact, "redact", false, "脱敏本机路径、邮箱与常见密钥/Token")
+	cmd.Flags().StringVar(&outPath, "out", "", "写入到指定 Markdown 文件（留空输出到 stdout）")
+	cmd.Flags().StringVar(&instFilter, "instance", "all", "all|main|ide|<profile>")
+	cmd.Flags().StringVar(&lang, "lang", "", "导出语言: en|zh（留空跟随配置/系统语言）")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "输出 JSON 元信息与正文")
 	return cmd
 }
 

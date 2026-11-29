@@ -109,12 +109,7 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	if !next.Colab.Enabled && next.Colab.CLIPath == "" && next.Colab.PollIntervalSec == 0 {
 		next.Colab = cur.Colab
 	} else {
-		if next.Colab.CLIPath == "" {
-			next.Colab.CLIPath = cur.Colab.CLIPath
-		}
-		if next.Colab.CLIPath == "" {
-			next.Colab.CLIPath = "~/.local/bin/colab-safe"
-		}
+		next.Colab.CLIPath = strings.TrimSpace(next.Colab.CLIPath)
 		if next.Colab.PollIntervalSec < 15 {
 			next.Colab.PollIntervalSec = 60
 		}

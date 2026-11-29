@@ -58,6 +58,10 @@ func (s *Server) BuildOverview() OverviewPayload {
 			if iv.Account == "" && strings.TrimSpace(snapCopy.Email) != "" {
 				iv.Account = strings.TrimSpace(snapCopy.Email)
 			}
+			if inst.SandboxAccount != "" && strings.TrimSpace(snapCopy.Email) != "" &&
+				!strings.EqualFold(strings.TrimSpace(snapCopy.Email), inst.SandboxAccount) {
+				iv.AccountMismatch = strings.TrimSpace(snapCopy.Email)
+			}
 		}
 		if ag, ok := instToday[inst.ID]; ok {
 			iv.TodayCalls = ag.Calls
@@ -314,6 +318,11 @@ func buildAccountViews(views []InstanceView, instToday map[string]telemetry.Inst
 		var bestCtx *rpc.ContextWindow
 		for _, iv := range av.Instances {
 			if iv.Snapshot == nil {
+				continue
+			}
+			if iv.AccountMismatch != "" {
+				// Snapshot belongs to a different account that leaked into this sandbox via
+				// the host keychain; never attribute its plan/quota/context to the sandbox.
 				continue
 			}
 			snap := iv.Snapshot

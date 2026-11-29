@@ -345,6 +345,18 @@ func (s *Server) enrichHUDTelemetry(
 				}
 			}
 			cd := s.store.QueryConversationDetail(context.Background(), instList, inst.ID, hd.ActiveCascadeID, cfg.Pricing.Mode)
+			if cd.Forensics != nil {
+				hd.ContextHealth = cd.Forensics.HealthGrade
+				hd.SpikeCount = cd.Forensics.SpikeCount
+				hd.CacheBustCount = cd.Forensics.CacheBustCount
+				if cd.Forensics.EstimatedWastedUSD >= 0.01 {
+					hd.WastedLabel = formatMoney(cd.Forensics.EstimatedWastedUSD, cfg.Pricing)
+				}
+				hd.CompactHint = buildHUDCompactHint(hd.ContextPct, hd.ContextWarnPct, cd.Forensics)
+			} else if hd.ContextWarnPct > 0 && hd.ContextPct >= float64(hd.ContextWarnPct) {
+				hd.ContextHealth = "watch"
+				hd.CompactHint = fmt.Sprintf("上下文已达 %.0f%%，建议执行 /compact 压缩释放窗口", hd.ContextPct)
+			}
 			if len(cd.Turns) > 0 {
 				start := 0
 				if len(cd.Turns) > 16 {
@@ -352,21 +364,24 @@ func (s *Server) enrichHUDTelemetry(
 				}
 				for _, td := range cd.Turns[start:] {
 					hd.RecentTurns = append(hd.RecentTurns, cdp.HUDTurnBrief{
-						Turn:           td.Turn,
-						TimeStr:        td.TimeStr,
-						Model:          td.ModelName,
-						PromptTokens:   td.PromptTokens,
-						ContextDelta:   td.ContextDelta,
-						OutputTokens:   td.OutputTokens,
-						ThinkingTokens: td.ThinkingTokens,
-						ResponseTokens: td.ResponseTokens,
-						TTFTMs:         td.TTFTMs,
-						StreamMs:       td.StreamMs,
-						TPS:            td.TPS,
-						PrefillTPS:     td.PrefillTPS,
-						CacheHitPct:    td.CacheHitPct,
-						Compacted:      td.Compacted,
-						UserSnippet:    truncateRunes(td.UserSnippet, 72),
+						Turn:            td.Turn,
+						TimeStr:         td.TimeStr,
+						Model:           td.ModelName,
+						PromptTokens:    td.PromptTokens,
+						ContextDelta:    td.ContextDelta,
+						OutputTokens:    td.OutputTokens,
+						ThinkingTokens:  td.ThinkingTokens,
+						ResponseTokens:  td.ResponseTokens,
+						TTFTMs:          td.TTFTMs,
+						StreamMs:        td.StreamMs,
+						TPS:             td.TPS,
+						PrefillTPS:      td.PrefillTPS,
+						CacheHitPct:     td.CacheHitPct,
+						Compacted:       td.Compacted,
+						Spike:           td.Spike,
+						CacheBust:       td.CacheBust,
+						CacheBustReason: td.CacheBustReason,
+						UserSnippet:     truncateRunes(td.UserSnippet, 72),
 					})
 				}
 			}
@@ -715,4 +730,26 @@ func pickTopBurnHintForHUD(buckets []rpc.QuotaBucket) string {
 		return fmt.Sprintf("%s预计 %s耗尽（%.0f%%/小时）", name, formatHoursCN(fastestBurn.HoursUntilEmpty), fastestBurn.BurnPctPerHour)
 	}
 	return ""
+}
+
+func buildHUDCompactHint(ctxPct float64, warnPct int, f *telemetry.ForensicsSummary) string {
+	if warnPct <= 0 {
+		warnPct = 80
+	}
+	if ctxPct >= float64(warnPct) {
+		return fmt.Sprintf("上下文已达 %.0f%%，建议执行 /compact 压缩窗口", ctxPct)
+	}
+	if f == nil || !f.CompactRecommended {
+		return ""
+	}
+	switch f.CompactReason {
+	case "cache_drop":
+		return "近期出现缓存命中断崖，建议执行 /compact 止损"
+	case "high_usage":
+		return "上下文体量偏高，建议执行 /compact 降低边际成本"
+	case "long_uncompacted":
+		return "连续多轮未压缩且上下文较长，建议执行 /compact"
+	default:
+		return "建议执行 /compact 保持上下文轻盈"
+	}
 }

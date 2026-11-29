@@ -61,13 +61,15 @@ func TestEmbeddedHUDScriptContract(t *testing.T) {
 		"data-dock",
 		"data-theme",
 		"data-layout",
-		"上下文 /context",
-		"每轮遥测",
-		"额度与趋势",
-		"用量与热力",
+		">上下文<",
+		">轮次<",
+		">配额<",
+		">用量<",
 		"dot-grid",
 		"curve-svg",
-		"spark-svg",
+		"ring-row",
+		"q-ring-arc",
+		"kpi-strip",
 		"hm-wrap",
 		"turn-item",
 		"控制台",
@@ -452,6 +454,12 @@ const sampleData = {
   buckets: [
     { id: 'gemini-5h', group: 'Gemini', name: 'Gemini · 5小时限额', window: '5h', pct: 74.0, resetLeft: '1小时17分', trend: [100, 92, 85, 74] },
     { id: 'gemini-weekly', group: 'Gemini', name: 'Gemini · 周配额', window: 'weekly', pct: 93.4, resetLeft: '6天20小时', trend: [98, 95, 93.4] },
+    { id: 'claude-5h', group: 'Claude / GPT', name: 'Claude / GPT · 5小时限额', window: '5h', pct: 100.0, disabled: true, resetLeft: '4小时59分', burnHint: '受上级窗口限制，暂不适用' },
+    { id: 'claude-weekly', group: 'Claude / GPT', name: 'Claude / GPT · 周配额', window: 'weekly', pct: 22.0, resetLeft: '1天1小时', trend: [40, 30, 22] },
+  ],
+  accounts: [
+    { email: 'user@example.com', planName: 'Google AI Ultra', tightestPct: 0, active: true, runningSlots: 1 },
+    { email: 'alt@example.com', planName: 'Google AI Pro', tightestPct: 88, active: false, runningSlots: 0 },
   ],
   breakdown: [
     { key: 'system', name: '系统提示词', tokens: 17500 },
@@ -517,11 +525,22 @@ pop.dispatch('click', { target: turnsTab });
 assert(ovSr.getElementById('pop-body').innerHTML.includes('curve-svg'), 'renders growth curve SVG');
 assert(ovSr.getElementById('pop-body').innerHTML.includes('turn-item'), 'renders per-turn accordion');
 
-// Switch to 额度与趋势 tab -> renders quota sparklines & Colab
+// Switch to 配额 tab -> renders clean circular quota rings, other accounts & Colab without clutter
 const quotaTab = ovSr.querySelectorAll('.tab[data-tab]').find((t) => t.getAttribute('data-tab') === 'quota');
 pop.dispatch('click', { target: quotaTab });
-assert(ovSr.getElementById('pop-body').innerHTML.includes('spark-svg'), 'renders quota trend sparkline');
-assert(ovSr.getElementById('pop-body').innerHTML.includes('Colab 云算力'), 'renders colab status');
+const quotaHTML = ovSr.getElementById('pop-body').innerHTML;
+assert(quotaHTML.includes('ring-row'), 'renders circular quota ring row');
+assert(quotaHTML.includes('q-ring-arc'), 'renders SVG circular quota arcs');
+assert(quotaHTML.includes('Gemini 5h') && quotaHTML.includes('Claude 周'), 'renders concise Tatami ring labels');
+assert(!quotaHTML.includes('spark-svg'), 'omits noisy mini sparklines to match Web Console and MCP App');
+assert(quotaHTML.includes('其他账号') && quotaHTML.includes('mini-ring') && !quotaHTML.includes('>user<'), 'lists only other accounts without repeating current account');
+assert(quotaHTML.includes('>Colab<'), 'renders concise Colab banner');
+
+// Exhausted 0% bucket renders empty danger ring & topbar urgent 0% alert
+sampleData.buckets[3].pct = 0;
+window.__agymateHudUpdate(sampleData);
+assert.strictEqual(sr.getElementById('tb-q-val').textContent, '0%', 'topbar surfaces exhausted 0% quota');
+assert(ovSr.getElementById('pop-body').innerHTML.includes('q-ring-arc danger empty'), '0% ring uses clean empty danger arc');
 
 // Switch to 用量与热力 tab -> renders 12-week heatmap
 const hmTab = ovSr.querySelectorAll('.tab[data-tab]').find((t) => t.getAttribute('data-tab') === 'heatmap');
@@ -532,6 +551,55 @@ assert(ovSr.getElementById('pop-body').innerHTML.includes('hm-wrap'), 'renders 1
 window.dispatch('keydown', { key: 'Escape' });
 assert(!pop.classList.contains('open'), 'Escape closes popover');
 
+// 3b. Hot-reload fingerprint persistence: reinstalling over an existing HUD must preserve __agymateHudFp
+// so subsequent 3s SyncAll ticks take fast-path and never tear down an open popover.
+const fp = 'agy-hud-test-fp-v2';
+ctx.sampleData = sampleData;
+vm.runInContext(
+  '(() => {\n' +
+  '  if (typeof window.__agymateHudRemove === "function") { window.__agymateHudRemove(); }\n' +
+  '  delete window.__agymateHudRemove;\n' +
+  code + '\n' +
+  '  window.__agymateHudFp = ' + JSON.stringify(fp) + ';\n' +
+  '  window.__agymateHudUpdate(sampleData);\n' +
+  '})()',
+  ctx
+);
+assert.strictEqual(window.__agymateHudFp, fp, 'hot-reload preserves __agymateHudFp');
+
+// Also verify legacy ordering (fp set before hud.js executes while previous __agymateHudRemove exists) preserves fp
+const fp2 = 'agy-hud-test-fp-v3';
+vm.runInContext(
+  '(() => {\n' +
+  '  window.__agymateHudFp = ' + JSON.stringify(fp2) + ';\n' +
+  code + '\n' +
+  '  window.__agymateHudUpdate(sampleData);\n' +
+  '})()',
+  ctx
+);
+assert.strictEqual(window.__agymateHudFp, fp2, 'hud.js self-teardown does not clobber freshly assigned __agymateHudFp');
+
+const reloadedHost = document.getElementById('agymate-hud-host');
+reloadedHost.shadowRoot.getElementById('u-quota').dispatch('click');
+const reloadedPop = document.getElementById('agymate-overlay-host').shadowRoot.getElementById('pop');
+assert(reloadedPop.classList.contains('open'), 'popover opens after hot-reload');
+for (let tick = 0; tick < 3; tick++) {
+  const fastRes = vm.runInContext(
+    '(() => {\n' +
+    '  if (window.__agymateHudFp === ' + JSON.stringify(fp2) + ' && typeof window.__agymateHudUpdate === "function") {\n' +
+    '    window.__agymateHudUpdate(sampleData);\n' +
+    '    return "ok";\n' +
+    '  }\n' +
+    '  return "install";\n' +
+    '})()',
+    ctx
+  );
+  assert.strictEqual(fastRes, 'ok', 'subsequent sync ticks stay on fast-path');
+  assert(reloadedPop.classList.contains('open'), 'popover stays open across periodic HUD updates');
+}
+window.dispatch('keydown', { key: 'Escape' });
+assert(!reloadedPop.classList.contains('open'), 'Escape closes reloaded popover');
+
 // 4. Narrow titlebar collapses layout to ring-only
 fakeTitlebar.setRect({ left: 0, top: 0, right: 420, bottom: 40, width: 420, height: 40 });
 window.dispatch('resize', {});
@@ -541,8 +609,9 @@ fakeTitlebar = null;
 mockColorScheme = 'dark';
 mockBg = 'rgb(24, 24, 27)';
 window.__agymateHudUpdate(sampleData);
-assert.strictEqual(host.getAttribute('data-dock'), 'fixed', 'falls back to fixed dock when no titlebar');
-assert.strictEqual(host.getAttribute('data-theme'), 'dark', 'adapts to dark theme dynamically');
+const activeHost = document.getElementById('agymate-hud-host');
+assert.strictEqual(activeHost.getAttribute('data-dock'), 'fixed', 'falls back to fixed dock when no titlebar');
+assert.strictEqual(activeHost.getAttribute('data-theme'), 'dark', 'adapts to dark theme dynamically');
 
 window.__agymateHudRemove();
 assert.strictEqual(document.getElementById('agymate-hud-host'), null, 'topbar host removed');

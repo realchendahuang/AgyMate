@@ -403,6 +403,74 @@ func TestHubProfileCreateAndDeleteRoutes(t *testing.T) {
 	}
 }
 
+func TestOverviewKeepsSandboxIdentityOnAccountMismatch(t *testing.T) {
+	isolateHubTestEnv(t)
+
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+	cfg.Colab.Enabled = false
+	srv := NewServer(cfg, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>AgyMate</html>")}})
+
+	srv.mu.Lock()
+	srv.instList = []instances.Instance{
+		{ID: "main", Label: "Antigravity", Kind: instances.KindMain, Account: "owner@gmail.com"},
+		{
+			ID:              "box1",
+			Label:           "BOX1",
+			Kind:            instances.KindProfile,
+			Account:         "sandbox1@gmail.com",
+			SandboxAccount:  "sandbox1@gmail.com",
+			AccountMismatch: "owner@gmail.com", // host keychain leaked into the sandbox
+			AuthState:       "ok",
+			Running:         true,
+		},
+	}
+	srv.snapshots = map[string]rpc.InstanceSnapshot{
+		"main": {Email: "owner@gmail.com", PlanName: "Google AI Ultra", TierID: "ultra",
+			Buckets: []rpc.QuotaBucket{{BucketID: "claude_5h", DisplayName: "Claude", Window: "5h", RemainingPct: 90}}},
+		"box1": {Email: "owner@gmail.com", PlanName: "Google AI Ultra", TierID: "ultra",
+			Buckets: []rpc.QuotaBucket{{BucketID: "claude_5h", DisplayName: "Claude", Window: "5h", RemainingPct: 12}}},
+	}
+	srv.instToday = map[string]telemetry.InstAggregate{}
+	srv.mu.Unlock()
+
+	ov := srv.BuildOverview()
+
+	var box *InstanceView
+	for i := range ov.Instances {
+		if ov.Instances[i].ID == "box1" {
+			box = &ov.Instances[i]
+		}
+	}
+	if box == nil {
+		t.Fatal("box1 instance missing from overview")
+	}
+	if box.Account != "sandbox1@gmail.com" {
+		t.Fatalf("mismatched sandbox must keep its own identity, got %q", box.Account)
+	}
+	if box.AccountMismatch != "owner@gmail.com" {
+		t.Fatalf("expected mismatch surfaced as owner@gmail.com, got %q", box.AccountMismatch)
+	}
+
+	// The leaked account must not absorb box1, and box1 must not inherit owner's quota.
+	for _, acct := range ov.Accounts {
+		if acct.Email == "owner@gmail.com" {
+			for _, iv := range acct.Instances {
+				if iv.ID == "box1" {
+					t.Fatalf("box1 must not be grouped under the leaked account")
+				}
+			}
+		}
+		if acct.Email == "sandbox1@gmail.com" {
+			for _, b := range acct.Buckets {
+				if b.RemainingPct == 12 {
+					t.Fatalf("leaked account quota must not be attributed to the sandbox")
+				}
+			}
+		}
+	}
+}
+
 func TestEffectiveMonthlySubUSD(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Pricing.UltraMonthlyUSD = 0

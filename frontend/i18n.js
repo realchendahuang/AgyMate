@@ -254,6 +254,62 @@
     '合计占用': 'Total Size',
     '清理策略': 'Policy',
 
+    // v0.6 Project Billing, Forensics, Export & Recap
+    '缓存读取': 'Cache',
+    '昨日消费': 'Yesterday Spend',
+    '近5小时消费': 'Last 5h Spend',
+    '近7天消费': 'Last 7d Spend',
+    '本月消费': 'This Month Spend',
+    '全部时间消费': 'All-Time Spend',
+    '分享卡片': 'Share Recap',
+    '全部项目': 'All Projects',
+    '未关联工作区': 'Unassigned Workspace',
+    '查看全部项目': 'All Projects',
+    '项目': 'Projects',
+    '所属项目': 'Project',
+    '配额恢复提醒': 'On Quota Refill',
+    '耗尽重置后自动通知恢复可用': 'Notify when a depleted pool refills',
+    '可选外部编排器，留空仅用内置 OAuth': 'Optional external CLI; leave empty for built-in OAuth',
+    '留空仅用内置 OAuth': 'Leave empty for built-in OAuth',
+    '账单复盘卡片': 'Usage Recap Card',
+    '纯本地生成 · 不含邮箱与路径': 'Generated locally · No emails or paths',
+    '暖纸浅色': 'Warm Light',
+    '炭灰深色': 'App Dark',
+    '隐藏项目名称': 'Hide project names',
+    '下载 SVG': 'Download SVG',
+    '下载 PNG': 'Download PNG',
+    '复制图片': 'Copy Image',
+    'SVG 复盘卡片已下载': 'SVG recap downloaded',
+    'PNG 复盘卡片已下载': 'PNG recap downloaded',
+    '复盘卡片已复制到剪贴板': 'Recap image copied to clipboard',
+    '上下文法医诊断': 'Context Forensics',
+    '最吃上下文的工具排行': 'Top Context-Heavy Tools',
+    '峰值上下文': 'Peak Context',
+    '膨胀拐点': 'Spikes',
+    '缓存断崖': 'Cache Busts',
+    '估算缓存浪费': 'Est. Cache Waste',
+    '健康': 'Healthy',
+    '关注': 'Watch',
+    '偏高': 'Critical',
+    '脱敏路径与密钥': 'Redact paths & secrets',
+    '精简 Markdown': 'Digest MD',
+    '完整 Markdown': 'Full MD',
+    '复制交接简报': 'Copy Handoff',
+    '交接简报': 'Handoff prompt',
+    '会话法医与导出': 'Forensics & Export',
+    '点击任意调用或会话查看法医详情': 'Click any call or session for forensics',
+    '膨胀': 'Spike',
+    '压缩': 'Compact',
+    '切换模型': 'Model switch',
+    '缓存超时过期': 'Cache TTL',
+    '上下文压缩': 'Compaction',
+    '系统前缀变动': 'Prefix change',
+    '缓存失效': 'Cache miss',
+    '最近轮次出现缓存命中断崖，建议尽快执行 /compact 止损。': 'Recent prompt-cache drop detected — consider running /compact soon.',
+    '当前上下文体量偏高，建议执行 /compact 释放窗口并降低每轮边际费用。': 'Context size is high — consider running /compact to cut per-turn cost.',
+    '连续多轮未压缩且上下文较长，建议执行 /compact 保持响应轻盈。': 'Long uncompacted thread — consider running /compact to keep turns lean.',
+    '建议适时执行 /compact 保持上下文轻盈。': 'Consider running /compact to keep context lean.',
+
     // Status & Badges
     '运行中': 'Running',
     '待确认': 'Waiting',
@@ -682,6 +738,17 @@
     if (!translated) {
       // Partial token replacement for compound status chips/badges
       translated = trimmed
+        .replace(/近5小时/g, 'Last 5h')
+        .replace(/近7天/g, 'Last 7d')
+        .replace(/全部时间/g, 'All Time')
+        .replace(/今日/g, 'Today')
+        .replace(/昨日/g, 'Yesterday')
+        .replace(/本月/g, 'This Month')
+        .replace(/按5分钟/g, '5m')
+        .replace(/按15分钟/g, '15m')
+        .replace(/按小时/g, 'Hourly')
+        .replace(/按天/g, 'Daily')
+        .replace(/按月/g, 'Monthly')
         .replace(/5小时/g, '5h')
         .replace(/周配额/g, 'Weekly')
         .replace(/日配额/g, 'Daily')
@@ -697,6 +764,21 @@
         .replace(/台实例/g, ' VMs')
         .replace(/台/g, ' VMs')
         .replace(/个账号/g, ' accounts')
+        .replace(/^缓存健康 · 命中率 ([\d.]+%)$/, 'Cache healthy · $1 hit rate')
+        .replace(/^检测到 (\d+) 次缓存断崖 · 估算多花 (.+)$/, '$1 cache busts detected · est. $2 wasted')
+        .replace(/^检测到 (\d+) 次缓存断崖$/, '$1 cache busts detected')
+        .replace(/^当前缓存命中率偏低（([\d.]+%)）$/, 'Low cache hit rate ($1)')
+        .replace(/^全部 \((\d+)\)$/, 'All ($1)')
+        .replace(/^膨胀拐点 \((\d+)\)$/, 'Spikes ($1)')
+        .replace(/^缓存断崖 \((\d+)\)$/, 'Cache Busts ($1)')
+        .replace(/^压缩点 \((\d+)\)$/, 'Compacts ($1)')
+        .replace(/^断崖 · (.+)$/, 'Bust · $1')
+        .replace(/^(\d+) 次$/, '$1')
+        .replace(/上下文压缩 (\d+) 次/g, '$1 compactions')
+        .replace(/缓存累计省下 /g, 'Cache saved ')
+        .replace(/含子代理 (\d+) 次/g, '$1 subagent calls')
+        .replace(/(\d+) 会话/g, '$1 sessions')
+        .replace(/缓存 (\d+%)/g, 'Cache $1')
         .replace(/个窗口/g, ' windows')
         .replace(/次调用/g, ' calls');
       if (translated === trimmed) return raw;

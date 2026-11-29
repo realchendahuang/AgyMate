@@ -434,22 +434,17 @@ func healHomeSymlinks(realHome, profileHome, policy string) (repaired []string, 
 		}
 	}
 
-	// Keychain dir symlink for macOS compatibility
+	// Antigravity >= 2.36 probes the login keychain (authstore.keychainAvailable) and
+	// prefers it over the sandboxed jetski-standalone-oauth-token. Linking the host
+	// ~/Library/Keychains into the sandbox therefore leaks the main account into
+	// isolated instances, so we must never create that link and actively undo it.
 	if runtime.GOOS == "darwin" {
-		realKC := filepath.Join(realHome, "Library", "Keychains")
-		profLib := filepath.Join(profileHome, "Library")
-		profKC := filepath.Join(profLib, "Keychains")
-		if dirExists(realKC) {
-			_ = os.MkdirAll(profLib, 0o700)
-			if linfo, err := os.Lstat(profKC); err == nil {
-				if linfo.Mode()&os.ModeSymlink != 0 {
-					if _, err := os.Stat(profKC); err != nil {
-						_ = os.Remove(profKC)
-						_ = os.Symlink(realKC, profKC)
-					}
+		profKC := filepath.Join(profileHome, "Library", "Keychains")
+		if linfo, err := os.Lstat(profKC); err == nil {
+			if linfo.Mode()&os.ModeSymlink != 0 {
+				if os.Remove(profKC) == nil {
+					removed = append(removed, "Library/Keychains")
 				}
-			} else if os.IsNotExist(err) {
-				_ = os.Symlink(realKC, profKC)
 			}
 		}
 	}

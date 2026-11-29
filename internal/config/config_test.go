@@ -13,14 +13,20 @@ import (
 
 func TestDefaultConfigDeterministic(t *testing.T) {
 	cfg := DefaultConfig()
-	if !cfg.CDP.ZhInject {
-		t.Fatalf("expected DefaultConfig CDP.ZhInject true (built-in engine), got false")
+	if cfg.CDP.ZhInject {
+		t.Fatalf("expected DefaultConfig CDP.ZhInject false (locale-aware portable default), got true")
 	}
 	if cfg.CDP.ZhScriptPath != "" {
 		t.Fatalf("expected DefaultConfig CDP.ZhScriptPath empty (use built-in), got %q", cfg.CDP.ZhScriptPath)
 	}
 	if cfg.Colab.Enabled {
 		t.Fatalf("expected DefaultConfig Colab.Enabled false, got true")
+	}
+	if cfg.Colab.CLIPath != "" {
+		t.Fatalf("expected DefaultConfig Colab.CLIPath empty, got %q", cfg.Colab.CLIPath)
+	}
+	if !cfg.Telegram.NotifyQuotaRefill {
+		t.Fatalf("expected DefaultConfig Telegram.NotifyQuotaRefill true, got false")
 	}
 	if cfg.Pricing.UltraMonthlyUSD != 0 {
 		t.Fatalf("expected DefaultConfig UltraMonthlyUSD 0 (auto), got %v", cfg.Pricing.UltraMonthlyUSD)
@@ -76,20 +82,35 @@ func TestLoadAutoDetectsFirstRunOptionalFeatures(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("AGYMATE_CONFIG", filepath.Join(home, ".config", "agymate", "config.json"))
 	t.Setenv("PATH", t.TempDir())
+	t.Setenv("LC_ALL", "")
+	t.Setenv("LC_MESSAGES", "")
+	t.Setenv("LANGUAGE", "")
+	t.Setenv("LANG", "en_US.UTF-8")
 
-	// Case 1: clean environment without optional integrations (built-in zh engine enabled by default).
+	// Case 1a: English locale clean environment disables zhInject by default.
 	cfg, err := Load()
 	if err != nil {
-		t.Fatalf("Load clean failed: %v", err)
+		t.Fatalf("Load clean EN failed: %v", err)
 	}
-	if !cfg.CDP.ZhInject || cfg.CDP.ZhScriptPath != "" {
-		t.Fatalf("expected built-in ZhInject=true with empty override path, got zh=%v path=%q", cfg.CDP.ZhInject, cfg.CDP.ZhScriptPath)
+	if cfg.CDP.ZhInject || cfg.CDP.ZhScriptPath != "" {
+		t.Fatalf("expected ZhInject=false under en_US locale, got zh=%v path=%q", cfg.CDP.ZhInject, cfg.CDP.ZhScriptPath)
 	}
 	if cfg.Colab.Enabled {
 		t.Fatalf("expected Colab.Enabled false when colab-safe absent")
 	}
 
-	// Case 2: optional external inject.js and colab-safe installed, no config.json yet.
+	// Case 1b: Chinese locale clean environment enables built-in zhInject automatically.
+	t.Setenv("LANG", "zh_CN.UTF-8")
+	cfgZH, err := Load()
+	if err != nil {
+		t.Fatalf("Load clean ZH failed: %v", err)
+	}
+	if !cfgZH.CDP.ZhInject || cfgZH.CDP.ZhScriptPath != "" {
+		t.Fatalf("expected built-in ZhInject=true under zh_CN locale, got zh=%v path=%q", cfgZH.CDP.ZhInject, cfgZH.CDP.ZhScriptPath)
+	}
+
+	// Case 2: optional external inject.js and colab-safe installed under EN locale, no config.json yet.
+	t.Setenv("LANG", "en_US.UTF-8")
 	zhPath := filepath.Join(home, ".antigravity-zh", "inject.js")
 	if err := os.MkdirAll(filepath.Dir(zhPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -113,10 +134,10 @@ func TestLoadAutoDetectsFirstRunOptionalFeatures(t *testing.T) {
 		t.Fatalf("expected ZhInject enabled with external override detected, got zh=%v path=%q", cfg.CDP.ZhInject, cfg.CDP.ZhScriptPath)
 	}
 	if !cfg.Colab.Enabled {
-		t.Fatalf("expected Colab.Enabled auto-enabled when %s exists", colabPath)
+		t.Fatalf("expected Colab.Enabled true when colab-safe detected")
 	}
 
-	// Case 3: explicit config.json overrides environment detection and preserves 0/empty values.
+	// Case 3: explicit config.json overrides environment detection and preserves 0/empty/true values.
 	cfg.CDP.ZhInject = false
 	cfg.Colab.Enabled = false
 	cfg.Pricing.UltraMonthlyUSD = 0
@@ -132,6 +153,60 @@ func TestLoadAutoDetectsFirstRunOptionalFeatures(t *testing.T) {
 	}
 	if loaded.Pricing.UltraMonthlyUSD != 0 {
 		t.Fatalf("expected explicit 0 subscription baseline preserved, got %v", loaded.Pricing.UltraMonthlyUSD)
+	}
+
+	// Case 4: Existing saved config.json preserves explicit zhInject=true even under en_US locale.
+	savedCfg := DefaultConfig()
+	savedCfg.CDP.ZhInject = true
+	if err := Save(savedCfg); err != nil {
+		t.Fatalf("Save explicit config failed: %v", err)
+	}
+	reloaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load existing config failed: %v", err)
+	}
+	if !reloaded.CDP.ZhInject {
+		t.Fatalf("expected saved zhInject=true to be preserved")
+	}
+}
+
+func TestEvaluateQuotaRefillStateMachine(t *testing.T) {
+	st := LoadState(filepath.Join(t.TempDir(), "state.json"))
+	now := time.Unix(1_700_000_000, 0)
+	key := "alice@example.com:claude_weekly"
+
+	// Healthy from the start -> must never emit a false refill alert.
+	if st.EvaluateQuotaRefill(key, 100, 20, now.Unix()+3600, now) {
+		t.Fatalf("unexpected refill alert when bucket was never low")
+	}
+
+	// Drops to 0% -> records low seen, no refill yet.
+	if st.EvaluateQuotaRefill(key, 0, 20, now.Unix()+3600, now) {
+		t.Fatalf("unexpected refill alert while exhausted")
+	}
+
+	// Partial recovery (50%) -> still below 80% threshold.
+	if st.EvaluateQuotaRefill(key, 50, 20, now.Unix()+7200, now.Add(time.Hour)) {
+		t.Fatalf("unexpected refill alert at 50%%")
+	}
+
+	// Full refill (100%) on new reset window -> fires once!
+	nextReset := now.Unix() + 7*86400
+	if !st.EvaluateQuotaRefill(key, 100, 20, nextReset, now.Add(2*time.Hour)) {
+		t.Fatalf("expected refill alert on recovery to 100%%")
+	}
+
+	// Repeated poll at 100% -> deduplicated!
+	if st.EvaluateQuotaRefill(key, 100, 20, nextReset, now.Add(2*time.Hour+time.Minute)) {
+		t.Fatalf("expected duplicate refill alert to be suppressed")
+	}
+
+	// Next cycle: drops again, then refills on a later reset window -> fires again!
+	if st.EvaluateQuotaRefill(key, 10, 20, nextReset, now.Add(24*time.Hour)) {
+		t.Fatalf("unexpected refill alert while low in cycle 2")
+	}
+	if !st.EvaluateQuotaRefill(key, 95, 20, nextReset+7*86400, now.Add(8*24*time.Hour)) {
+		t.Fatalf("expected refill alert in cycle 2")
 	}
 }
 

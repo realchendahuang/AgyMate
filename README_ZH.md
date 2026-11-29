@@ -1,32 +1,32 @@
 # AgyMate
 
-**专为 Antigravity 打造的本地遥测守护中心（Hub）、命令行工具（CLI）、只读 SQLite 账单分析器、安全多开管理器及原生 MCP App 插件套件。**
+**专为 Antigravity 打造的本地驾驶舱与知识黑匣子 —— 实时配额监控、上下文法医诊断、按项目只读 SQLite 账单、会话 Markdown/交接简报导出、账单复盘分享卡、安全多开管理及原生 MCP App。**
 
 [English](README.md) | 简体中文
 
-> **开源声明**：AgyMate 是独立的非官方社区伴侣工具。全部数据仅在本机闭环运行，零远端遥测上报；对 Antigravity 本地 SQLite 数据库严格只读（`mode=ro&query_only=1`），不修改官方客户端程序。
+> **开源声明**：AgyMate 是独立的非官方社区伴侣工具。全部数据仅在本机闭环运行，零远端遥测上报；对 Antigravity 本地 SQLite 数据库严格只读（`mode=ro&query_only=1`），不修改官方客户端程序，不做多号反代劫持。
 
 ---
 
 ## 核心特性
 
-- **按 Google 账号聚合的多实例全景视图**
-  自动发现官方 `Antigravity`、可选 `Antigravity IDE`、隔离多开目录（`~/.antigravity-profiles/<name>`）以及临时 `--user-data-dir` 进程；将登录同一账号的多个客户端归并至同一张卡片，并持久化离线配额快照。
-- **实时配额余量、重置倒计时与燃尽预警（Runway）**
-  通过本机 Connect-RPC 轮询活跃 Language Server，实时采集 5 小时 / 周度配额桶、各模型剩余比例、重置倒计时、小时燃烧耗尽预警以及当前会话上下文构成明细。
-- **本地 SQLite 只读 Token 账单与订阅回本分析**
-  只读扫描本地对话 WAL 数据库（支持今日、昨日、近 5 小时、近 7 天、本月、全部等区间），自动折算 USD / CNY 等效 API 账单、缓存命中节省金额及订阅回本倍数（自动识别 `Pro` `$20` / `Ultra` `$200` 或自定义月费基准）；支持通过 `~/.config/agymate/pricing.json` 热加载自定义模型名称与单价，无需重新编译。
+- **面向单账号开箱即用，兼顾多开进阶管理**
+  首次安装按系统语言自动收敛默认行为，支持中英双语瞬时切换与 URL `#hash` 直达路由（`#overview`、`#telemetry`、`#sessions`、`#doctor`、`#storage`、`#settings`）；多账号用户亦可安全创建、自愈、启停隔离沙盒（`agymate profile ...`），并对官方 `main` 与 `ide` 实施严格只读保护。
+- **全链路上下文法医与实时 `/compact` 建议**
+  只读解析每轮 Token 增量、缓存命中与工具占用，自动标出 **膨胀拐点**、**缓存断崖**（识别切换模型 / 缓存超时 / 压缩 / 前缀变动根因）、**估算缓存失效浪费** 与 **最吃上下文的工具排行**，并在 Web 控制台与 CDP 悬浮窗同步给出 `/compact` 止损建议。
+- **按项目（Workspace）只读账单、子代理归并与订阅回本分析**
+  纯 SQLite 聚合项目级费用与缓存效率，自动沿 `parent_conversation_id` 将子代理成本归并到父项目，支持点击项目下钻筛选账单与会话；支持 `today` / `yesterday` / `last_5h` / `last_7d` / `this_month` / `all` 区间、USD / CNY 换算、`Pro` (`$20`) / `Ultra` (`$200`) 回本倍率，以及 `~/.config/agymate/pricing.json` 热加载自定义模型单价。
+- **双引擎会话导出、换号交接简报与复盘分享卡**
+  - 支持将任意本地会话（含已修剪后由本地 FTS 索引还原的历史会话）导出为 **精简决策版 (`digest`)** 或 **完整记录版 (`full`)** Markdown（Web 一键下载 / CLI `agymate export`），以及一键复制 **跨号/新会话交接简报 (`handoff`)**；
+  - 账单页内置纯前端 **Claude 杂志风 SVG / PNG 复盘分享卡片**（暖纸浅色 / 炭灰深色双主题）；
+  - 全链路提供明确 **脱敏开关**（UI 勾选框 / CLI `--redact`），可自由选择是否掩码本机路径、邮箱、常见 API Key/Token 与项目名。
+- **实时配额余量、耗尽预警与满血复活反向通知**
+  通过本机 Connect-RPC 实时采集 5 小时 / 周度配额桶、重置倒计时与燃尽预测；仅无损合并 `~/.gemini/config/hooks.json` 中的 `"agymate"` 键，支持通过 **Telegram** 与 **通用 Webhook**（Slack、Discord、飞书、钉钉、企业微信、Bark、HMAC JSON）推送任务完成、异常中断、卡审批、**低配额预警** 及 **配额重置满血复活提醒**。
 - **多形态轻量入口（无 Electron/WebView 重壳）**
-  - **Antigravity 原生插件 & MCP App（v2.34+）**：安装至 `~/.gemini/config/plugins/agymate`，支持左侧栏 **Plugins > AgyMate** 全页视图、右侧 **`+` > AgyMate** 辅助面板与对话内联卡片（`agymate_hub`），CLI/IDE 自动降级纯文本；
-  - **独立 Web 控制台**：直接访问 `http://127.0.0.1:3778`（支持一键中英双语切换）；
-  - **内置 Antigravity 客户端动态中文汉化 & 右上角毛玻璃悬浮窗（HUD）**：内置完整的 Antigravity 2.x 界面中文汉化引擎（支持自定义本地 `inject.js` 覆盖）与可拖拽 Shadow-DOM 状态微胶囊。隔离多开实例会自动附加临时 CDP 端口；针对 Antigravity `2.33+` 关闭默认调试口的官方客户端，可通过 `agymate launch`（或 macOS 运行 `agymate launch --install-app` 生成 `Antigravity (AgyMate).app` 快捷启动器）在不修改官方安装包、不破坏签名的前提下立即恢复悬浮窗与客户端汉化；
-  - **Antigravity Sidecar & Magpie 页面插件**：支持窄栏自适应 Sidecar 以及可选 [Magpie](https://github.com/yetone/magpie) 主题融合内嵌页。
-- **安全隔离的多开沙盒生命周期管理**
-  基于官方客户端实现多账号隔离运行（`agymate profile create|launch|stop|heal|delete`），自动清理过期锁与修复断链，并对官方 `main` 与 `ide` 实施严格只读保护。
-- **多账号 Google Colab 云算力池与孤儿 VM 清场**
-  内置 PKCE OAuth2 多账号绑定（`agymate colab login`），实时监控 CCU 余额、燃烧速率与可用 GPU/TPU，支持一键强制销毁残留孤儿虚拟机（`agymate colab nuke`）。
-- **无损 Hooks 与多通道消息提醒（Telegram + 通用 Webhook）**
-  仅合并 `~/.gemini/config/hooks.json` 中的 `"agymate"` 键（完整保留用户已有第三方 Hooks，绝不拦截权限确认弹窗）；任务完成、异常中断、卡审批或低配额时，支持通过 **Telegram** 与 **通用 Webhook**（自动识别 Slack、Discord、飞书/Lark、钉钉、企业微信、Bark 及 HMAC 签名标准 JSON）推送告警。
+  - **Antigravity 原生插件 & MCP App（v2.34+）**：左侧栏 **Plugins > AgyMate**、右侧辅助栏与对话内联卡片（`agymate_hub`）；
+  - **独立 Web 控制台**：`http://127.0.0.1:3778`（暖羊皮纸 / 炭灰深色双主题 + `⌘K` 快速跳转）；
+  - **Shadow-DOM 悬浮窗（HUD）与可选内置客户端汉化**：中文系统环境首次安装自动开启内置动态汉化引擎（英文环境默认关闭，可随时通过 `agymate zh on|off` 切换），通过 `agymate launch`（或 macOS `agymate launch --install-app`）无损挂载；
+  - **可选多账号 Google Colab 云算力池**：内置 PKCE OAuth2 绑定（`agymate colab login`）、CCU 余额监控与一键孤儿 VM 清场（`agymate colab nuke`）。
 
 ---
 
@@ -126,11 +126,12 @@ agymate config path | show [--unmasked] | set <key> <value> | reset --yes
 agymate service status | install | restart | uninstall
 agymate serve [--addr 127.0.0.1:3778]
 
-# 账号总览、配额、账单与全文检索
+# 账号总览、配额、账单、全文检索与会话导出
 agymate status [--json]
 agymate quota [--json]
 agymate tokens --preset last_7d [--mode std|promo|nc_std|nc_promo] [--instance main] [--csv | --json]
-agymate search <关键词> [--limit 25]
+agymate search <关键词> [--workspace <路径>] [--limit 25]
+agymate export [cascade-id|latest] [--mode digest|full|handoff] [--redact] [--out recap.md]
 
 # 隔离多开实例沙盒管理（main 与 ide 严格受只读保护）
 agymate profile list

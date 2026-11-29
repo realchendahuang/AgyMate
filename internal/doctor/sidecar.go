@@ -395,41 +395,44 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
 <style>
   :root {
     color-scheme: dark light;
-    --bg: #0d1017;
-    --card: #151923;
-    --card-border: rgba(148, 163, 184, 0.16);
-    --code-bg: rgba(15, 23, 42, 0.72);
-    --text: #f1f5f9;
-    --muted: #94a3b8;
-    --subtle: #64748b;
-    --accent: #6366f1;
-    --accent-hover: #4f46e5;
-    --accent-fg: #ffffff;
-    --warn: #f59e0b;
-    --warn-bg: rgba(245, 158, 11, 0.14);
-    --ok: #10b981;
-    --btn-ghost: rgba(148, 163, 184, 0.12);
-    --btn-ghost-hover: rgba(148, 163, 184, 0.2);
-    --shadow: 0 18px 42px rgba(0, 0, 0, 0.42);
+    --bg: #262624;
+    --card: #30302e;
+    --card-border: #3d3d3a;
+    --code-bg: #1f1e1d;
+    --text: #faf9f5;
+    --muted: #c2c0b6;
+    --subtle: #9c9a92;
+    --accent: #faf9f5;
+    --accent-hover: #e8e6dc;
+    --accent-fg: #141413;
+    --warn: #e69274;
+    --warn-bg: rgba(217, 119, 87, 0.18);
+    --ok: #84bfa9;
+    --ok-bg: rgba(98, 153, 135, 0.18);
+    --focus: #c46849;
+    --btn-ghost: rgba(250, 249, 245, 0.08);
+    --btn-ghost-hover: rgba(250, 249, 245, 0.14);
+    --shadow: 0 12px 36px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(250, 249, 245, 0.08);
   }
   @media (prefers-color-scheme: light) {
     :root {
-      --bg: #f6f8fb;
+      --bg: #faf9f5;
       --card: #ffffff;
-      --card-border: rgba(15, 23, 42, 0.10);
-      --code-bg: #f1f5f9;
-      --text: #0f172a;
-      --muted: #475569;
-      --subtle: #64748b;
-      --accent: #4f46e5;
-      --accent-hover: #4338ca;
-      --accent-fg: #ffffff;
-      --warn: #d97706;
-      --warn-bg: rgba(217, 119, 6, 0.10);
-      --ok: #059669;
-      --btn-ghost: rgba(15, 23, 42, 0.06);
-      --btn-ghost-hover: rgba(15, 23, 42, 0.11);
-      --shadow: 0 12px 32px rgba(15, 23, 42, 0.08);
+      --card-border: #e8e6dc;
+      --code-bg: #f5f4ed;
+      --text: #141413;
+      --muted: #4d4c48;
+      --subtle: #5e5d59;
+      --accent: #141413;
+      --accent-hover: #30302e;
+      --accent-fg: #faf9f5;
+      --warn: #b55432;
+      --warn-bg: rgba(235, 201, 183, 0.44);
+      --ok: #3c6e5d;
+      --ok-bg: rgba(188, 209, 202, 0.42);
+      --btn-ghost: rgba(20, 20, 19, 0.06);
+      --btn-ghost-hover: rgba(20, 20, 19, 0.11);
+      --shadow: 0 4px 20px rgba(20, 20, 19, 0.06), 0 0 0 1px rgba(20, 20, 19, 0.06);
     }
   }
   * { box-sizing: border-box; }
@@ -440,48 +443,50 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
     align-items: center;
     justify-content: center;
     padding: 16px;
-    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", system-ui, sans-serif;
+    font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", sans-serif;
     background: var(--bg);
     color: var(--text);
-    line-height: 1.5;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
   }
   .card {
     width: 100%%;
-    max-width: 392px;
+    max-width: 396px;
     background: var(--card);
     border: 1px solid var(--card-border);
-    border-radius: 14px;
-    padding: 20px 18px 18px;
+    border-radius: 16px;
+    padding: 22px 20px 20px;
     box-shadow: var(--shadow);
   }
   .badge {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 6px;
     padding: 3px 10px;
-    border-radius: 999px;
+    border-radius: 9999px;
     font-size: 11.5px;
-    font-weight: 600;
+    font-weight: 500;
     color: var(--warn);
     background: var(--warn-bg);
     margin-bottom: 12px;
   }
   .dot {
-    width: 7px;
-    height: 7px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%%;
     background: currentColor;
-    animation: pulse 1.8s ease-in-out infinite;
+    animation: pulse 2.4s ease-in-out infinite;
   }
-  .badge.ok { color: var(--ok); background: rgba(16, 185, 129, 0.14); }
+  .badge.ok { color: var(--ok); background: var(--ok-bg); }
   @keyframes pulse {
     0%%, 100%% { opacity: 1; transform: scale(1); }
-    50%% { opacity: 0.45; transform: scale(0.86); }
+    50%% { opacity: 0.45; transform: scale(0.92); }
   }
   h1 {
     margin: 0 0 6px;
-    font-size: 16px;
-    font-weight: 650;
+    font-family: "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", serif;
+    font-size: 19px;
+    font-weight: 500;
     letter-spacing: -0.01em;
   }
   .desc {
@@ -490,18 +495,19 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
     color: var(--muted);
   }
   .desc code {
-    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
     font-size: 11.5px;
-    padding: 1px 5px;
-    border-radius: 5px;
+    padding: 1px 6px;
+    border-radius: 6px;
     background: var(--code-bg);
+    border: 1px solid var(--card-border);
     color: var(--text);
   }
   .cmd-box {
     border: 1px solid var(--card-border);
     background: var(--code-bg);
-    border-radius: 10px;
-    padding: 10px 11px;
+    border-radius: 12px;
+    padding: 10px 12px;
     margin-bottom: 14px;
   }
   .cmd-head {
@@ -516,16 +522,18 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
     border: 0;
     background: var(--btn-ghost);
     color: var(--text);
-    font-size: 11px;
-    padding: 2px 8px;
-    border-radius: 5px;
+    font-size: 11.5px;
+    font-weight: 500;
+    padding: 3px 9px;
+    border-radius: 6px;
     cursor: pointer;
-    transition: background 0.15s;
+    transition: background 60ms ease;
   }
   .copy-btn:hover { background: var(--btn-ghost-hover); }
+  .copy-btn:focus-visible, .retry-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .cmd-line {
-    font-family: ui-monospace, "SF Mono", Menlo, monospace;
-    font-size: 12.5px;
+    font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 12px;
     font-weight: 500;
     word-break: break-all;
     user-select: all;
@@ -547,14 +555,15 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
     background: var(--accent);
     color: var(--accent-fg);
     font-size: 12.5px;
-    font-weight: 600;
-    padding: 7px 14px;
+    font-weight: 500;
+    padding: 8px 15px;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.15s, opacity 0.15s;
+    transition: opacity 60ms ease, transform 120ms ease;
   }
-  .retry-btn:hover { background: var(--accent-hover); }
-  .retry-btn:disabled { opacity: 0.65; cursor: default; }
+  .retry-btn:hover { opacity: 0.88; }
+  .retry-btn:active { transform: scale(0.985) translateY(0.5px); }
+  .retry-btn:disabled { opacity: 0.45; cursor: default; }
   .status-tip {
     font-size: 11.5px;
     color: var(--subtle);
@@ -570,10 +579,14 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
   summary { cursor: pointer; user-select: none; }
   .err-raw {
     margin-top: 6px;
-    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
     font-size: 11px;
     word-break: break-word;
     opacity: 0.88;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dot { animation: none !important; }
+    .retry-btn:active { transform: none !important; }
   }
 </style>
 </head>

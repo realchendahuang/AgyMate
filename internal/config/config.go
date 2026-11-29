@@ -121,6 +121,7 @@ type TelegramConfig struct {
 	NotifyMinDurationSec int    `json:"notifyMinDurationSec"`
 	NotifyOnStuckSec     int    `json:"notifyOnStuckSec"`
 	NotifyLowQuota       bool   `json:"notifyLowQuota"`
+	NotifyQuotaRefill    bool   `json:"notifyQuotaRefill"`
 }
 
 // PricingConfig controls API value estimation and display currency.
@@ -149,7 +150,7 @@ func DefaultConfig() Config {
 		QuotaWarnPct:    20,
 		CDP: CDPConfig{
 			Enabled:      true,
-			ZhInject:     true,
+			ZhInject:     false,
 			ZhScriptPath: "",
 			WindowHUD:    true,
 			HUDPosition:  "top-right",
@@ -164,6 +165,7 @@ func DefaultConfig() Config {
 			NotifyMinDurationSec: 60,
 			NotifyOnStuckSec:     45,
 			NotifyLowQuota:       true,
+			NotifyQuotaRefill:    true,
 		},
 		Webhook: WebhookConfig{
 			Enabled: false,
@@ -180,7 +182,7 @@ func DefaultConfig() Config {
 		Paths: defaultPathsConfig(runtime.GOOS),
 		Colab: ColabConfig{
 			Enabled:           false,
-			CLIPath:           "~/.local/bin/colab-safe",
+			CLIPath:           "",
 			PollIntervalSec:   60,
 			MonthlyAllowance:  2000.0,
 			WarnActiveMinutes: 30,
@@ -384,15 +386,58 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
+// IsChineseSystemLocale reports whether the current process locale prefers Chinese.
+func IsChineseSystemLocale() bool {
+	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"} {
+		v := strings.ToLower(strings.TrimSpace(os.Getenv(k)))
+		if v == "" {
+			continue
+		}
+		// LANGUAGE may contain colon-separated fallbacks like "zh_CN:en_US".
+		if idx := strings.IndexByte(v, ':'); idx > 0 {
+			v = v[:idx]
+		}
+		if strings.HasPrefix(v, "zh") {
+			return true
+		}
+		// If an explicit non-C/POSIX locale is configured first, respect it.
+		if v != "c" && v != "posix" && !strings.HasPrefix(v, "c.") {
+			return false
+		}
+	}
+	return false
+}
+
+// EffectiveLanguage resolves "auto" to "zh" or "en" based on the process locale.
+func EffectiveLanguage(lang string) string {
+	switch NormalizeLanguage(lang) {
+	case "zh":
+		return "zh"
+	case "en":
+		return "en"
+	default:
+		if IsChineseSystemLocale() {
+			return "zh"
+		}
+		return "en"
+	}
+}
+
 func applyEnvironmentDefaults(cfg *Config) {
 	if zh := ExpandPath("~/.antigravity-zh/inject.js"); zh != "" {
 		if st, err := os.Stat(zh); err == nil && !st.IsDir() {
 			cfg.CDP.ZhScriptPath = "~/.antigravity-zh/inject.js"
+			cfg.CDP.ZhInject = true
 		}
 	}
-	if hasExecutable(ExpandPath(cfg.Colab.CLIPath)) {
+	if !cfg.CDP.ZhInject && IsChineseSystemLocale() {
+		cfg.CDP.ZhInject = true
+	}
+	if hasExecutable(ExpandPath("~/.local/bin/colab-safe")) {
+		cfg.Colab.CLIPath = "~/.local/bin/colab-safe"
 		cfg.Colab.Enabled = true
-	} else if _, err := exec.LookPath("colab-safe"); err == nil {
+	} else if found, err := exec.LookPath("colab-safe"); err == nil && hasExecutable(found) {
+		cfg.Colab.CLIPath = found
 		cfg.Colab.Enabled = true
 	} else if ca := ColabAccountsPath(); ca != "" {
 		if st, err := os.Stat(ca); err == nil && !st.IsDir() && st.Size() > 0 {
@@ -606,6 +651,8 @@ type PersistentState struct {
 	path                string
 	QuotaHistory        map[string][]QuotaPoint       `json:"quotaHistory"`
 	LowQuotaSent        map[string]int64              `json:"lowQuotaSent"`
+	QuotaLowSeen        map[string]int64              `json:"quotaLowSeen,omitempty"`
+	QuotaRefillSent     map[string]int64              `json:"quotaRefillSent,omitempty"`
 	AccountCache        map[string]CachedAccountState `json:"accountCache,omitempty"`
 	InstanceAccounts    map[string]string             `json:"instanceAccounts,omitempty"`
 	HiddenColabAccounts map[string]bool               `json:"hiddenColabAccounts,omitempty"`
@@ -620,6 +667,8 @@ func LoadState(path string) *PersistentState {
 		path:                path,
 		QuotaHistory:        make(map[string][]QuotaPoint),
 		LowQuotaSent:        make(map[string]int64),
+		QuotaLowSeen:        make(map[string]int64),
+		QuotaRefillSent:     make(map[string]int64),
 		AccountCache:        make(map[string]CachedAccountState),
 		InstanceAccounts:    make(map[string]string),
 		HiddenColabAccounts: make(map[string]bool),
@@ -632,6 +681,12 @@ func LoadState(path string) *PersistentState {
 		}
 		if s.LowQuotaSent == nil {
 			s.LowQuotaSent = make(map[string]int64)
+		}
+		if s.QuotaLowSeen == nil {
+			s.QuotaLowSeen = make(map[string]int64)
+		}
+		if s.QuotaRefillSent == nil {
+			s.QuotaRefillSent = make(map[string]int64)
 		}
 		if s.AccountCache == nil {
 			s.AccountCache = make(map[string]CachedAccountState)
@@ -889,6 +944,65 @@ func (s *PersistentState) ShouldNotifyLowQuota(key string, resetTS int64, now ti
 		s.LowQuotaSent[key] = now.Unix()
 	}
 	s.dirty = true
+	return true
+}
+
+// EvaluateQuotaRefill tracks when a bucket drops into low/exhausted territory and returns true
+// once when that bucket recovers to healthy capacity (>= 80%).
+func (s *PersistentState) EvaluateQuotaRefill(key string, remainingPct float64, warnPct int, resetTS int64, now time.Time) bool {
+	if key == "" {
+		return false
+	}
+	if warnPct <= 0 {
+		warnPct = 20
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.QuotaLowSeen == nil {
+		s.QuotaLowSeen = make(map[string]int64)
+	}
+	if s.QuotaRefillSent == nil {
+		s.QuotaRefillSent = make(map[string]int64)
+	}
+
+	lowThreshold := float64(warnPct)
+	if remainingPct <= lowThreshold {
+		marker := resetTS
+		if marker <= 0 {
+			marker = now.Unix()
+		}
+		if prev, ok := s.QuotaLowSeen[key]; !ok || prev != marker {
+			s.QuotaLowSeen[key] = marker
+			s.dirty = true
+		}
+		return false
+	}
+
+	if remainingPct < 80.0 {
+		return false
+	}
+
+	if _, wasLow := s.QuotaLowSeen[key]; !wasLow {
+		return false
+	}
+	delete(s.QuotaLowSeen, key)
+	s.dirty = true
+
+	prevSent, sentOK := s.QuotaRefillSent[key]
+	if sentOK {
+		if resetTS > 0 && prevSent == resetTS {
+			return false
+		}
+		if resetTS == 0 && now.Unix()-prevSent < 3600 {
+			return false
+		}
+	}
+	if resetTS > 0 {
+		s.QuotaRefillSent[key] = resetTS
+	} else {
+		s.QuotaRefillSent[key] = now.Unix()
+	}
 	return true
 }
 
@@ -1151,12 +1265,16 @@ func (s *PersistentState) marshalLocked() ([]byte, string, error) {
 	snap := struct {
 		QuotaHistory        map[string][]QuotaPoint       `json:"quotaHistory"`
 		LowQuotaSent        map[string]int64              `json:"lowQuotaSent"`
+		QuotaLowSeen        map[string]int64              `json:"quotaLowSeen,omitempty"`
+		QuotaRefillSent     map[string]int64              `json:"quotaRefillSent,omitempty"`
 		AccountCache        map[string]CachedAccountState `json:"accountCache,omitempty"`
 		InstanceAccounts    map[string]string             `json:"instanceAccounts,omitempty"`
 		HiddenColabAccounts map[string]bool               `json:"hiddenColabAccounts,omitempty"`
 	}{
 		QuotaHistory:        s.QuotaHistory,
 		LowQuotaSent:        s.LowQuotaSent,
+		QuotaLowSeen:        s.QuotaLowSeen,
+		QuotaRefillSent:     s.QuotaRefillSent,
 		AccountCache:        s.AccountCache,
 		InstanceAccounts:    s.InstanceAccounts,
 		HiddenColabAccounts: s.HiddenColabAccounts,

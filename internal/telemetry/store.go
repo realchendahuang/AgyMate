@@ -384,35 +384,40 @@ func (s *Store) collect(instList []instances.Instance) ([]CallRecord, []ImageEve
 
 // TelemetryReport is the JSON/CLI payload returned by QueryTelemetry.
 type TelemetryReport struct {
-	Preset      string             `json:"preset"`
-	PresetLabel string             `json:"presetLabel"`
-	Mode        string             `json:"mode"`
-	Instance    string             `json:"instance"`
-	Granularity string             `json:"granularity"`
-	ScanMs      float64            `json:"scanMs"`
-	Summary     TelemetrySummary   `json:"summary"`
-	BurnRate15m BurnRate           `json:"burnRate15m"`
-	ByModel     []ModelAggregate   `json:"byModel"`
-	ByInstance  []InstAggregate    `json:"byInstance"`
-	ByAccount   []AccountAggregate `json:"byAccount"`
-	Trend       []TrendBucket      `json:"trend"`
-	RecentCalls []RecentCall       `json:"recentCalls"`
-	MonthROI    MonthlyROI         `json:"monthRoi"`
+	Preset      string               `json:"preset"`
+	PresetLabel string               `json:"presetLabel"`
+	Mode        string               `json:"mode"`
+	Instance    string               `json:"instance"`
+	Workspace   string               `json:"workspace,omitempty"`
+	Granularity string               `json:"granularity"`
+	ScanMs      float64              `json:"scanMs"`
+	Summary     TelemetrySummary     `json:"summary"`
+	BurnRate15m BurnRate             `json:"burnRate15m"`
+	ByModel     []ModelAggregate     `json:"byModel"`
+	ByInstance  []InstAggregate      `json:"byInstance"`
+	ByAccount   []AccountAggregate   `json:"byAccount"`
+	ByWorkspace []WorkspaceAggregate `json:"byWorkspace"`
+	Trend       []TrendBucket        `json:"trend"`
+	RecentCalls []RecentCall         `json:"recentCalls"`
+	MonthROI    MonthlyROI           `json:"monthRoi"`
 }
 
 // TelemetrySummary totals for the selected time window.
 type TelemetrySummary struct {
-	Calls           int            `json:"calls"`
-	InputTokens     int64          `json:"inputTokens"`
-	CacheTokens     int64          `json:"cacheTokens"`
-	OutputTokens    int64          `json:"outputTokens"`
-	TotalTokens     int64          `json:"totalTokens"`
-	CacheHitRate    float64        `json:"cacheHitRate"`
-	TotalUSD        float64        `json:"totalUsd"`
-	SavedByCacheUSD float64        `json:"savedByCacheUsd"`
-	ImageCalls      int            `json:"imageCalls"`
-	ImageUSD        float64        `json:"imageUsd"`
-	CostBreakdown   CostComponents `json:"costBreakdown"`
+	Calls              int            `json:"calls"`
+	InputTokens        int64          `json:"inputTokens"`
+	CacheTokens        int64          `json:"cacheTokens"`
+	OutputTokens       int64          `json:"outputTokens"`
+	TotalTokens        int64          `json:"totalTokens"`
+	CacheHitRate       float64        `json:"cacheHitRate"`
+	TotalUSD           float64        `json:"totalUsd"`
+	SavedByCacheUSD    float64        `json:"savedByCacheUsd"`
+	ImageCalls         int            `json:"imageCalls"`
+	ImageUSD           float64        `json:"imageUsd"`
+	CacheBustCount     int            `json:"cacheBustCount,omitempty"`
+	CompactedTurns     int            `json:"compactedTurns,omitempty"`
+	EstimatedWastedUSD float64        `json:"estimatedWastedUsd,omitempty"`
+	CostBreakdown      CostComponents `json:"costBreakdown"`
 }
 
 // BurnRate estimates live consumption speed over the past 15 minutes.
@@ -467,6 +472,25 @@ type AccountAggregate struct {
 	TotalUSD    float64  `json:"totalUsd"`
 }
 
+// WorkspaceAggregate aggregates token, cost, cache efficiency, and subagent rollup per project workspace.
+type WorkspaceAggregate struct {
+	Workspace     string  `json:"workspace"`
+	Name          string  `json:"name"`
+	Calls         int     `json:"calls"`
+	Sessions      int     `json:"sessions"`
+	SubagentCalls int     `json:"subagentCalls,omitempty"`
+	Input         int64   `json:"inputTokens"`
+	Cache         int64   `json:"cacheTokens"`
+	Output        int64   `json:"outputTokens"`
+	Total         int64   `json:"totalTokens"`
+	CacheRate     float64 `json:"cacheRate"`
+	TotalUSD      float64 `json:"totalUsd"`
+	SavedUSD      float64 `json:"savedUsd"`
+	SharePct      float64 `json:"sharePct"`
+	TopModel      string  `json:"topModel,omitempty"`
+	LastActiveAt  int64   `json:"lastActiveAt,omitempty"`
+}
+
 // TrendBucket represents one chart bar in the selected time preset.
 type TrendBucket struct {
 	Key      string  `json:"key"`
@@ -480,24 +504,26 @@ type TrendBucket struct {
 
 // RecentCall describes one recent LLM call for the live feed table.
 type RecentCall struct {
-	Timestamp  int64   `json:"timestamp"`
-	TimeStr    string  `json:"timeStr"`
-	InstanceID string  `json:"instanceId"`
-	Account    string  `json:"account,omitempty"`
-	CascadeID  string  `json:"cascadeId"`
-	Title      string  `json:"title"`
-	ModelName  string  `json:"modelName"`
-	Input      int64   `json:"inputTokens"`
-	Cache      int64   `json:"cacheTokens"`
-	Output     int64   `json:"outputTokens"`
-	Thinking   int64   `json:"thinkingTokens,omitempty"`
-	Response   int64   `json:"responseTokens,omitempty"`
-	TTFTMs     int64   `json:"ttftMs,omitempty"`
-	StreamMs   int64   `json:"streamMs,omitempty"`
-	TotalMs    int64   `json:"totalMs,omitempty"`
-	TPS        float64 `json:"tps,omitempty"`
-	PrefillTPS float64 `json:"prefillTps,omitempty"`
-	USD        float64 `json:"usd"`
+	Timestamp     int64   `json:"timestamp"`
+	TimeStr       string  `json:"timeStr"`
+	InstanceID    string  `json:"instanceId"`
+	Account       string  `json:"account,omitempty"`
+	CascadeID     string  `json:"cascadeId"`
+	Title         string  `json:"title"`
+	Workspace     string  `json:"workspace,omitempty"`
+	WorkspaceName string  `json:"workspaceName,omitempty"`
+	ModelName     string  `json:"modelName"`
+	Input         int64   `json:"inputTokens"`
+	Cache         int64   `json:"cacheTokens"`
+	Output        int64   `json:"outputTokens"`
+	Thinking      int64   `json:"thinkingTokens,omitempty"`
+	Response      int64   `json:"responseTokens,omitempty"`
+	TTFTMs        int64   `json:"ttftMs,omitempty"`
+	StreamMs      int64   `json:"streamMs,omitempty"`
+	TotalMs       int64   `json:"totalMs,omitempty"`
+	TPS           float64 `json:"tps,omitempty"`
+	PrefillTPS    float64 `json:"prefillTps,omitempty"`
+	USD           float64 `json:"usd"`
 }
 
 func buildAccountLookup(instList []instances.Instance) (map[string]string, map[string]string) {
@@ -525,13 +551,100 @@ func matchesFilter(instID, account, filter string) bool {
 	return instID == filter
 }
 
+func normalizeWorkspacePath(ws string) string {
+	ws = strings.TrimSpace(ws)
+	if ws == "" {
+		return ""
+	}
+	if len(ws) > 1 {
+		ws = strings.TrimRight(ws, "/\\")
+	}
+	return ws
+}
+
+func workspaceDisplayName(ws string) string {
+	ws = normalizeWorkspacePath(ws)
+	if ws == "" {
+		return "Unassigned"
+	}
+	base := filepath.Base(ws)
+	if base == "" || base == "." || base == "/" {
+		return ws
+	}
+	return base
+}
+
+func resolveEffectiveWorkspace(metas map[string]summaryMeta, instID, cascadeID string) (string, bool) {
+	m, ok := metas[instID+":"+cascadeID]
+	if !ok {
+		return "", false
+	}
+	isSubagent := strings.TrimSpace(m.ParentID) != ""
+	cur := m
+	visited := make(map[string]bool, 4)
+	for hop := 0; hop < 8; hop++ {
+		if ws := normalizeWorkspacePath(cur.Workspace); ws != "" {
+			return ws, isSubagent
+		}
+		pid := strings.TrimSpace(cur.ParentID)
+		if pid == "" || visited[pid] {
+			break
+		}
+		visited[pid] = true
+		next, exists := metas[instID+":"+pid]
+		if !exists {
+			break
+		}
+		cur = next
+	}
+	return "", isSubagent
+}
+
+func matchesWorkspaceFilter(ws, filter string) bool {
+	filter = strings.TrimSpace(filter)
+	if filter == "" || filter == "all" {
+		return true
+	}
+	normWS := normalizeWorkspacePath(ws)
+	if filter == "__unassigned__" {
+		return normWS == ""
+	}
+	return strings.EqualFold(normWS, normalizeWorkspacePath(filter))
+}
+
+func estimateCacheBustWasteUSD(modelName, modelID string, inp, cache int64, mode string) float64 {
+	prompt := inp + cache
+	if prompt <= 0 {
+		return 0
+	}
+	actual := ComputeCallCost(modelName, modelID, inp, cache, 0, 0, 0, mode)
+	targetCache := int64(float64(prompt) * 0.85)
+	targetInp := prompt - targetCache
+	baseline := ComputeCallCost(modelName, modelID, targetInp, targetCache, 0, 0, 0, mode)
+	waste := (actual.InputUSD + actual.CacheUSD) - (baseline.InputUSD + baseline.CacheUSD)
+	if waste < 0 {
+		return 0
+	}
+	return waste
+}
+
 // QueryTelemetry computes aggregated token telemetry and API valuation.
 func (s *Store) QueryTelemetry(instList []instances.Instance, preset, mode, instanceFilter string, ultraSubUSD float64) TelemetryReport {
+	return s.QueryTelemetryFiltered(instList, preset, mode, instanceFilter, "all", ultraSubUSD)
+}
+
+// QueryTelemetryFiltered computes aggregated token telemetry, per-workspace rollup, and cache health
+// with optional account/instance and project workspace filtering.
+func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mode, instanceFilter, workspaceFilter string, ultraSubUSD float64) TelemetryReport {
 	if preset == "" {
 		preset = "today"
 	}
 	if mode == "" {
 		mode = "std"
+	}
+	workspaceFilter = strings.TrimSpace(workspaceFilter)
+	if workspaceFilter == "" {
+		workspaceFilter = "all"
 	}
 	if ultraSubUSD < 0 {
 		ultraSubUSD = 0
@@ -557,15 +670,23 @@ func (s *Store) QueryTelemetry(instList []instances.Instance, preset, mode, inst
 		out   int64
 		usd   float64
 	}
+	type wsBucket struct {
+		agg         WorkspaceAggregate
+		sessionSet  map[string]bool
+		modelCost   map[string]float64
+	}
 	modelMap := make(map[string]*modelBucket)
 	instMap := make(map[string]*InstAggregate)
 	acctMap := make(map[string]*AccountAggregate)
 	acctInstSet := make(map[string]map[string]bool)
+	wsMap := make(map[string]*wsBucket)
 	trendMap := make(map[string]*TrendBucket)
 	acctByInst, labelByInst := buildAccountLookup(instList)
 
 	var summary TelemetrySummary
 	var recent []RecentCall
+	var windowFilteredRecords []CallRecord
+	var totalWorkspaceUSD float64
 
 	for _, r := range records {
 		acct := acctByInst[r.InstanceID]
@@ -581,7 +702,10 @@ func (s *Store) QueryTelemetry(instList []instances.Instance, preset, mode, inst
 			continue
 		}
 
-		if r.Timestamp >= cut15m && r.Timestamp <= now.Unix() {
+		effWS, isSubagent := resolveEffectiveWorkspace(metas, r.InstanceID, r.CascadeID)
+		wsMatch := matchesWorkspaceFilter(effWS, workspaceFilter)
+
+		if wsMatch && r.Timestamp >= cut15m && r.Timestamp <= now.Unix() {
 			cc15 := ComputeCallCost(r.ModelName, r.ModelID, r.Input, r.CacheRead, r.Output, r.Thinking, r.ResponseOut, mode)
 			tokens15m += r.Input + r.CacheRead + r.Output
 			usd15m += cc15.TotalUSD
@@ -598,6 +722,53 @@ func (s *Store) QueryTelemetry(instList []instances.Instance, preset, mode, inst
 			ncMode = "nc_promo"
 		}
 		ccNoCache := ComputeCallCost(r.ModelName, r.ModelID, r.Input, r.CacheRead, r.Output, r.Thinking, r.ResponseOut, ncMode)
+		savedUSD := ccNoCache.TotalUSD - cc.TotalUSD
+		if savedUSD < 0 {
+			savedUSD = 0
+		}
+
+		// Always aggregate ByWorkspace across the preset (after instanceFilter) so users
+		// can switch between projects cleanly even while drilled into one workspace.
+		wsKey := effWS
+		wb := wsMap[wsKey]
+		if wb == nil {
+			wb = &wsBucket{
+				agg: WorkspaceAggregate{
+					Workspace: effWS,
+					Name:      workspaceDisplayName(effWS),
+				},
+				sessionSet: make(map[string]bool),
+				modelCost:  make(map[string]float64),
+			}
+			wsMap[wsKey] = wb
+		}
+		wb.agg.Calls++
+		if isSubagent {
+			wb.agg.SubagentCalls++
+		}
+		wb.agg.Input += r.Input
+		wb.agg.Cache += r.CacheRead
+		wb.agg.Output += r.Output
+		wb.agg.Total += r.Input + r.CacheRead + r.Output
+		wb.agg.TotalUSD += cc.TotalUSD
+		wb.agg.SavedUSD += savedUSD
+		if r.Timestamp > wb.agg.LastActiveAt {
+			wb.agg.LastActiveAt = r.Timestamp
+		}
+		// Count top-level session IDs when available; fall back to cascade ID.
+		sessKey := r.InstanceID + ":" + r.CascadeID
+		if m, ok := metas[sessKey]; ok && strings.TrimSpace(m.ParentID) != "" {
+			sessKey = r.InstanceID + ":" + strings.TrimSpace(m.ParentID)
+		}
+		wb.sessionSet[sessKey] = true
+		wb.modelCost[r.ModelName] += cc.TotalUSD
+		totalWorkspaceUSD += cc.TotalUSD
+
+		if !wsMatch {
+			continue
+		}
+
+		windowFilteredRecords = append(windowFilteredRecords, r)
 
 		summary.Calls++
 		summary.InputTokens += r.Input
@@ -605,7 +776,7 @@ func (s *Store) QueryTelemetry(instList []instances.Instance, preset, mode, inst
 		summary.OutputTokens += r.Output
 		summary.TotalTokens += r.Input + r.CacheRead + r.Output
 		summary.TotalUSD += cc.TotalUSD
-		summary.SavedByCacheUSD += (ccNoCache.TotalUSD - cc.TotalUSD)
+		summary.SavedByCacheUSD += savedUSD
 		summary.CostBreakdown.InputUSD += cc.InputUSD
 		summary.CostBreakdown.CacheUSD += cc.CacheUSD
 		summary.CostBreakdown.OutputUSD += cc.OutputUSD
@@ -684,25 +855,72 @@ func (s *Store) QueryTelemetry(instList []instances.Instance, preset, mode, inst
 		}
 		sm := computeSpeedMetrics(r.Input, r.CacheRead, r.Output, r.ResponseOut, r.TTFTMs, r.StreamMs)
 		recent = append(recent, RecentCall{
-			Timestamp:  r.Timestamp,
-			TimeStr:    time.Unix(r.Timestamp, 0).Format("01-02 15:04:05"),
-			InstanceID: r.InstanceID,
-			Account:    acct,
-			CascadeID:  r.CascadeID,
-			Title:      title,
-			ModelName:  r.ModelName,
-			Input:      r.Input,
-			Cache:      r.CacheRead,
-			Output:     r.Output,
-			Thinking:   r.Thinking,
-			Response:   r.ResponseOut,
-			TTFTMs:     r.TTFTMs,
-			StreamMs:   r.StreamMs,
-			TotalMs:    sm.TotalMs,
-			TPS:        sm.TPS,
-			PrefillTPS: sm.PrefillTPS,
-			USD:        cc.TotalUSD,
+			Timestamp:     r.Timestamp,
+			TimeStr:       time.Unix(r.Timestamp, 0).Format("01-02 15:04:05"),
+			InstanceID:    r.InstanceID,
+			Account:       acct,
+			CascadeID:     r.CascadeID,
+			Title:         title,
+			Workspace:     effWS,
+			WorkspaceName: workspaceDisplayName(effWS),
+			ModelName:     r.ModelName,
+			Input:         r.Input,
+			Cache:         r.CacheRead,
+			Output:        r.Output,
+			Thinking:      r.Thinking,
+			Response:      r.ResponseOut,
+			TTFTMs:        r.TTFTMs,
+			StreamMs:      r.StreamMs,
+			TotalMs:       sm.TotalMs,
+			TPS:           sm.TPS,
+			PrefillTPS:    sm.PrefillTPS,
+			USD:           cc.TotalUSD,
 		})
+	}
+
+	// Compute window-level compaction & cache-bust health metrics from chronological per-cascade turns.
+	if len(windowFilteredRecords) > 0 {
+		sort.Slice(windowFilteredRecords, func(i, j int) bool {
+			a, b := windowFilteredRecords[i], windowFilteredRecords[j]
+			if a.InstanceID != b.InstanceID {
+				return a.InstanceID < b.InstanceID
+			}
+			if a.CascadeID != b.CascadeID {
+				return a.CascadeID < b.CascadeID
+			}
+			if a.Timestamp == b.Timestamp {
+				return a.GenIndex < b.GenIndex
+			}
+			return a.Timestamp < b.Timestamp
+		})
+		var prevKey, prevModel string
+		var prevPrompt int64
+		var prevCachePct float64
+		for _, r := range windowFilteredRecords {
+			ckey := r.InstanceID + ":" + r.CascadeID
+			if ckey != prevKey {
+				prevKey = ckey
+				prevModel = ""
+				prevPrompt = 0
+				prevCachePct = 0
+			}
+			prompt := r.Input + r.CacheRead
+			cachePct := 0.0
+			if prompt > 0 {
+				cachePct = float64(r.CacheRead) * 100.0 / float64(prompt)
+			}
+			compacted := prevPrompt > 0 && prevPrompt-prompt > 5000 && float64(prompt) <= float64(prevPrompt)*0.75
+			if compacted {
+				summary.CompactedTurns++
+			}
+			if !compacted && prevPrompt >= 15000 && prompt >= 15000 && cachePct < 40.0 && (prevCachePct >= 70.0 || (prevModel != "" && prevModel != r.ModelName)) {
+				summary.CacheBustCount++
+				summary.EstimatedWastedUSD += estimateCacheBustWasteUSD(r.ModelName, r.ModelID, r.Input, r.CacheRead, mode)
+			}
+			prevPrompt = prompt
+			prevCachePct = cachePct
+			prevModel = r.ModelName
+		}
 	}
 
 	for _, img := range imgs {
@@ -714,6 +932,9 @@ func (s *Store) QueryTelemetry(instList []instances.Instance, preset, mode, inst
 			if img.InstanceID == "main" {
 				mainMonthUSD += imageGenUnitCost
 			}
+		}
+		if workspaceFilter != "all" {
+			continue
 		}
 		if img.Timestamp >= startTS && img.Timestamp <= endTS {
 			summary.ImageCalls++
@@ -771,6 +992,33 @@ func (s *Store) QueryTelemetry(instList []instances.Instance, preset, mode, inst
 	}
 	sort.Slice(byAcct, func(i, j int) bool { return byAcct[i].TotalUSD > byAcct[j].TotalUSD })
 
+	byWS := make([]WorkspaceAggregate, 0, len(wsMap))
+	for _, wb := range wsMap {
+		wb.agg.Sessions = len(wb.sessionSet)
+		if den := wb.agg.Input + wb.agg.Cache; den > 0 {
+			wb.agg.CacheRate = float64(wb.agg.Cache) * 100.0 / float64(den)
+		}
+		if totalWorkspaceUSD > 0 {
+			wb.agg.SharePct = wb.agg.TotalUSD * 100.0 / totalWorkspaceUSD
+		}
+		var topModel string
+		var topCost float64
+		for mn, mc := range wb.modelCost {
+			if mc > topCost || (mc == topCost && mn < topModel) {
+				topCost = mc
+				topModel = mn
+			}
+		}
+		wb.agg.TopModel = topModel
+		byWS = append(byWS, wb.agg)
+	}
+	sort.Slice(byWS, func(i, j int) bool {
+		if byWS[i].TotalUSD == byWS[j].TotalUSD {
+			return byWS[i].Calls > byWS[j].Calls
+		}
+		return byWS[i].TotalUSD > byWS[j].TotalUSD
+	})
+
 	trend := make([]TrendBucket, 0, len(trendMap))
 	for _, tb := range trendMap {
 		trend = append(trend, *tb)
@@ -782,11 +1030,17 @@ func (s *Store) QueryTelemetry(instList []instances.Instance, preset, mode, inst
 		recent = recent[:30]
 	}
 
+	wsOut := ""
+	if workspaceFilter != "all" {
+		wsOut = workspaceFilter
+	}
+
 	return TelemetryReport{
 		Preset:      preset,
 		PresetLabel: presetLabel,
 		Mode:        mode,
 		Instance:    instanceFilter,
+		Workspace:   wsOut,
 		Granularity: gran,
 		ScanMs:      scanMs,
 		Summary:     summary,
@@ -798,6 +1052,7 @@ func (s *Store) QueryTelemetry(instList []instances.Instance, preset, mode, inst
 		ByModel:     byModel,
 		ByInstance:  byInst,
 		ByAccount:   byAcct,
+		ByWorkspace: byWS,
 		Trend:       trend,
 		RecentCalls: recent,
 		MonthROI: func() MonthlyROI {
@@ -815,12 +1070,24 @@ func (s *Store) QueryTelemetry(instList []instances.Instance, preset, mode, inst
 	}
 }
 
-// ExportCSV renders the telemetry model breakdown & recent calls as a UTF-8 BOM CSV.
+// ExportCSV renders the telemetry project/model breakdown & recent calls as a UTF-8 BOM CSV.
 func (s *Store) ExportCSV(rep TelemetryReport) []byte {
 	var buf bytes.Buffer
 	buf.Write([]byte{0xEF, 0xBB, 0xBF})
 	w := csv.NewWriter(&buf)
 	_ = w.Write([]string{"Type", "Name/Time", "Instance", "Calls", "InputTokens", "CacheTokens", "OutputTokens", "TotalUSD"})
+	for _, ws := range rep.ByWorkspace {
+		_ = w.Write([]string{
+			"Workspace",
+			ws.Name,
+			rep.Instance,
+			strconv.Itoa(ws.Calls),
+			strconv.FormatInt(ws.Input, 10),
+			strconv.FormatInt(ws.Cache, 10),
+			strconv.FormatInt(ws.Output, 10),
+			fmt.Sprintf("%.4f", ws.TotalUSD),
+		})
+	}
 	for _, m := range rep.ByModel {
 		_ = w.Write([]string{
 			"Model",
@@ -916,10 +1183,23 @@ type SearchHit struct {
 // SearchConversations queries FTS5 (and falls back to LIKE) across all instances'
 // conversation_summaries.db in strictly read-only mode.
 func (s *Store) SearchConversations(ctx context.Context, instList []instances.Instance, query, instFilter string, limit int) []SearchHit {
+	return s.SearchConversationsFiltered(ctx, instList, query, instFilter, "all", limit)
+}
+
+// SearchConversationsFiltered queries conversations with optional instance/account and project workspace filtering.
+func (s *Store) SearchConversationsFiltered(ctx context.Context, instList []instances.Instance, query, instFilter, workspaceFilter string, limit int) []SearchHit {
 	if limit <= 0 {
 		limit = 50
 	}
 	query = strings.TrimSpace(query)
+	workspaceFilter = strings.TrimSpace(workspaceFilter)
+	fetchLimit := limit
+	if workspaceFilter != "" && workspaceFilter != "all" {
+		fetchLimit = limit * 5
+		if fetchLimit < 200 {
+			fetchLimit = 200
+		}
+	}
 	var hits []SearchHit
 	seen := make(map[string]bool)
 
@@ -943,12 +1223,16 @@ func (s *Store) SearchConversations(ctx context.Context, instList []instances.In
 					`SELECT conversation_id, title, workspace_uris, status, step_count, last_modified_time
 					 FROM conversation_summaries
 					 WHERE parent_conversation_id = ''
-					 ORDER BY last_modified_time DESC LIMIT ?`, limit)
+					 ORDER BY last_modified_time DESC LIMIT ?`, fetchLimit)
 				if err == nil {
 					for rows.Next() {
 						var h SearchHit
 						var ws string
 						if rows.Scan(&h.CascadeID, &h.Title, &ws, &h.Status, &h.StepCount, &h.ModifiedAt) == nil {
+							cleanWS := cleanWorkspaceURI(ws)
+							if !matchesWorkspaceFilter(cleanWS, workspaceFilter) {
+								continue
+							}
 							key := inst.ID + ":" + h.CascadeID
 							if seen[key] {
 								continue
@@ -956,7 +1240,7 @@ func (s *Store) SearchConversations(ctx context.Context, instList []instances.In
 							seen[key] = true
 							h.InstanceID = inst.ID
 							h.Account = acct
-							h.Workspace = cleanWorkspaceURI(ws)
+							h.Workspace = cleanWS
 							hits = append(hits, h)
 						}
 					}
@@ -974,7 +1258,7 @@ func (s *Store) SearchConversations(ctx context.Context, instList []instances.In
 					`SELECT conversation_id, snippet(conversations_fts, 13, '', '', '...', 18)
 					 FROM conversations_fts
 					 WHERE conversations_fts MATCH ?
-					 ORDER BY last_modified_time DESC LIMIT ?`, ftsQuery, limit*2)
+					 ORDER BY last_modified_time DESC LIMIT ?`, ftsQuery, fetchLimit*2)
 				if err == nil {
 					for rows.Next() {
 						var cid, snip string
@@ -995,12 +1279,16 @@ func (s *Store) SearchConversations(ctx context.Context, instList []instances.In
 				`SELECT conversation_id, title, workspace_uris, status, step_count, last_modified_time
 				 FROM conversation_summaries
 				 WHERE title LIKE ? OR workspace_uris LIKE ?
-				 ORDER BY last_modified_time DESC LIMIT ?`, likePattern, likePattern, limit)
+				 ORDER BY last_modified_time DESC LIMIT ?`, likePattern, likePattern, fetchLimit)
 			if err == nil {
 				for lrows.Next() {
 					var h SearchHit
 					var ws string
 					if lrows.Scan(&h.CascadeID, &h.Title, &ws, &h.Status, &h.StepCount, &h.ModifiedAt) == nil {
+						cleanWS := cleanWorkspaceURI(ws)
+						if !matchesWorkspaceFilter(cleanWS, workspaceFilter) {
+							continue
+						}
 						key := inst.ID + ":" + h.CascadeID
 						if seen[key] {
 							continue
@@ -1008,7 +1296,7 @@ func (s *Store) SearchConversations(ctx context.Context, instList []instances.In
 						seen[key] = true
 						h.InstanceID = inst.ID
 						h.Account = acct
-						h.Workspace = cleanWorkspaceURI(ws)
+						h.Workspace = cleanWS
 						h.Snippet = snipMap[h.CascadeID]
 						hits = append(hits, h)
 					}
@@ -1028,10 +1316,14 @@ func (s *Store) SearchConversations(ctx context.Context, instList []instances.In
 					 FROM conversation_summaries WHERE conversation_id = ?`, cid).
 					Scan(&h.CascadeID, &h.Title, &ws, &h.Status, &h.StepCount, &h.ModifiedAt, &pid)
 				if err == nil && pid == "" {
+					cleanWS := cleanWorkspaceURI(ws)
+					if !matchesWorkspaceFilter(cleanWS, workspaceFilter) {
+						continue
+					}
 					seen[key] = true
 					h.InstanceID = inst.ID
 					h.Account = acct
-					h.Workspace = cleanWorkspaceURI(ws)
+					h.Workspace = cleanWS
 					h.Snippet = snipMap[cid]
 					hits = append(hits, h)
 				}

@@ -27,4 +27,13 @@ func TestFormatNotificationsChineseAndUTF8SafeTruncation(t *testing.T) {
 	if !strings.Contains(quotaMsg, "配额低水位预警") || !strings.Contains(quotaMsg, "Gemini · 5小时限额") {
 		t.Fatalf("unexpected quotaMsg:\n%s", quotaMsg)
 	}
+
+	refillEN := FormatQuotaRefillAlert("dev@example.com", "Claude / GPT", "weekly", 100, "2030-01-08T00:00:00Z", "en")
+	if !strings.Contains(refillEN, "Quota Refilled") || !strings.Contains(refillEN, "100%") || !strings.Contains(refillEN, "Weekly") {
+		t.Fatalf("unexpected refillEN:\n%s", refillEN)
+	}
+	refillZH := FormatQuotaRefillAlert("dev@example.com", "Claude / GPT", "weekly", 100, "2030-01-08T00:00:00Z", "zh")
+	if !strings.Contains(refillZH, "配额已恢复可用") || !strings.Contains(refillZH, "100%") || !strings.Contains(refillZH, "周配额") {
+		t.Fatalf("unexpected refillZH:\n%s", refillZH)
+	}
 }

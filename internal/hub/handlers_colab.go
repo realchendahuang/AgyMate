@@ -144,17 +144,20 @@ func writeOAuthResultHTML(w http.ResponseWriter, status int, ok bool, title, det
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	accent := "#16a34a"
+	accentLight := "#3c6e5d"
+	accentDark := "#84bfa9"
 	if !ok {
-		accent = "#dc2626"
+		accentLight = "#bf4d43"
+		accentDark = "#e37368"
 	}
 	autoClose := ""
 	if ok {
 		autoClose = `<script>setTimeout(function(){try{window.close();}catch(e){}}, 1200);</script>`
 	}
-	_, _ = fmt.Fprintf(w, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>%s · AgyMate</title></head><body style="font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#0f1115;color:#f3f4f6"><div style="max-width:420px;padding:24px 28px;border:1px solid #262b36;border-radius:12px;background:#161922"><h2 style="margin:0 0 10px;font-size:18px;color:%s">%s</h2><p style="margin:0;font-size:14px;line-height:1.5;color:#cbd5e1">%s</p></div>%s</body></html>`,
+	_, _ = fmt.Fprintf(w, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s · AgyMate</title><style>:root{color-scheme:light dark;--bg:#faf9f5;--card:#ffffff;--border:#e8e6dc;--ink:#141413;--muted:#5e5d59;--accent:%s}@media(prefers-color-scheme:dark){:root{--bg:#262624;--card:#30302e;--border:#3d3d3a;--ink:#faf9f5;--muted:#9c9a92;--accent:%s}}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg);color:var(--ink);font-family:"Inter",system-ui,-apple-system,"PingFang SC","Noto Sans SC",sans-serif;-webkit-font-smoothing:antialiased}.card{max-width:420px;width:100%%;padding:24px 26px;border:1px solid var(--border);border-radius:16px;background:var(--card)}.head{display:flex;align-items:center;gap:10px;margin-bottom:10px}.ray{width:17px;height:17px;color:#d97757;flex:none}h2{margin:0;font-family:"Newsreader",Georgia,"PingFang SC","Noto Sans SC",serif;font-size:19px;font-weight:500;color:var(--accent)}p{margin:0;font-size:13.5px;line-height:1.65;color:var(--muted)}</style></head><body><div class="card"><div class="head"><svg class="ray" viewBox="0 0 24 24" fill="none" aria-hidden="true"><g stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="12" y1="2.5" x2="12" y2="7.5"/><line x1="12" y1="16.5" x2="12" y2="21.5"/><line x1="3.8" y1="7.2" x2="8.1" y2="9.7"/><line x1="15.9" y1="14.3" x2="20.2" y2="16.8"/><line x1="20.2" y1="7.2" x2="15.9" y2="9.7"/><line x1="8.1" y1="14.3" x2="3.8" y2="16.8"/></g></svg><h2>%s</h2></div><p>%s</p></div>%s</body></html>`,
 		html.EscapeString(title),
-		accent,
+		accentLight,
+		accentDark,
 		html.EscapeString(title),
 		html.EscapeString(detail),
 		autoClose,

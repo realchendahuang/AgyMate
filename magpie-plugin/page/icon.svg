@@ -1,6 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="20" height="20" fill="none">
-  <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" stroke="currentColor" stroke-width="1.6" stroke-opacity="0.88"/>
-  <ellipse cx="12" cy="12.6" rx="7.2" ry="3.3" transform="rotate(-22 12 12.6)" stroke="currentColor" stroke-width="1.35" stroke-opacity="0.48"/>
-  <path d="M12 6.2L16.6 17.2H14.35L13.3 14.5H10.7L9.65 17.2H7.4L12 6.2ZM12 9.55L11.2 12.65H12.8L12 9.55Z" fill="currentColor"/>
-  <circle cx="17.3" cy="6.9" r="1.45" fill="currentColor"/>
+  <g stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+    <line x1="12" y1="2.5" x2="12" y2="7.5"/>
+    <line x1="12" y1="16.5" x2="12" y2="21.5"/>
+    <line x1="3.8" y1="7.2" x2="8.1" y2="9.7"/>
+    <line x1="15.9" y1="14.3" x2="20.2" y2="16.8"/>
+    <line x1="20.2" y1="7.2" x2="15.9" y2="9.7"/>
+    <line x1="8.1" y1="14.3" x2="3.8" y2="16.8"/>
+  </g>
 </svg>

@@ -7,70 +7,75 @@
 <style>
   :root {
     color-scheme: light dark;
-    --notion-bg: #ffffff;
-    --notion-bg-card: #ffffff;
-    --notion-bg-recessed: #f6f5f4;
-    --notion-ink: #37352f;
-    --notion-ink-strong: rgba(0, 0, 0, 0.92);
-    --notion-ink-muted: #78736f;
-    --notion-border: rgba(55, 53, 47, 0.09);
-    --notion-border-strong: #dfdcd9;
-    --notion-blue-600: #0075de;
-    --notion-blue-700: #005bab;
-    --notion-blue-bg: #f2f9ff;
-    --notion-blue-ink: #0075de;
-    --notion-green-bg: #f0faf2;
-    --notion-green-ink: #14832b;
-    --notion-orange-bg: #fff5ed;
-    --notion-orange-ink: #dd5b00;
-    --notion-shadow-300: 0px 0.667px 3.502px 0px rgba(0, 0, 0, 0.01),
-      0px 2.933px 7.252px 0px rgba(0, 0, 0, 0.016),
-      0px 7.2px 14.462px 0px rgba(0, 0, 0, 0.02),
-      0px 13.867px 28.348px 0px rgba(0, 0, 0, 0.026),
-      0px 23.333px 52.123px 0px rgba(0, 0, 0, 0.035),
-      0px 36px 89px 0px rgba(0, 0, 0, 0.045),
-      0 0 0 1px rgba(55, 53, 47, 0.08);
-    --notion-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
-      "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
-    --notion-font-mono: "JetBrains Mono", SFMono-Regular, Menlo, Consolas, monospace;
+    --claude-bg: #faf9f5;
+    --claude-bg-recessed: #f5f4ed;
+    --claude-bg-elevated: #ffffff;
+    --claude-bg-hover: rgba(20, 20, 19, 0.048);
+    --claude-ink: #141413;
+    --claude-ink-secondary: #4d4c48;
+    --claude-ink-muted: #5e5d59;
+    --claude-border: #e8e6dc;
+    --claude-border-strong: #d1cfc5;
+    --claude-clay: #d97757;
+    --claude-focus: #c46849;
+    --claude-btn-primary-bg: #141413;
+    --claude-btn-primary-fg: #faf9f5;
+    --claude-sky-bg: color-mix(in srgb, #cde2fb 46%, #faf9f5);
+    --claude-sky-ink: #2c5f94;
+    --claude-mineral-bg: color-mix(in srgb, #bcd1ca 40%, #faf9f5);
+    --claude-mineral-ink: #3c6e5d;
+    --claude-warn-bg: color-mix(in srgb, #ebc9b7 44%, #faf9f5);
+    --claude-warn-ink: #b55432;
+    --claude-shadow-md: 0 4px 20px rgba(20, 20, 19, 0.06), 0 0 0 1px rgba(20, 20, 19, 0.07);
+    --claude-font-serif: "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB", serif;
+    --claude-font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
+    --claude-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --claude-ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
+    --claude-btn-spring: linear(0, 0.2459, 0.6526, 0.9468, 1.0764, 1.0915, 1.0585, 1.0219, 0.9993, 0.9914, 0.9921, 0.9957, 0.9988, 1.0004, 1);
   }
 
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --notion-bg: #191919;
-      --notion-bg-card: #262625;
-      --notion-bg-recessed: #222221;
-      --notion-ink: #e6e6e6;
-      --notion-ink-strong: #ffffff;
-      --notion-ink-muted: #8a8884;
-      --notion-border: rgba(255, 255, 255, 0.09);
-      --notion-border-strong: rgba(255, 255, 255, 0.16);
-      --notion-blue-bg: rgba(0, 117, 222, 0.2);
-      --notion-blue-ink: #62aef0;
-      --notion-green-bg: rgba(20, 131, 43, 0.18);
-      --notion-green-ink: #68ce7e;
-      --notion-orange-bg: rgba(221, 91, 0, 0.18);
-      --notion-orange-ink: #ffad71;
-      --notion-shadow-300: 0 24px 64px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.12);
+      --claude-bg: #262624;
+      --claude-bg-recessed: #1f1e1d;
+      --claude-bg-elevated: #30302e;
+      --claude-bg-hover: rgba(250, 249, 245, 0.055);
+      --claude-ink: #faf9f5;
+      --claude-ink-secondary: #c2c0b6;
+      --claude-ink-muted: #9c9a92;
+      --claude-border: #3d3d3a;
+      --claude-border-strong: #4d4c48;
+      --claude-btn-primary-bg: #faf9f5;
+      --claude-btn-primary-fg: #141413;
+      --claude-sky-bg: color-mix(in srgb, #6a9bcc 18%, transparent);
+      --claude-sky-ink: #95c5f2;
+      --claude-mineral-bg: color-mix(in srgb, #629987 18%, transparent);
+      --claude-mineral-ink: #84bfa9;
+      --claude-warn-bg: color-mix(in srgb, #d97757 18%, transparent);
+      --claude-warn-ink: #e69274;
+      --claude-shadow-md: 0 12px 36px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(250, 249, 245, 0.09);
     }
   }
 
   :root[data-theme="dark"] {
-    --notion-bg: #191919;
-    --notion-bg-card: #262625;
-    --notion-bg-recessed: #222221;
-    --notion-ink: #e6e6e6;
-    --notion-ink-strong: #ffffff;
-    --notion-ink-muted: #8a8884;
-    --notion-border: rgba(255, 255, 255, 0.09);
-    --notion-border-strong: rgba(255, 255, 255, 0.16);
-    --notion-blue-bg: rgba(0, 117, 222, 0.2);
-    --notion-blue-ink: #62aef0;
-    --notion-green-bg: rgba(20, 131, 43, 0.18);
-    --notion-green-ink: #68ce7e;
-    --notion-orange-bg: rgba(221, 91, 0, 0.18);
-    --notion-orange-ink: #ffad71;
-    --notion-shadow-300: 0 24px 64px rgba(0, 0, 0, 0.68), 0 0 0 1px rgba(255, 255, 255, 0.12);
+    --claude-bg: #262624;
+    --claude-bg-recessed: #1f1e1d;
+    --claude-bg-elevated: #30302e;
+    --claude-bg-hover: rgba(250, 249, 245, 0.055);
+    --claude-ink: #faf9f5;
+    --claude-ink-secondary: #c2c0b6;
+    --claude-ink-muted: #9c9a92;
+    --claude-border: #3d3d3a;
+    --claude-border-strong: #4d4c48;
+    --claude-btn-primary-bg: #faf9f5;
+    --claude-btn-primary-fg: #141413;
+    --claude-sky-bg: color-mix(in srgb, #6a9bcc 18%, transparent);
+    --claude-sky-ink: #95c5f2;
+    --claude-mineral-bg: color-mix(in srgb, #629987 18%, transparent);
+    --claude-mineral-ink: #84bfa9;
+    --claude-warn-bg: color-mix(in srgb, #d97757 18%, transparent);
+    --claude-warn-ink: #e69274;
+    --claude-shadow-md: 0 12px 36px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(250, 249, 245, 0.09);
   }
 
   *, *::before, *::after { box-sizing: border-box; }
@@ -78,10 +83,11 @@
   html, body {
     margin: 0;
     height: 100%;
-    background: var(--notion-bg);
-    color: var(--notion-ink);
-    font: 13.5px/1.55 var(--notion-font-sans);
+    background: var(--claude-bg);
+    color: var(--claude-ink);
+    font: 13.5px/1.6 var(--claude-font-sans);
     -webkit-font-smoothing: antialiased;
+    font-synthesis-weight: none;
   }
 
   body {
@@ -98,17 +104,18 @@
 
   .card {
     width: 100%;
-    max-width: 420px;
-    background: var(--notion-bg-card);
-    border-radius: 12px;
-    box-shadow: var(--notion-shadow-300);
+    max-width: 424px;
+    background: var(--claude-bg-elevated);
+    border: 1px solid var(--claude-border);
+    border-radius: 16px;
+    box-shadow: var(--claude-shadow-md);
     padding: 24px;
     display: flex;
     flex-direction: column;
     gap: 18px;
     opacity: 1;
     transform: translateY(0);
-    transition: opacity 150ms cubic-bezier(0.16, 1, 0.3, 1), transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
+    transition: opacity 200ms var(--claude-ease-out-quart), transform 200ms var(--claude-ease-out-quart);
   }
 
   .head {
@@ -118,17 +125,18 @@
   }
 
   .brand-mark {
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     flex-shrink: 0;
-    border-radius: 8px;
+    border-radius: 10px;
+    border: 1px solid var(--claude-border);
     display: grid;
     place-items: center;
-    background: var(--notion-bg-recessed);
-    color: var(--notion-ink-strong);
+    background: var(--claude-bg-recessed);
+    color: var(--claude-clay);
   }
 
-  .brand-mark svg { width: 20px; height: 20px; display: block; }
+  .brand-mark svg { width: 19px; height: 19px; display: block; }
 
   .title-wrap {
     min-width: 0;
@@ -147,51 +155,52 @@
 
   .title {
     margin: 0;
-    font-size: 15px;
-    font-weight: 600;
-    letter-spacing: -0.015em;
-    color: var(--notion-ink-strong);
+    font-family: var(--claude-font-serif);
+    font-size: 18px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    color: var(--claude-ink);
   }
 
   .badge {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 2px 8px;
+    padding: 2px 9px;
     border-radius: 9999px;
     font-size: 11.5px;
     font-weight: 500;
-    background: var(--notion-orange-bg);
-    color: var(--notion-orange-ink);
+    background: var(--claude-warn-bg);
+    color: var(--claude-warn-ink);
     white-space: nowrap;
   }
 
   body[data-state="probing"] .badge,
   body[data-state="retrying"] .badge {
-    background: var(--notion-blue-bg);
-    color: var(--notion-blue-ink);
+    background: var(--claude-sky-bg);
+    color: var(--claude-sky-ink);
   }
 
   body[data-state="ready"] .badge {
-    background: var(--notion-green-bg);
-    color: var(--notion-green-ink);
+    background: var(--claude-mineral-bg);
+    color: var(--claude-mineral-ink);
   }
 
   .dot {
-    width: 6px;
-    height: 6px;
+    width: 5.5px;
+    height: 5.5px;
     border-radius: 50%;
     background: currentColor;
   }
 
   .addr {
-    font: 12px/1.3 var(--notion-font-mono);
-    color: var(--notion-ink-muted);
+    font: 12px/1.35 var(--claude-font-mono);
+    color: var(--claude-ink-muted);
   }
 
   .said {
     font-size: 13.5px;
-    color: var(--notion-ink);
+    color: var(--claude-ink-secondary);
   }
 
   .cmd-panel {
@@ -199,9 +208,10 @@
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding: 9px 12px;
-    border-radius: 8px;
-    background: var(--notion-bg-recessed);
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--claude-border);
+    background: var(--claude-bg-recessed);
   }
 
   .cmd-code {
@@ -209,31 +219,33 @@
     min-width: 0;
     overflow-x: auto;
     white-space: nowrap;
-    font: 12px/1.5 var(--notion-font-mono);
-    color: var(--notion-ink-strong);
+    font: 12px/1.5 var(--claude-font-mono);
+    color: var(--claude-ink);
     user-select: all;
   }
 
   .copy-btn {
     flex-shrink: 0;
-    height: 26px;
-    padding: 0 10px;
-    border-radius: 6px;
-    border: 1px solid var(--notion-border-strong);
-    background: var(--notion-bg-card);
-    color: var(--notion-ink);
+    height: 28px;
+    padding: 0 11px;
+    border-radius: 8px;
+    border: 1px solid var(--claude-border-strong);
+    background: var(--claude-bg-elevated);
+    color: var(--claude-ink);
     font: inherit;
     font-size: 12px;
     font-weight: 500;
     cursor: pointer;
-    transition: background-color 75ms linear;
+    transition: background-color 60ms var(--claude-ease-out-quart), transform 120ms var(--claude-btn-spring);
   }
 
-  .copy-btn:hover { background: rgba(55, 53, 47, 0.05); }
+  .copy-btn:hover { background: var(--claude-bg-hover); }
+  .copy-btn:active { transform: scale(0.985) translateY(0.5px); }
+  .copy-btn:focus-visible, .retry-btn:focus-visible { outline: 2px solid var(--claude-focus); outline-offset: 2px; }
   .copy-btn[data-copied="true"] {
     border-color: transparent;
-    background: var(--notion-green-bg);
-    color: var(--notion-green-ink);
+    background: var(--claude-mineral-bg);
+    color: var(--claude-mineral-ink);
   }
 
   .footer {
@@ -247,24 +259,24 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 32px;
-    padding: 0 14px;
+    height: 34px;
+    padding: 0 15px;
     border: 0;
     border-radius: 8px;
-    background: var(--notion-blue-600);
-    color: #ffffff;
+    background: var(--claude-btn-primary-bg);
+    color: var(--claude-btn-primary-fg);
     font: inherit;
     font-size: 13px;
     font-weight: 500;
     cursor: pointer;
-    transition: background-color 150ms ease, transform 100ms ease-out;
+    transition: opacity 60ms var(--claude-ease-out-quart), transform 120ms var(--claude-btn-spring);
   }
 
-  .retry-btn:hover:not(:disabled) { background: var(--notion-blue-700); }
-  .retry-btn:active:not(:disabled) { transform: scale(0.988); }
-  .retry-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .retry-btn:hover:not(:disabled) { opacity: 0.88; }
+  .retry-btn:active:not(:disabled) { transform: scale(0.985) translateY(0.5px); }
+  .retry-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
-  .retry-icon { width: 13px; height: 13px; flex-shrink: 0; }
+  .retry-icon { width: 14px; height: 14px; flex-shrink: 0; }
 
   body[data-state="retrying"] .retry-icon,
   body[data-state="probing"] .retry-icon {
@@ -274,6 +286,12 @@
 
   body[data-state="probing"] .offline-only,
   body[data-state="ready"] .offline-only { display: none; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .card, .copy-btn, .retry-btn { transition-duration: 1ms !important; }
+    .copy-btn:active, .retry-btn:active { transform: none !important; }
+    .retry-icon { animation: none !important; }
+  }
 </style>
 </head>
 <body data-state="silent">
@@ -281,10 +299,14 @@
     <div class="head">
       <div class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none">
-          <rect x="3.25" y="3.25" width="17.5" height="17.5" rx="4" stroke="currentColor" stroke-width="1.75"/>
-          <path d="M3.5 9.25H20.5M10.25 9.25V20.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
-          <rect x="6" y="12.25" width="2" height="2" rx="0.6" fill="currentColor"/>
-          <path d="M13.25 13.25H17.5M13.25 16.5H16.25" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+          <g stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+            <line x1="12" y1="2.5" x2="12" y2="7.5"/>
+            <line x1="12" y1="16.5" x2="12" y2="21.5"/>
+            <line x1="3.8" y1="7.2" x2="8.1" y2="9.7"/>
+            <line x1="15.9" y1="14.3" x2="20.2" y2="16.8"/>
+            <line x1="20.2" y1="7.2" x2="15.9" y2="9.7"/>
+            <line x1="8.1" y1="14.3" x2="3.8" y2="16.8"/>
+          </g>
         </svg>
       </div>
       <div class="title-wrap">
@@ -310,7 +332,7 @@
 
     <div class="footer offline-only">
       <button class="retry-btn" id="boot-retry" type="button">
-        <svg class="retry-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <svg class="retry-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/>
         </svg>
         <span id="boot-retry-label">重连</span>

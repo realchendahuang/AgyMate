@@ -284,6 +284,18 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 		cfg.Telegram.BotToken = val
 	case "telegram.chatid":
 		cfg.Telegram.ChatID = val
+	case "telegram.notifylowquota":
+		b, err := parseBool(val)
+		if err != nil {
+			return err
+		}
+		cfg.Telegram.NotifyLowQuota = b
+	case "telegram.notifyquotarefill":
+		b, err := parseBool(val)
+		if err != nil {
+			return err
+		}
+		cfg.Telegram.NotifyQuotaRefill = b
 	case "webhook.enabled":
 		b, err := parseBool(val)
 		if err != nil {

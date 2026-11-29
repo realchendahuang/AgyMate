@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -95,6 +96,63 @@ func TestHealHomeSymlinksRepairsBrokenTarget(t *testing.T) {
 	target, err := os.Readlink(brokenDst)
 	if err != nil || target != realZsh {
 		t.Fatalf("expected repaired symlink -> %s, got %s (%v)", realZsh, target, err)
+	}
+}
+
+func TestHealHomeSymlinksRemovesHostKeychainLink(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS keychain isolation only applies on darwin")
+	}
+	realHome := t.TempDir()
+	profHome := t.TempDir()
+
+	hostKC := filepath.Join(realHome, "Library", "Keychains")
+	if err := os.MkdirAll(hostKC, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	profLib := filepath.Join(profHome, "Library")
+	if err := os.MkdirAll(profLib, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	profKC := filepath.Join(profLib, "Keychains")
+	if err := os.Symlink(hostKC, profKC); err != nil {
+		t.Fatal(err)
+	}
+	if !hostKeychainLinked(profHome) {
+		t.Fatal("expected hostKeychainLinked to be true before heal")
+	}
+
+	repaired, removed := healHomeSymlinks(realHome, profHome, "none")
+	if len(repaired) != 0 {
+		t.Fatalf("expected no repairs, got %v", repaired)
+	}
+	if len(removed) != 1 || removed[0] != "Library/Keychains" {
+		t.Fatalf("expected [Library/Keychains] removed, got %v", removed)
+	}
+	if _, err := os.Lstat(profKC); !os.IsNotExist(err) {
+		t.Fatalf("expected keychain link removed, lstat err=%v", err)
+	}
+	if hostKeychainLinked(profHome) {
+		t.Fatal("hostKeychainLinked must be false after heal")
+	}
+}
+
+func TestHealHomeSymlinksDoesNotCreateKeychainLink(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("macOS keychain isolation only applies on darwin")
+	}
+	realHome := t.TempDir()
+	profHome := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(realHome, "Library", "Keychains"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(profHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	healHomeSymlinks(realHome, profHome, "full")
+	if _, err := os.Lstat(filepath.Join(profHome, "Library", "Keychains")); !os.IsNotExist(err) {
+		t.Fatalf("heal must never link the host keychain into the sandbox, lstat err=%v", err)
 	}
 }
 

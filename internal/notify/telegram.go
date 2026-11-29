@@ -233,6 +233,91 @@ func FormatLowQuotaAlert(instID, groupName, window string, remainingPct float64,
 	)
 }
 
+func formatResetTimeEN(resetTime string) string {
+	raw := strings.TrimSpace(resetTime)
+	if raw == "" {
+		return "unknown"
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		t, err = time.Parse(time.RFC3339, raw)
+	}
+	if err != nil {
+		return raw
+	}
+	localStr := t.Local().Format("01-02 15:04")
+	diff := int64(time.Until(t).Seconds())
+	if diff <= 0 {
+		return localStr
+	}
+	mins := diff / 60
+	hrs := mins / 60
+	days := hrs / 24
+	switch {
+	case days > 0:
+		return fmt.Sprintf("%s (in %dd %dh)", localStr, days, hrs%24)
+	case hrs > 0:
+		return fmt.Sprintf("%s (in %dh %dm)", localStr, hrs, mins%60)
+	default:
+		if mins < 1 {
+			mins = 1
+		}
+		return fmt.Sprintf("%s (in %dm)", localStr, mins)
+	}
+}
+
+func localizeWindowNameEN(win string) string {
+	switch strings.ToLower(strings.TrimSpace(win)) {
+	case "5h", "5hr", "five_hour":
+		return "5h"
+	case "weekly", "7d", "1w":
+		return "Weekly"
+	case "daily", "24h", "1d":
+		return "Daily"
+	case "monthly", "30d":
+		return "Monthly"
+	default:
+		return strings.TrimSpace(win)
+	}
+}
+
+// FormatQuotaRefillAlert renders a bilingual notification when a previously low/exhausted
+// quota bucket recovers to healthy capacity.
+func FormatQuotaRefillAlert(instID, groupName, window string, remainingPct float64, resetTime, lang string) string {
+	if strings.ToLower(strings.TrimSpace(lang)) == "en" {
+		winEN := localizeWindowNameEN(window)
+		poolLabel := strings.TrimSpace(groupName)
+		if winEN != "" && !strings.Contains(strings.ToLower(poolLabel), strings.ToLower(winEN)) {
+			poolLabel = fmt.Sprintf("%s (%s)", poolLabel, winEN)
+		}
+		out := fmt.Sprintf(
+			"✅ <b>AgyMate · Quota Refilled</b>\nAccount: <code>%s</code>\nPool: %s\nAvailable: <b>%.0f%%</b>",
+			html.EscapeString(instID),
+			html.EscapeString(poolLabel),
+			remainingPct,
+		)
+		if strings.TrimSpace(resetTime) != "" {
+			out += fmt.Sprintf("\nNext reset: <code>%s</code>", html.EscapeString(formatResetTimeEN(resetTime)))
+		}
+		return out
+	}
+	winCN := localizeWindowName(window)
+	poolLabel := strings.TrimSpace(groupName)
+	if winCN != "" && !strings.Contains(poolLabel, winCN) {
+		poolLabel = fmt.Sprintf("%s（%s）", poolLabel, winCN)
+	}
+	out := fmt.Sprintf(
+		"✅ <b>AgyMate · 配额已恢复可用</b>\n账号/实例: <code>%s</code>\n配额项: %s\n当前余量: <b>%.0f%%</b>",
+		html.EscapeString(instID),
+		html.EscapeString(poolLabel),
+		remainingPct,
+	)
+	if strings.TrimSpace(resetTime) != "" {
+		out += fmt.Sprintf("\n下次重置: <code>%s</code>", html.EscapeString(formatResetTimeCN(resetTime)))
+	}
+	return out
+}
+
 // FormatColabBurnAlert renders a Telegram alert when Google Colab VMs remain active or orphaned for too long.
 func FormatColabBurnAlert(account string, assignments, orphans, activeMins int, rateHourly, balance float64, hwSummary string) string {
 	heading := "Colab 云端实例持续运行提醒"
