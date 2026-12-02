@@ -2,6 +2,18 @@
 
 All notable changes to AgyMate are documented in this file.
 
+## [0.6.1] - 2026-12-02
+
+### Fixed
+- **Prevent Leaked-Account Cache & HUD Poisoning**: When an isolated sandbox reports a mismatched live RPC account (`accountMismatch`), `reconcileInstanceSnapshot` now skips `RecordAccountSnapshot` entirely instead of writing the foreign account's plan and quota into the sandbox's `state.json` cache. `BuildOverview` and `buildHUDData` also strip leaked plan/quota/model/strip attribution.
+- **Keep `SandboxAccount` Clean From `app_storage.json` Fallback**: `discoverProfile` now binds `SandboxAccount` strictly from the sandbox's own OAuth token file rather than falling back to `data/app_storage.json`, preventing brand-new profiles from masking an account leak.
+- **Wire Live Account-Mismatch & Removed-Symlink Diagnostics in Doctor**: Activated `accountMismatches` reporting in `profile_oauth` across macOS (`doctor_darwin.go`) and Linux/Windows (`doctor_other.go`), preserved live mismatch state during `GET /api/doctor` and `POST /api/doctor/fix` (bypassing the 60s stale cache after repair), and included `symlinksRemoved` in `FixSafe` reports.
+- **Eliminate 15s New-Window HUD Delay**: `SyncCDPOnce` now fast-probes `DevToolsActivePort` on disk with a 120ms loopback TCP liveness check (ignoring stale files from crashed profiles), and post-launch sync runs at 1.5s / 5s so newly opened windows receive the HUD and localization within ~2–3s.
+
+### Added
+- **Peer-Level Default-Slot Launch & One-Click "Enable HUD"**: `main` and `ide` can now be launched with `--remote-debugging-port=0` from the Web UI, MCP App, and `POST /api/instances/{id}/launch`, and gracefully restarted to enable the HUD via `RestartMainAppWithCDP` (strictly signaling the target PID with `SIGTERM` without touching other isolated windows) or `agymate launch --restart`. Destructive `/stop`, `/heal`, and `/delete` routes remain strictly protected (`403 Forbidden`) for `main` and `ide`.
+- **End-to-End Isolation & HUD Warnings**: Added `账号串号` / `共享钥匙串` / `无浮窗` badges and bilingual (`zh`/`en`) tooltips across the Web Dashboard, MCP App, `agymate status`, and `agymate profile list`, alongside unified peer-level slot labels (`系统默认` / `独立空间`).
+
 ## [0.6.0] - 2026-11-29
 
 ### Fixed

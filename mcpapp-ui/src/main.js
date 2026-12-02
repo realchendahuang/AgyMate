@@ -302,11 +302,11 @@ function liveStateBadge(liveState) {
 function kindLabel(kind) {
   switch (kind) {
     case "main":
-      return "主客户端";
+      return "系统默认";
     case "ide":
-      return "IDE客户端";
+      return "IDE";
     case "profile":
-      return "隔离沙盒";
+      return "独立空间";
     default:
       return "外部实例";
   }
@@ -707,29 +707,41 @@ function renderProfilesTab() {
   return `<div class="list-wrap">${insts
     .map((inst) => {
       const protectedSlot = !!inst.readOnlyLifecycle;
+      const isBuiltinSlot = inst.kind === "main" || inst.kind === "ide";
+      const canLaunch = !protectedSlot || isBuiltinSlot;
       const acts = [];
       if (inst.running) {
         acts.push(`<button type="button" class="btn ghost" data-act="profile_focus" data-id="${esc(inst.id)}">聚焦</button>`);
+        if (!inst.cdpPort && canLaunch) {
+          acts.push(`<button type="button" class="btn soft-blue" data-act="relaunch_cdp" data-id="${esc(inst.id)}" title="优雅重启该窗口以启用悬浮窗与汉化">开启浮窗</button>`);
+        }
+      } else if (canLaunch) {
+        acts.push(`<button type="button" class="btn soft-blue" data-act="profile_launch" data-id="${esc(inst.id)}">启动</button>`);
       }
       if (!protectedSlot) {
         if (inst.running) {
           acts.push(`<button type="button" class="btn danger" data-act="profile_stop" data-id="${esc(inst.id)}">停止</button>`);
         } else {
-          acts.push(`<button type="button" class="btn soft-blue" data-act="profile_launch" data-id="${esc(inst.id)}">启动</button>`);
           acts.push(`<button type="button" class="btn ghost" data-act="profile_heal" data-id="${esc(inst.id)}">自愈</button>`);
         }
       }
-      const noCdpHint = protectedSlot
-        ? "当前窗口未开启 CDP 调试端口（退出后通过 agymate launch 或 Antigravity (AgyMate).app 启动以启用浮窗与汉化）"
-        : "当前实例未开启 CDP 调试端口（停止后重新启动即可启用浮窗与汉化）";
+      const noCdpHint = "当前窗口未开启 CDP 调试端口，点击「开启浮窗」即可优雅重启并启用浮窗与汉化";
       const cdpBadge = inst.running && !inst.cdpPort
-        ? ` <span class="badge warn" title="${esc(noCdpHint)}">未开 CDP</span>`
+        ? ` <span class="badge warn" title="${esc(noCdpHint)}">无浮窗</span>`
+        : "";
+      const isoBadge = inst.accountMismatch
+        ? ` <span class="badge danger" title="${esc(`当前读到 ${inst.accountMismatch}（期望 ${inst.sandboxAccount || inst.account || "-"}），请勿在该窗口内退出登录，先执行安全修复再重启实例`)}">账号串号</span>`
+        : inst.hostKeychainLinked
+          ? ` <span class="badge warn" title="沙盒仍软链宿主钥匙串，Antigravity >= 2.36 启动后会串号，请执行自愈或安全修复">共享钥匙串</span>`
+          : "";
+      const mismatchSub = inst.accountMismatch
+        ? ` · 实时读到 ${esc(inst.accountMismatch)}`
         : "";
       return `
         <div class="list-item">
           <div class="list-main">
-            <div class="list-title">${esc(inst.label || inst.id)} <span class="badge">${esc(kindLabel(inst.kind))}</span> ${inst.running ? '<span class="badge ok">运行中</span>' : '<span class="badge">离线</span>'}${cdpBadge}</div>
-            <div class="list-sub"><span class="mono">${esc(inst.id)}</span> · ${esc(inst.account || "-")} · ${authLabel(inst.authState)}</div>
+            <div class="list-title">${esc(inst.label || inst.id)} <span class="badge">${esc(kindLabel(inst.kind))}</span> ${inst.running ? '<span class="badge ok">运行中</span>' : '<span class="badge">离线</span>'}${isoBadge}${cdpBadge}</div>
+            <div class="list-sub"><span class="mono">${esc(inst.id)}</span> · ${esc(inst.account || "-")} · ${authLabel(inst.authState)}${mismatchSub}</div>
           </div>
           <div class="row-acts">${acts.join("")}</div>
         </div>`;

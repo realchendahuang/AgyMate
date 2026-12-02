@@ -228,3 +228,49 @@ func TestDescribeMissingCDP(t *testing.T) {
 		t.Fatalf("expected no missing CDP when all running instances have ports, got %v / %q", m3, n3)
 	}
 }
+
+func TestRunChecksSurfacesAccountMismatch(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+
+	insts := []instances.Instance{
+		{
+			ID:                 "cdh",
+			Kind:               instances.KindProfile,
+			Account:            "sandbox@gmail.com",
+			SandboxAccount:     "sandbox@gmail.com",
+			AccountMismatch:    "owner@gmail.com",
+			AuthState:          "ok",
+			Running:            true,
+			HostKeychainLinked: true,
+		},
+	}
+
+	rep := RunChecks(cfg, insts, nil)
+	var oauthCheck, linkCheck *CheckResult
+	for i := range rep.Checks {
+		switch rep.Checks[i].ID {
+		case "profile_oauth":
+			oauthCheck = &rep.Checks[i]
+		case "profile_symlinks":
+			linkCheck = &rep.Checks[i]
+		}
+	}
+	if oauthCheck == nil {
+		t.Fatal("expected profile_oauth check in report")
+	}
+	if oauthCheck.Status != "warn" {
+		t.Fatalf("expected profile_oauth status=warn on account mismatch, got %q (%s)", oauthCheck.Status, oauthCheck.Summary)
+	}
+	if !strings.Contains(oauthCheck.Summary, "串号") ||
+		!strings.Contains(oauthCheck.Detail, "owner@gmail.com") ||
+		!strings.Contains(oauthCheck.Detail, "sandbox@gmail.com") {
+		t.Fatalf("expected mismatch details in profile_oauth check, got summary=%q detail=%q", oauthCheck.Summary, oauthCheck.Detail)
+	}
+	if linkCheck != nil && linkCheck.Status == "ok" {
+		// On darwin HostKeychainLinked must flag warn; on non-darwin linkCheck only checks BrokenSymlinks.
+		if strings.Contains(linkCheck.Summary, "宿主钥匙串") {
+			t.Fatalf("expected profile_symlinks warn when HostKeychainLinked=true, got ok (%s)", linkCheck.Summary)
+		}
+	}
+}

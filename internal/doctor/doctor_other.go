@@ -60,12 +60,16 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	if len(profiles) > 0 {
 		var broken []string
 		var badAuth []string
+		var accountMismatches []string
 		for _, inst := range profiles {
 			if inst.BrokenSymlinks > 0 {
 				broken = append(broken, fmt.Sprintf("%s(%d)", inst.ID, inst.BrokenSymlinks))
 			}
 			if inst.AuthState != "ok" {
 				badAuth = append(badAuth, fmt.Sprintf("%s(%s)", inst.ID, localizeAuthState(inst.AuthState)))
+			}
+			if inst.AccountMismatch != "" {
+				accountMismatches = append(accountMismatches, fmt.Sprintf("%s(实时:%s / 沙盒:%s)", inst.ID, inst.AccountMismatch, inst.SandboxAccount))
 			}
 		}
 
@@ -89,10 +93,22 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 			ID:    "profile_oauth",
 			Title: "隔离实例 OAuth 刷新令牌状态",
 		}
-		if len(badAuth) == 0 {
+		switch {
+		case len(accountMismatches) > 0:
+			cAuth.Status = "warn"
+			if len(badAuth) > 0 {
+				cAuth.Summary = fmt.Sprintf("检测到 %d 个隔离实例账号串号，%d 个待登录/缺刷新令牌（请勿在串号窗口内登出）", len(accountMismatches), len(badAuth))
+				cAuth.Detail = fmt.Sprintf("账号串号: %s · 令牌异常: %s · 请先执行安全修复并重启对应隔离实例以切回独立账号",
+					strings.Join(accountMismatches, "，"), strings.Join(badAuth, "，"))
+			} else {
+				cAuth.Summary = fmt.Sprintf("检测到 %d 个隔离实例账号串号（请勿在串号窗口内登出）", len(accountMismatches))
+				cAuth.Detail = fmt.Sprintf("账号串号: %s · 请先执行安全修复并重启对应隔离实例以切回独立账号",
+					strings.Join(accountMismatches, "，"))
+			}
+		case len(badAuth) == 0:
 			cAuth.Status = "ok"
 			cAuth.Summary = fmt.Sprintf("全部 %d 个隔离实例均持有有效刷新令牌", len(profiles))
-		} else {
+		default:
 			cAuth.Status = "warn"
 			cAuth.Summary = fmt.Sprintf("%d/%d 个隔离实例待登录授权或缺少刷新令牌", len(badAuth), len(profiles))
 			cAuth.Detail = strings.Join(badAuth, "，")
@@ -168,8 +184,12 @@ func FixSafe(cfg config.Config, cliBin string) FixReport {
 		hrep, err := instances.HealProfile(cfg, inst.ID, false)
 		if err != nil {
 			rep.Errors = append(rep.Errors, fmt.Sprintf("修复实例 %s 失败: %v", inst.ID, err))
-		} else if len(hrep.LocksCleaned) > 0 || len(hrep.SymlinksRepaired) > 0 {
-			rep.Fixed = append(rep.Fixed, fmt.Sprintf("%s: 清理锁 %d 项 / 修复链接 %d 项", inst.ID, len(hrep.LocksCleaned), len(hrep.SymlinksRepaired)))
+		} else if len(hrep.LocksCleaned) > 0 || len(hrep.SymlinksRepaired) > 0 || len(hrep.SymlinksRemoved) > 0 {
+			msg := fmt.Sprintf("%s: 清理锁 %d 项 / 修复链接 %d 项", inst.ID, len(hrep.LocksCleaned), len(hrep.SymlinksRepaired))
+			if len(hrep.SymlinksRemoved) > 0 {
+				msg += fmt.Sprintf(" / 移除软链 %d 项(%s)", len(hrep.SymlinksRemoved), strings.Join(hrep.SymlinksRemoved, ","))
+			}
+			rep.Fixed = append(rep.Fixed, msg)
 		}
 	}
 	if updated, err := hooks.InstallHooks(cfg, cliBin); err != nil {

@@ -55,12 +55,13 @@ func (s *Server) BuildOverview() OverviewPayload {
 		if snap, ok := snaps[inst.ID]; ok {
 			snapCopy := snap
 			iv.Snapshot = &snapCopy
-			if iv.Account == "" && strings.TrimSpace(snapCopy.Email) != "" {
-				iv.Account = strings.TrimSpace(snapCopy.Email)
-			}
-			if inst.SandboxAccount != "" && strings.TrimSpace(snapCopy.Email) != "" &&
-				!strings.EqualFold(strings.TrimSpace(snapCopy.Email), inst.SandboxAccount) {
-				iv.AccountMismatch = strings.TrimSpace(snapCopy.Email)
+			liveEmail := strings.TrimSpace(snapCopy.Email)
+			if inst.Kind == instances.KindProfile && inst.SandboxAccount != "" && liveEmail != "" &&
+				!strings.EqualFold(liveEmail, inst.SandboxAccount) {
+				iv.Account = inst.SandboxAccount
+				iv.AccountMismatch = liveEmail
+			} else if iv.Account == "" && liveEmail != "" {
+				iv.Account = liveEmail
 			}
 		}
 		if ag, ok := instToday[inst.ID]; ok {

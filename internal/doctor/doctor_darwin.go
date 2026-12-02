@@ -247,17 +247,26 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		c4.Summary = "暂无隔离实例（单实例模式无需沙盒）"
 	case len(brokenProfiles) == 0 && len(missingApps) == 0 && len(leakedKeychains) == 0:
 		c4.Status = "ok"
-		c4.Summary = fmt.Sprintf("已扫描 %d 个隔离实例，0 个损坏符号链接 / 缺失启动器", len(profiles))
+		c4.Summary = fmt.Sprintf("已扫描 %d 个隔离实例，0 个损坏符号链接 / 缺失启动器 / 宿主钥匙串软链", len(profiles))
 	default:
 		c4.Status = "warn"
 		c4.Fixable = true
 		c4.Summary = fmt.Sprintf("发现异常（损坏链接: %d，缺失启动器: %d，共享宿主钥匙串: %d）", len(brokenProfiles), len(missingApps), len(leakedKeychains))
-		c4.Detail = fmt.Sprintf("损坏链接: [%s] · 缺失启动器: [%s] · 共享宿主钥匙串: [%s]",
-			strings.Join(brokenProfiles, ", "), strings.Join(missingApps, ", "), strings.Join(leakedKeychains, ", "))
+		var detailParts []string
+		if len(brokenProfiles) > 0 {
+			detailParts = append(detailParts, fmt.Sprintf("损坏链接: [%s]", strings.Join(brokenProfiles, ", ")))
+		}
+		if len(missingApps) > 0 {
+			detailParts = append(detailParts, fmt.Sprintf("缺失启动器: [%s]", strings.Join(missingApps, ", ")))
+		}
+		if len(leakedKeychains) > 0 {
+			detailParts = append(detailParts, fmt.Sprintf("共享宿主钥匙串（Antigravity >= 2.36 会导致串号）: [%s]", strings.Join(leakedKeychains, ", ")))
+		}
+		c4.Detail = strings.Join(detailParts, " · ")
 	}
 	checks = append(checks, c4)
 
-	// 5. Isolated profile OAuth refresh_token health
+	// 5. Isolated profile OAuth refresh_token health & sandbox identity isolation
 	var okAuth, badAuth []string
 	for _, inst := range profiles {
 		if inst.AuthState == "ok" {
@@ -271,14 +280,30 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		Title:   "隔离实例 OAuth 刷新令牌状态",
 		Fixable: false,
 	}
-	if len(profiles) == 0 {
+	switch {
+	case len(profiles) == 0:
 		c5.Status = "ok"
 		c5.Summary = "暂无隔离实例"
-	} else if len(badAuth) == 0 {
+	case len(accountMismatches) > 0:
+		c5.Status = "warn"
+		if len(leakedKeychains) > 0 {
+			c5.Fixable = true
+			c5.FixAction = "heal_profiles"
+		}
+		if len(badAuth) > 0 {
+			c5.Summary = fmt.Sprintf("检测到 %d 个隔离实例账号串号，%d 个待登录/缺刷新令牌（请勿在串号窗口内登出）", len(accountMismatches), len(badAuth))
+			c5.Detail = fmt.Sprintf("账号串号: %s · 令牌异常: %s · 请先执行安全修复并重启对应隔离实例以切回独立账号",
+				strings.Join(accountMismatches, "，"), strings.Join(badAuth, "，"))
+		} else {
+			c5.Summary = fmt.Sprintf("检测到 %d 个隔离实例账号串号（请勿在串号窗口内登出）", len(accountMismatches))
+			c5.Detail = fmt.Sprintf("账号串号: %s · 请先执行安全修复并重启对应隔离实例以切回独立账号",
+				strings.Join(accountMismatches, "，"))
+		}
+	case len(badAuth) == 0:
 		c5.Status = "ok"
 		c5.Summary = fmt.Sprintf("全部 %d 个隔离实例均持有有效刷新令牌", len(okAuth))
 		c5.Detail = "兼容 JSON OAuth 与旧版 JWT 凭据格式"
-	} else {
+	default:
 		c5.Status = "warn"
 		c5.Summary = fmt.Sprintf("%d/%d 个隔离实例待登录授权或缺少刷新令牌", len(badAuth), len(profiles))
 		c5.Detail = strings.Join(badAuth, "，")
@@ -401,14 +426,25 @@ func FixSafe(cfg config.Config, cliBin string) FixReport {
 			continue
 		}
 		if hrep.SkippedRunning {
-			if len(hrep.SymlinksRepaired) > 0 {
-				rep.Fixed = append(rep.Fixed, fmt.Sprintf("%s: 修复 %d 个断链（运行中已跳过锁清理）", inst.ID, len(hrep.SymlinksRepaired)))
+			if len(hrep.SymlinksRemoved) > 0 || len(hrep.SymlinksRepaired) > 0 {
+				var parts []string
+				if len(hrep.SymlinksRemoved) > 0 {
+					parts = append(parts, fmt.Sprintf("移除软链 %d 项(%s)", len(hrep.SymlinksRemoved), strings.Join(hrep.SymlinksRemoved, ",")))
+				}
+				if len(hrep.SymlinksRepaired) > 0 {
+					parts = append(parts, fmt.Sprintf("修复断链 %d 项", len(hrep.SymlinksRepaired)))
+				}
+				rep.Fixed = append(rep.Fixed, fmt.Sprintf("%s: %s（运行中已跳过锁清理，若此前串号请重启该实例生效）", inst.ID, strings.Join(parts, " / ")))
 			} else {
 				rep.Skipped = append(rep.Skipped, inst.ID+"（运行中）")
 			}
-		} else if len(hrep.LocksCleaned) > 0 || len(hrep.SymlinksRepaired) > 0 || len(hrep.CachesPurged) > 0 || hrep.UpdaterSuppressed {
-			rep.Fixed = append(rep.Fixed, fmt.Sprintf("%s: 清理锁 %d 项 / 修复链接 %d 项 / 清理缓存 %d 项",
-				inst.ID, len(hrep.LocksCleaned), len(hrep.SymlinksRepaired), len(hrep.CachesPurged)))
+		} else if len(hrep.LocksCleaned) > 0 || len(hrep.SymlinksRepaired) > 0 || len(hrep.SymlinksRemoved) > 0 || len(hrep.CachesPurged) > 0 || hrep.UpdaterSuppressed {
+			msg := fmt.Sprintf("%s: 清理锁 %d 项 / 修复链接 %d 项 / 清理缓存 %d 项",
+				inst.ID, len(hrep.LocksCleaned), len(hrep.SymlinksRepaired), len(hrep.CachesPurged))
+			if len(hrep.SymlinksRemoved) > 0 {
+				msg += fmt.Sprintf(" / 移除软链 %d 项(%s)", len(hrep.SymlinksRemoved), strings.Join(hrep.SymlinksRemoved, ","))
+			}
+			rep.Fixed = append(rep.Fixed, msg)
 		}
 		// Refresh ~/Applications/Antigravity (<name>).app launcher bundle cleanly
 		if err := instances.EnsureMacOSLauncherStub(inst.ID); err != nil {

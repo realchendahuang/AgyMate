@@ -997,14 +997,14 @@ func LaunchMainApp(cfg config.Config, useIDE bool, workspace string, enableCDP b
 		args = append(args, absWS)
 	}
 
-	// Respect read-only lifecycle guard: never kill an existing official main/ide window.
+	// Respect read-only lifecycle guard: never kill an existing official main/ide window unless explicitly asked via RestartMainAppWithCDP.
 	for _, inst := range DiscoverAll(cfg) {
 		if inst.ID != targetKind || !inst.Running {
 			continue
 		}
 		if enableCDP && inst.CDPPort == 0 {
 			return inst.MainPID, false, fmt.Errorf(
-				"%s 当前已在无 CDP 调试口模式下运行 (PID %d)。请先完全退出该客户端（macOS 按 ⌘Q），再运行 `agymate launch` 以开启右上角悬浮窗与中文汉化",
+				"%s 当前已在无 CDP 调试口模式下运行 (PID %d)。请点击「开启浮窗」优雅重启，或退出客户端 (⌘Q) 后运行 `agymate launch`",
 				targetLabel, inst.MainPID,
 			)
 		}
@@ -1030,6 +1030,57 @@ func LaunchMainApp(cfg config.Config, useIDE bool, workspace string, enableCDP b
 	launchedPID := cmd.Process.Pid
 	_ = cmd.Process.Release()
 	return launchedPID, enableCDP, nil
+}
+
+// RestartMainAppWithCDP launches the official Antigravity (or Antigravity IDE) client with
+// --remote-debugging-port=0. If it is already running without CDP, it sends a graceful
+// termination signal strictly to that instance's own PID (never touching other isolated
+// profile windows and never using SIGKILL), waits briefly for clean exit, then relaunches.
+func RestartMainAppWithCDP(cfg config.Config, useIDE bool, workspace string) (pid int, restarted bool, err error) {
+	targetKind := KindMain
+	targetLabel := "Antigravity"
+	if useIDE {
+		targetKind = KindIDE
+		targetLabel = "Antigravity IDE"
+	}
+
+	var runningInst *Instance
+	for _, inst := range DiscoverAll(cfg) {
+		if inst.ID == targetKind && inst.Running {
+			cp := inst
+			runningInst = &cp
+			break
+		}
+	}
+
+	if runningInst == nil {
+		p, _, lerr := LaunchMainApp(cfg, useIDE, workspace, true)
+		return p, false, lerr
+	}
+	if runningInst.CDPPort > 0 {
+		if strings.TrimSpace(workspace) == "" {
+			_ = FocusWindow(*runningInst)
+			return runningInst.MainPID, false, nil
+		}
+		p, _, lerr := LaunchMainApp(cfg, useIDE, workspace, true)
+		return p, false, lerr
+	}
+	if runningInst.MainPID <= 0 {
+		return 0, false, fmt.Errorf("检测到 %s 后台仍在运行但未找到主窗口进程，请先完全退出 (⌘Q) 后重试", targetLabel)
+	}
+
+	// Graceful exit strictly targeting this PID (force=false -> never SIGKILL).
+	if err := stopProcessTree(runningInst.MainPID, false); err != nil {
+		return runningInst.MainPID, false, fmt.Errorf("等待 %s (PID %d) 优雅退出超时，请先手动退出 (⌘Q) 后再试: %w", targetLabel, runningInst.MainPID, err)
+	}
+	// Give Electron a brief moment to release SingletonLock before relaunching.
+	time.Sleep(350 * time.Millisecond)
+
+	p, _, lerr := LaunchMainApp(cfg, useIDE, workspace, true)
+	if lerr != nil {
+		return 0, true, lerr
+	}
+	return p, true, nil
 }
 
 // EnsureMainAppLauncherStub creates ~/Applications/Antigravity (AgyMate).app on macOS

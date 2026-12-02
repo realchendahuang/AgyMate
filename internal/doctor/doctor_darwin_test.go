@@ -2,7 +2,13 @@
 
 package doctor
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/realchendahuang/AgyMate/internal/config"
+	"github.com/realchendahuang/AgyMate/internal/instances"
+)
 
 func TestParseLaunchServicesHandlerJSON(t *testing.T) {
 	sample := []byte(`{
@@ -32,5 +38,43 @@ attributes:
 	got := parseKeychainMdat(sample)
 	if got == "" {
 		t.Fatal("expected non-empty parsed timestamp from mdat sample")
+	}
+}
+
+func TestRunChecksDarwinFlagsHostKeychainLink(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+
+	insts := []instances.Instance{
+		{
+			ID:                 "cdh",
+			Kind:               instances.KindProfile,
+			Account:            "sandbox@gmail.com",
+			SandboxAccount:     "sandbox@gmail.com",
+			AccountMismatch:    "owner@gmail.com",
+			AuthState:          "ok",
+			Running:            true,
+			HostKeychainLinked: true,
+		},
+	}
+
+	rep := RunChecks(cfg, insts, nil)
+	var c4, c5 *CheckResult
+	for i := range rep.Checks {
+		switch rep.Checks[i].ID {
+		case "profile_symlinks":
+			c4 = &rep.Checks[i]
+		case "profile_oauth":
+			c5 = &rep.Checks[i]
+		}
+	}
+	if c4 == nil || c4.Status != "warn" || !c4.Fixable {
+		t.Fatalf("expected fixable warn on profile_symlinks for host keychain link, got %+v", c4)
+	}
+	if !strings.Contains(c4.Detail, "共享宿主钥匙串") || strings.Contains(c4.Detail, "损坏链接: []") {
+		t.Fatalf("unexpected profile_symlinks detail: %q", c4.Detail)
+	}
+	if c5 == nil || c5.Status != "warn" || !c5.Fixable || !strings.Contains(c5.Detail, "owner@gmail.com") {
+		t.Fatalf("expected fixable warn on profile_oauth for mismatch + keychain link, got %+v", c5)
 	}
 }

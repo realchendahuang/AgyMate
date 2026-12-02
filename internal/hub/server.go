@@ -295,73 +295,7 @@ func (s *Server) PollOnceWithForce(ctx context.Context, forceColab bool) {
 	for i := range instList {
 		inst := &instList[i]
 		snap, hasSnap := snaps[inst.ID]
-		liveEmail := ""
-		if hasSnap {
-			liveEmail = strings.TrimSpace(snap.Email)
-		}
-		switch {
-		case inst.Kind == instances.KindProfile && inst.SandboxAccount != "" &&
-			liveEmail != "" && !strings.EqualFold(liveEmail, inst.SandboxAccount):
-			// The sandbox token is the source of truth for isolated profiles. A live RPC
-			// email that disagrees means Antigravity read another account (host keychain
-			// leak on >= 2.36); keep the sandbox identity and surface the mismatch instead
-			// of silently rewriting the instance to the foreign account.
-			inst.Account = inst.SandboxAccount
-			inst.AccountMismatch = liveEmail
-		case liveEmail != "":
-			inst.Account = liveEmail
-		case strings.TrimSpace(inst.Account) == "":
-			inst.Account = s.state.LastInstanceAccount(inst.ID)
-		}
-		if hasSnap {
-			s.tracker.ReconcileRPC(*inst, snap)
-
-			email := inst.Account
-			if inst.AccountMismatch != "" {
-				// Do not poison the account cache with the leaked account's quota.
-				email = inst.SandboxAccount
-			}
-			if email == "" {
-				email = strings.TrimSpace(snap.Email)
-			}
-			if email != "" && (len(snap.Buckets) > 0 || snap.PlanName != "" || snap.TierID != "") {
-				s.state.RecordAccountSnapshot(inst.ID, config.CachedAccountState{
-					Email:     email,
-					UserName:  snap.UserName,
-					PlanName:  snap.PlanName,
-					TierID:    snap.TierID,
-					Buckets:   toCachedBuckets(snap.Buckets),
-					UpdatedAt: now.Unix(),
-				})
-			}
-
-			// Buckets reported while mismatched belong to the leaked account, not this
-			// sandbox, so they must not drive quota alerts or refill bookkeeping.
-			if inst.AccountMismatch == "" {
-				acctKey := strings.ToLower(firstNonEmpty(inst.Account, snap.Email, inst.ID))
-				acctLabel := firstNonEmpty(inst.Account, snap.Email, inst.Label, inst.ID)
-				effLang := config.EffectiveLanguage(cfg.Language)
-				for _, b := range snap.Buckets {
-					if b.Disabled {
-						continue
-					}
-					key := acctKey + ":" + b.BucketID
-					refilled := s.state.EvaluateQuotaRefill(key, b.RemainingPct, cfg.QuotaWarnPct, b.ResetUnix, now)
-					if cfg.HasAnyNotificationChannel() {
-						if cfg.Telegram.NotifyLowQuota && b.RemainingPct <= float64(cfg.QuotaWarnPct) {
-							if s.state.ShouldNotifyLowQuota(key, b.ResetUnix, now) {
-								msg := notify.FormatLowQuotaAlert(acctLabel, b.DisplayName, b.Window, b.RemainingPct, b.ResetTime)
-								s.sendAlertAsync(cfg, "AgyMate Quota Alert", msg)
-							}
-						}
-						if cfg.Telegram.NotifyQuotaRefill && refilled {
-							msg := notify.FormatQuotaRefillAlert(acctLabel, b.DisplayName, b.Window, b.RemainingPct, b.ResetTime, effLang)
-							s.sendAlertAsync(cfg, "AgyMate Quota Refilled", msg)
-						}
-					}
-				}
-			}
-		}
+		s.reconcileInstanceSnapshot(cfg, inst, snap, hasSnap, now)
 	}
 
 	if cfg.HasAnyNotificationChannel() {
@@ -437,6 +371,72 @@ func (s *Server) PollOnceWithForce(ctx context.Context, forceColab bool) {
 		_ = s.state.SaveIfDirty()
 	}
 	s.broadcast("overview")
+}
+
+func (s *Server) reconcileInstanceSnapshot(cfg config.Config, inst *instances.Instance, snap rpc.InstanceSnapshot, hasSnap bool, now time.Time) {
+	liveEmail := ""
+	if hasSnap {
+		liveEmail = strings.TrimSpace(snap.Email)
+	}
+	switch {
+	case inst.Kind == instances.KindProfile && inst.SandboxAccount != "" &&
+		liveEmail != "" && !strings.EqualFold(liveEmail, inst.SandboxAccount):
+		// The sandbox token is the source of truth for isolated profiles. A live RPC
+		// email that disagrees means Antigravity read another account (host keychain
+		// leak on >= 2.36); keep the sandbox identity and surface the mismatch instead
+		// of silently rewriting the instance to the foreign account.
+		inst.Account = inst.SandboxAccount
+		inst.AccountMismatch = liveEmail
+	case liveEmail != "":
+		inst.Account = liveEmail
+	case strings.TrimSpace(inst.Account) == "":
+		inst.Account = s.state.LastInstanceAccount(inst.ID)
+	}
+	if !hasSnap {
+		return
+	}
+	s.tracker.ReconcileRPC(*inst, snap)
+
+	// Buckets and plan metadata reported while mismatched belong to the leaked
+	// host account, not this sandbox, so never write them into the sandbox's
+	// persistent account cache or trigger alerts/refill bookkeeping from them.
+	if inst.AccountMismatch != "" {
+		return
+	}
+	email := strings.TrimSpace(firstNonEmpty(inst.Account, snap.Email))
+	if email != "" && (len(snap.Buckets) > 0 || snap.PlanName != "" || snap.TierID != "") {
+		s.state.RecordAccountSnapshot(inst.ID, config.CachedAccountState{
+			Email:     email,
+			UserName:  snap.UserName,
+			PlanName:  snap.PlanName,
+			TierID:    snap.TierID,
+			Buckets:   toCachedBuckets(snap.Buckets),
+			UpdatedAt: now.Unix(),
+		})
+	}
+
+	acctKey := strings.ToLower(firstNonEmpty(inst.Account, snap.Email, inst.ID))
+	acctLabel := firstNonEmpty(inst.Account, snap.Email, inst.Label, inst.ID)
+	effLang := config.EffectiveLanguage(cfg.Language)
+	for _, b := range snap.Buckets {
+		if b.Disabled {
+			continue
+		}
+		key := acctKey + ":" + b.BucketID
+		refilled := s.state.EvaluateQuotaRefill(key, b.RemainingPct, cfg.QuotaWarnPct, b.ResetUnix, now)
+		if cfg.HasAnyNotificationChannel() {
+			if cfg.Telegram.NotifyLowQuota && b.RemainingPct <= float64(cfg.QuotaWarnPct) {
+				if s.state.ShouldNotifyLowQuota(key, b.ResetUnix, now) {
+					msg := notify.FormatLowQuotaAlert(acctLabel, b.DisplayName, b.Window, b.RemainingPct, b.ResetTime)
+					s.sendAlertAsync(cfg, "AgyMate Quota Alert", msg)
+				}
+			}
+			if cfg.Telegram.NotifyQuotaRefill && refilled {
+				msg := notify.FormatQuotaRefillAlert(acctLabel, b.DisplayName, b.Window, b.RemainingPct, b.ResetTime, effLang)
+				s.sendAlertAsync(cfg, "AgyMate Quota Refilled", msg)
+			}
+		}
+	}
 }
 
 // Handler returns the HTTP router with loopback enforcement on every route.

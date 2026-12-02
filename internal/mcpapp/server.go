@@ -609,14 +609,38 @@ func (s *Server) handleAppAction(ctx context.Context, args map[string]any) map[s
 		return toolOK("已置前窗口: "+instID, map[string]any{"ok": true})
 
 	case "profile_launch":
-		if err := guardProfileLifecycle(instID); err != nil {
-			return toolErr(err.Error())
+		if instID == "" {
+			return toolErr("缺少实例 ID")
 		}
-		if err := s.launchProfile(ctx, cfg, instID); err != nil {
+		if !isMainOrIDE(instID) {
+			if err := guardProfileLifecycle(instID); err != nil {
+				return toolErr(err.Error())
+			}
+		}
+		if err := s.launchProfile(ctx, cfg, instID, false); err != nil {
 			return toolErr("启动失败: " + err.Error())
 		}
 		ov, online := s.fetchOverview(ctx)
-		return toolOK("已启动隔离实例: "+instID, map[string]any{
+		return toolOK("已启动实例: "+instID, map[string]any{
+			"hubUrl":    s.hubURL(),
+			"hubOnline": online,
+			"overview":  ov,
+		})
+
+	case "relaunch_cdp":
+		if instID == "" {
+			return toolErr("缺少实例 ID")
+		}
+		if !isMainOrIDE(instID) {
+			if err := guardProfileLifecycle(instID); err != nil {
+				return toolErr(err.Error())
+			}
+		}
+		if err := s.launchProfile(ctx, cfg, instID, true); err != nil {
+			return toolErr("重启开启浮窗失败: " + err.Error())
+		}
+		ov, online := s.fetchOverview(ctx)
+		return toolOK("已重启并开启浮窗: "+instID, map[string]any{
 			"hubUrl":    s.hubURL(),
 			"hubOnline": online,
 			"overview":  ov,
@@ -653,6 +677,11 @@ func (s *Server) handleAppAction(ctx context.Context, args map[string]any) map[s
 	default:
 		return toolErr("不支持的操作: " + action)
 	}
+}
+
+func isMainOrIDE(id string) bool {
+	low := strings.ToLower(strings.TrimSpace(id))
+	return low == instances.KindMain || low == instances.KindIDE
 }
 
 func guardProfileLifecycle(id string) error {
@@ -891,11 +920,35 @@ func (s *Server) focusInstance(ctx context.Context, cfg config.Config, id string
 	return fmt.Errorf("未找到实例 %s", id)
 }
 
-func (s *Server) launchProfile(ctx context.Context, cfg config.Config, id string) error {
-	if status, err := s.hubDo(ctx, http.MethodPost, "/api/instances/"+url.PathEscape(id)+"/launch", map[string]any{}, nil); err == nil {
+func (s *Server) launchProfile(ctx context.Context, cfg config.Config, id string, restartForCDP bool) error {
+	payload := map[string]any{}
+	if restartForCDP {
+		payload["restartForCdp"] = true
+	}
+	if status, err := s.hubDo(ctx, http.MethodPost, "/api/instances/"+url.PathEscape(id)+"/launch", payload, nil); err == nil {
 		return nil
 	} else if status >= 400 {
 		return err
+	}
+	if isMainOrIDE(id) {
+		useIDE := strings.EqualFold(strings.TrimSpace(id), instances.KindIDE)
+		if restartForCDP {
+			_, _, err := instances.RestartMainAppWithCDP(cfg, useIDE, "")
+			return err
+		}
+		_, _, err := instances.LaunchMainApp(cfg, useIDE, "", true)
+		return err
+	}
+	if restartForCDP {
+		for _, inst := range instances.DiscoverAll(cfg) {
+			if inst.ID == id && inst.Running && inst.CDPPort == 0 {
+				if err := instances.StopProfile(cfg, id, false); err != nil {
+					return err
+				}
+				time.Sleep(300 * time.Millisecond)
+				break
+			}
+		}
 	}
 	_, err := instances.LaunchProfile(cfg, id, "", false)
 	return err

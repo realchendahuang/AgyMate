@@ -11,7 +11,9 @@ import (
 	"github.com/realchendahuang/AgyMate/internal/instances"
 	"github.com/realchendahuang/AgyMate/internal/rpc"
 	"github.com/realchendahuang/AgyMate/internal/telemetry"
+	"net"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -34,6 +36,33 @@ func (s *Server) SyncCDPOnce(ctx context.Context, force bool) []cdp.TargetStatus
 
 	if len(instList) == 0 {
 		instList = instances.DiscoverAll(cfg)
+	} else {
+		// Fast-path: probe DevToolsActivePort on disk for instances that had no CDP port on
+		// the last 15s poll so newly launched windows get HUD & localization within ~3s.
+		var discoveredPorts map[string]int
+		for i := range instList {
+			if instList[i].CDPPort > 0 || strings.TrimSpace(instList[i].UserDataDir) == "" {
+				continue
+			}
+			if port := instances.ReadDevToolsPort(instList[i].UserDataDir); port > 0 && isLocalTCPListening(port) {
+				instList[i].CDPPort = port
+				instList[i].Running = true
+				if discoveredPorts == nil {
+					discoveredPorts = make(map[string]int)
+				}
+				discoveredPorts[instList[i].ID] = port
+			}
+		}
+		if len(discoveredPorts) > 0 {
+			s.mu.Lock()
+			for i := range s.instList {
+				if p, ok := discoveredPorts[s.instList[i].ID]; ok && s.instList[i].CDPPort == 0 {
+					s.instList[i].CDPPort = p
+					s.instList[i].Running = true
+				}
+			}
+			s.mu.Unlock()
+		}
 	}
 	liveSessions := s.tracker.Snapshot()
 
@@ -69,7 +98,15 @@ func (s *Server) buildHUDData(
 	now time.Time,
 ) *cdp.HUDData {
 	badge := formatInstanceBadge(inst)
-	account := strings.TrimSpace(firstNonEmpty(inst.Account, snap.Email))
+	mismatched := inst.AccountMismatch != ""
+	if !mismatched && inst.Kind == instances.KindProfile && inst.SandboxAccount != "" &&
+		strings.TrimSpace(snap.Email) != "" && !strings.EqualFold(strings.TrimSpace(snap.Email), inst.SandboxAccount) {
+		mismatched = true
+	}
+	account := strings.TrimSpace(inst.Account)
+	if account == "" && !mismatched {
+		account = strings.TrimSpace(snap.Email)
+	}
 	if account == "" && s.state != nil {
 		account = strings.TrimSpace(s.state.LastInstanceAccount(inst.ID))
 	}
@@ -117,8 +154,13 @@ func (s *Server) buildHUDData(
 	}
 	activeTitle = sanitizeHUDTitle(activeTitle)
 
-	planName := localizePlanName(snap.PlanName, snap.TierID)
-	buckets := snap.Buckets
+	// Never display leaked host-account quota/plan on an isolated sandbox HUD.
+	var planName string
+	var buckets []rpc.QuotaBucket
+	if !mismatched {
+		planName = localizePlanName(snap.PlanName, snap.TierID)
+		buckets = snap.Buckets
+	}
 	cachedQuota := false
 	if (len(buckets) == 0 || planName == "") && account != "" && s.state != nil {
 		if cached, ok := s.state.GetAccountSnapshot(account, now); ok {
@@ -220,7 +262,7 @@ func (s *Server) buildHUDData(
 		hd.BurnHint = pickTopBurnHintForHUD(buckets)
 	}
 
-	if len(snap.Models) > 0 {
+	if !mismatched && len(snap.Models) > 0 {
 		modelsCopy := append([]rpc.ModelQuota(nil), snap.Models...)
 		sort.SliceStable(modelsCopy, func(i, j int) bool {
 			return modelsCopy[i].RemainingPct < modelsCopy[j].RemainingPct
@@ -464,24 +506,34 @@ func (s *Server) enrichHUDTelemetry(
 	}
 	for _, it := range instList {
 		sp := allSnaps[it.ID]
-		em := firstNonEmpty(it.Account, sp.Email)
+		itMismatch := it.AccountMismatch != "" ||
+			(it.Kind == instances.KindProfile && it.SandboxAccount != "" &&
+				strings.TrimSpace(sp.Email) != "" && !strings.EqualFold(strings.TrimSpace(sp.Email), it.SandboxAccount))
+		em := strings.TrimSpace(it.Account)
+		if em == "" && !itMismatch {
+			em = strings.TrimSpace(sp.Email)
+		}
 		if em == "" {
 			continue
 		}
 		tight := -1.0
-		for _, b := range sp.Buckets {
-			if b.Disabled {
-				continue
+		plan := ""
+		if !itMismatch {
+			for _, b := range sp.Buckets {
+				if b.Disabled {
+					continue
+				}
+				if tight < 0 || b.RemainingPct < tight {
+					tight = b.RemainingPct
+				}
 			}
-			if tight < 0 || b.RemainingPct < tight {
-				tight = b.RemainingPct
-			}
+			plan = localizePlanName(sp.PlanName, sp.TierID)
 		}
 		run := 0
 		if it.Running {
 			run = 1
 		}
-		upsertAcct(em, localizePlanName(sp.PlanName, sp.TierID), tight, run)
+		upsertAcct(em, plan, tight, run)
 	}
 	if s.state != nil {
 		for k, cached := range s.state.AllAccountSnapshots(now) {
@@ -534,6 +586,18 @@ func formatInstanceBadge(inst instances.Instance) string {
 		return truncateRunes(lbl, 10)
 	}
 	return strings.ToUpper(strings.TrimSpace(inst.ID))
+}
+
+func isLocalTCPListening(port int) bool {
+	if port <= 0 || port > 65535 {
+		return false
+	}
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), 120*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 func sanitizeHUDTitle(title string) string {

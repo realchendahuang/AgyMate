@@ -17,6 +17,7 @@ import (
 func cmdLaunch() *cobra.Command {
 	var useIDE bool
 	var noCDP bool
+	var restart bool
 	var installApp bool
 	var asJSON bool
 
@@ -51,7 +52,16 @@ func cmdLaunch() *cobra.Command {
 				ws = strings.TrimSpace(args[0])
 			}
 			enableCDP := !noCDP
-			pid, cdpReady, err := instances.LaunchMainApp(cfg, useIDE, ws, enableCDP)
+			var pid int
+			var cdpReady bool
+			var restarted bool
+			var err error
+			if restart && enableCDP {
+				pid, restarted, err = instances.RestartMainAppWithCDP(cfg, useIDE, ws)
+				cdpReady = err == nil
+			} else {
+				pid, cdpReady, err = instances.LaunchMainApp(cfg, useIDE, ws, enableCDP)
+			}
 			if err != nil {
 				return err
 			}
@@ -76,6 +86,7 @@ func cmdLaunch() *cobra.Command {
 					"ok":          true,
 					"target":      target,
 					"pid":         pid,
+					"restarted":   restarted,
 					"cdpEnabled":  cdpReady,
 					"windowHud":   cfg.CDP.Enabled && cfg.CDP.WindowHUD,
 					"zhInject":    cfg.CDP.Enabled && cfg.CDP.ZhInject,
@@ -85,7 +96,11 @@ func cmdLaunch() *cobra.Command {
 				return nil
 			}
 
-			fmt.Printf("已启动 %s (PID %d)\n", target, pid)
+			if restarted {
+				fmt.Printf("已优雅重启并启用 CDP：%s (PID %d)\n", target, pid)
+			} else {
+				fmt.Printf("已启动 %s (PID %d)\n", target, pid)
+			}
 			if cdpReady {
 				var feats []string
 				if cfg.CDP.Enabled && cfg.CDP.WindowHUD {
@@ -107,8 +122,9 @@ func cmdLaunch() *cobra.Command {
 		},
 	}
 
-	cmd.Flags().BoolVar(&useIDE, "ide", false, "启动 Antigravity IDE 客户端而非主客户端")
+	cmd.Flags().BoolVar(&useIDE, "ide", false, "启动 Antigravity IDE 客户端而非系统默认客户端")
 	cmd.Flags().BoolVar(&noCDP, "no-cdp", false, "不附加 --remote-debugging-port=0（以原版无 CDP 模式启动）")
+	cmd.Flags().BoolVar(&restart, "restart", false, "若当前已在无 CDP 模式下运行，精准优雅退出该窗口并重新拉起以开启悬浮窗")
 	cmd.Flags().BoolVar(&installApp, "install-app", false, "在 ~/Applications/ 创建 macOS 快捷启动器 `Antigravity (AgyMate).app`")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
 	return cmd

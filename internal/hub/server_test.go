@@ -2,8 +2,11 @@ package hub
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -71,14 +74,16 @@ func TestHubProtectedMainAndIDELifecycleRoutes(t *testing.T) {
 		t.Fatalf("expected 200 for /api/health, got %d", resp.StatusCode)
 	}
 
-	// Protected routes MUST return 403 for main and ide
+	// Destructive / mutating lifecycle routes MUST return 403 for main and ide.
+	// Non-destructive /launch is allowed for peer-level CDP launching (and never kills
+	// running non-CDP instances unless restartForCdp is explicitly requested).
 	protectedPaths := []string{
 		"/api/instances/main/stop",
-		"/api/instances/main/launch",
 		"/api/instances/main/heal",
+		"/api/instances/main/delete",
 		"/api/instances/ide/stop",
-		"/api/instances/ide/launch",
 		"/api/instances/ide/heal",
+		"/api/instances/ide/delete",
 	}
 	for _, p := range protectedPaths {
 		r, err := authedRequest(http.MethodPost, ts.URL+p, []byte(`{"force":true}`), srv.AuthToken())
@@ -468,6 +473,214 @@ func TestOverviewKeepsSandboxIdentityOnAccountMismatch(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestReconcileAndHUDDoNotPoisonCacheOrQuotaOnMismatch(t *testing.T) {
+	isolateHubTestEnv(t)
+
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+	cfg.Colab.Enabled = false
+	srv := NewServer(cfg, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>AgyMate</html>")}})
+
+	now := time.Now()
+	// Pre-populate legitimate sandbox cache (Pro plan, 77% remaining).
+	srv.state.RecordAccountSnapshot("box1", config.CachedAccountState{
+		Email:     "sandbox1@gmail.com",
+		PlanName:  "Google AI Pro",
+		TierID:    "pro",
+		Buckets:   []config.CachedBucket{{BucketID: "claude_5h", DisplayName: "Claude", Window: "5h", RemainingPct: 77}},
+		UpdatedAt: now.Unix(),
+	})
+
+	boxInst := instances.Instance{
+		ID:             "box1",
+		Label:          "BOX1",
+		Kind:           instances.KindProfile,
+		Account:        "sandbox1@gmail.com",
+		SandboxAccount: "sandbox1@gmail.com",
+		AuthState:      "ok",
+		Running:        true,
+	}
+	leakedSnap := rpc.InstanceSnapshot{
+		Email:    "owner@gmail.com",
+		PlanName: "Google AI Ultra",
+		TierID:   "ultra",
+		Buckets:  []rpc.QuotaBucket{{BucketID: "claude_5h", DisplayName: "Claude", Window: "5h", RemainingPct: 12}},
+		Models:   []rpc.ModelQuota{{ModelID: "gemini-pro", Label: "Gemini Pro", RemainingPct: 12}},
+	}
+
+	srv.reconcileInstanceSnapshot(cfg, &boxInst, leakedSnap, true, now)
+
+	if boxInst.Account != "sandbox1@gmail.com" {
+		t.Fatalf("expected sandbox identity preserved, got %q", boxInst.Account)
+	}
+	if boxInst.AccountMismatch != "owner@gmail.com" {
+		t.Fatalf("expected AccountMismatch=owner@gmail.com, got %q", boxInst.AccountMismatch)
+	}
+
+	// Persistent account cache for sandbox1@gmail.com must remain Pro / 77%, never overwritten by Ultra / 12%.
+	cached, ok := srv.state.GetAccountSnapshot("sandbox1@gmail.com", now)
+	if !ok {
+		t.Fatal("expected sandbox1@gmail.com cached snapshot preserved")
+	}
+	if cached.PlanName != "Google AI Pro" || len(cached.Buckets) != 1 || cached.Buckets[0].RemainingPct != 77 {
+		t.Fatalf("sandbox cache was poisoned by leaked snapshot: plan=%q buckets=%+v", cached.PlanName, cached.Buckets)
+	}
+	if _, leakedCached := srv.state.GetAccountSnapshot("owner@gmail.com", now); leakedCached {
+		t.Fatalf("mismatched sandbox poll must not create cache entry for leaked owner account")
+	}
+
+	// HUD for box1 must also ignore leaked Ultra/12% and fall back to its own Pro/77% cache.
+	srv.mu.Lock()
+	srv.instList = []instances.Instance{boxInst}
+	srv.snapshots = map[string]rpc.InstanceSnapshot{"box1": leakedSnap}
+	srv.mu.Unlock()
+
+	hd := srv.buildHUDData(boxInst, leakedSnap, telemetry.InstAggregate{}, nil, nil, colab.Snapshot{}, cfg, now)
+	if hd.Account != "sandbox1@gmail.com" {
+		t.Fatalf("expected HUD account sandbox1@gmail.com, got %q", hd.Account)
+	}
+	if hd.PlanName != "Pro 套餐" {
+		t.Fatalf("expected HUD to retain cached Pro plan, got %q", hd.PlanName)
+	}
+	if len(hd.Models) != 0 {
+		t.Fatalf("expected leaked models stripped from mismatched HUD, got %+v", hd.Models)
+	}
+	for _, b := range hd.Buckets {
+		if b.Pct == 12 {
+			t.Fatalf("leaked 12%% bucket must not appear on mismatched HUD: %+v", hd.Buckets)
+		}
+	}
+	for _, ab := range hd.Accounts {
+		if ab.Email == "sandbox1@gmail.com" && ab.TightestPct == 12 {
+			t.Fatalf("leaked 12%% quota must not appear in HUD multi-account strip: %+v", ab)
+		}
+	}
+
+	// BuildOverview must enforce SandboxAccount even if inst.Account was not pre-sanitized.
+	srv.mu.Lock()
+	srv.instList = []instances.Instance{
+		{
+			ID:             "box1",
+			Label:          "BOX1",
+			Kind:           instances.KindProfile,
+			Account:        "owner@gmail.com",
+			SandboxAccount: "sandbox1@gmail.com",
+			AuthState:      "ok",
+			Running:        true,
+		},
+	}
+	srv.mu.Unlock()
+	ov := srv.BuildOverview()
+	if len(ov.Instances) != 1 || ov.Instances[0].Account != "sandbox1@gmail.com" || ov.Instances[0].AccountMismatch != "owner@gmail.com" {
+		t.Fatalf("BuildOverview failed to enforce sandbox identity on mismatch: %+v", ov.Instances)
+	}
+}
+
+func TestDoctorInstancesMergesLiveAccountMismatch(t *testing.T) {
+	isolateHubTestEnv(t)
+
+	cfg := config.DefaultConfig()
+	profDir := t.TempDir()
+	cfg.Paths.ProfilesDir = profDir
+	cfg.Colab.Enabled = false
+
+	// Create a real profile dir on disk with a sandbox token and a running fake PID (self).
+	boxDir := filepath.Join(profDir, "box1")
+	if err := os.MkdirAll(filepath.Join(boxDir, "home", ".gemini"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(boxDir, "data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(boxDir, "home", ".gemini", "jetski-standalone-oauth-token"),
+		[]byte(`{"id_token_email":"sandbox1@gmail.com","token":{"access_token":"at","refresh_token":"rt"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Mark box1 as running via a live daemon hub file pointing to current test process PID.
+	daemonDir := filepath.Join(boxDir, "home", ".gemini", "antigravity", "daemon")
+	if err := os.MkdirAll(daemonDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(daemonDir, "hub_12345.json"),
+		[]byte(fmt.Sprintf(`{"pid":%d,"httpPort":12345,"httpsPort":12346}`, os.Getpid())), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := NewServer(cfg, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>AgyMate</html>")}})
+	srv.mu.Lock()
+	srv.snapshots = map[string]rpc.InstanceSnapshot{
+		"box1": {Email: "owner@gmail.com"},
+	}
+	srv.mu.Unlock()
+
+	rep := srv.refreshDoctor(cfg)
+	var oauthCheckFound bool
+	for _, c := range rep.Checks {
+		if c.ID == "profile_oauth" {
+			oauthCheckFound = true
+			if c.Status != "warn" || !strings.Contains(c.Detail, "owner@gmail.com") {
+				t.Fatalf("expected /api/doctor refresh to surface live AccountMismatch, got %+v", c)
+			}
+		}
+	}
+	if !oauthCheckFound {
+		t.Fatalf("profile_oauth check missing from refreshDoctor report: %+v", rep.Checks)
+	}
+}
+
+func TestSyncCDPOnceFastPathDiscoversLiveDevToolsPort(t *testing.T) {
+	isolateHubTestEnv(t)
+
+	// Start a dummy local TCP listener to simulate a freshly launched Electron CDP port.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	livePort := ln.Addr().(*net.TCPAddr).Port
+
+	liveDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(liveDir, "DevToolsActivePort"),
+		[]byte(fmt.Sprintf("%d\n/devtools/browser/test\n", livePort)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate a stale DevToolsActivePort from a crashed/stopped instance (closed port).
+	deadLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadPort := deadLn.Addr().(*net.TCPAddr).Port
+	_ = deadLn.Close()
+	staleDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(staleDir, "DevToolsActivePort"),
+		[]byte(fmt.Sprintf("%d\n/devtools/browser/stale\n", deadPort)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+	cfg.CDP.Enabled = false // Skip actual WS injection while still testing fast-path port discovery.
+	srv := NewServer(cfg, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>AgyMate</html>")}})
+	srv.mu.Lock()
+	srv.instList = []instances.Instance{
+		{ID: "box-live", Kind: instances.KindProfile, UserDataDir: liveDir, Running: false, CDPPort: 0},
+		{ID: "box-stale", Kind: instances.KindProfile, UserDataDir: staleDir, Running: false, CDPPort: 0},
+	}
+	srv.mu.Unlock()
+
+	srv.SyncCDPOnce(context.Background(), false)
+
+	srv.mu.RLock()
+	defer srv.mu.RUnlock()
+	if srv.instList[0].CDPPort != livePort || !srv.instList[0].Running {
+		t.Fatalf("expected SyncCDPOnce fast-path to discover live CDP port %d, got %+v", livePort, srv.instList[0])
+	}
+	if srv.instList[1].CDPPort != 0 || srv.instList[1].Running {
+		t.Fatalf("expected stale DevToolsActivePort NOT to mark crashed profile running, got %+v", srv.instList[1])
 	}
 }
 

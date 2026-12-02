@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/realchendahuang/AgyMate/internal/hooks"
 	"github.com/realchendahuang/AgyMate/internal/instances"
@@ -31,18 +32,54 @@ func (s *Server) handleInstanceFocus(w http.ResponseWriter, r *http.Request) {
 	writeJSONError(w, http.StatusNotFound, "instance not found: "+id)
 }
 
+func (s *Server) schedulePostLaunchSync() {
+	go func() {
+		s.PollOnce(context.Background())
+		for _, delay := range []time.Duration{1500 * time.Millisecond, 3500 * time.Millisecond} {
+			time.Sleep(delay)
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			if s.Config().CDP.Enabled {
+				s.SyncCDPOnce(ctx, false)
+			}
+			s.PollOnce(ctx)
+			cancel()
+		}
+	}()
+}
+
 func (s *Server) handleInstanceLaunch(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
-	if isProtectedLifecycle(id) {
-		writeJSONError(w, http.StatusForbidden, instances.ErrReadOnlyLifecycle.Error())
-		return
-	}
 	var req struct {
-		Workspace string `json:"workspace"`
-		ForceHeal bool   `json:"forceHeal"`
+		Workspace     string `json:"workspace"`
+		ForceHeal     bool   `json:"forceHeal"`
+		RestartForCDP bool   `json:"restartForCdp"`
 	}
 	_ = decodeOptionalJSON(r, &req)
 	cfg := s.Config()
+
+	if isProtectedLifecycle(id) {
+		useIDE := strings.EqualFold(strings.TrimSpace(id), instances.KindIDE)
+		var pid int
+		var restarted bool
+		var err error
+		if req.RestartForCDP {
+			pid, restarted, err = instances.RestartMainAppWithCDP(cfg, useIDE, req.Workspace)
+		} else {
+			pid, _, err = instances.LaunchMainApp(cfg, useIDE, req.Workspace, true)
+		}
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.schedulePostLaunchSync()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"id":        id,
+			"pid":       pid,
+			"restarted": restarted,
+		})
+		return
+	}
 
 	needOAuthHint := false
 	if runtime.GOOS == "darwin" {
@@ -58,6 +95,21 @@ func (s *Server) handleInstanceLaunch(w http.ResponseWriter, r *http.Request) {
 		needOAuthHint = mainRunning && targetMissingAuth
 	}
 
+	restarted := false
+	if req.RestartForCDP {
+		for _, inst := range instances.DiscoverAll(cfg) {
+			if inst.ID == id && inst.Running && inst.CDPPort == 0 {
+				if err := instances.StopProfile(cfg, id, false); err != nil {
+					writeJSONError(w, http.StatusBadRequest, err.Error())
+					return
+				}
+				time.Sleep(300 * time.Millisecond)
+				restarted = true
+				break
+			}
+		}
+	}
+
 	pid, err := instances.LaunchProfile(cfg, id, req.Workspace, req.ForceHeal)
 	if err != nil {
 		status := http.StatusBadRequest
@@ -67,10 +119,10 @@ func (s *Server) handleInstanceLaunch(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
-	go s.PollOnce(context.Background())
-	resp := map[string]any{"ok": true, "id": id, "pid": pid}
+	s.schedulePostLaunchSync()
+	resp := map[string]any{"ok": true, "id": id, "pid": pid, "restarted": restarted}
 	if needOAuthHint {
-		resp["oauthHint"] = fmt.Sprintf("已启动 %s · 首次登录若浏览器回调跳回默认 Antigravity 客户端，请先退出该客户端完成一次授权", id)
+		resp["oauthHint"] = fmt.Sprintf("已启动 %s · 首次登录若浏览器回调跳回系统默认 Antigravity，请先退出该窗口完成一次授权", id)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -164,8 +216,10 @@ func (s *Server) handleProfileCreate(w http.ResponseWriter, r *http.Request) {
 	var pid int
 	if opts.Launch {
 		pid, _ = instances.LaunchProfile(cfg, opts.Name, opts.WorkspacePath, false)
+		s.schedulePostLaunchSync()
+	} else {
+		go s.PollOnce(context.Background())
 	}
-	go s.PollOnce(context.Background())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":   true,
 		"meta": meta,

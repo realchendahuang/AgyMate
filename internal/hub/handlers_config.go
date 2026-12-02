@@ -28,14 +28,53 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
-func (s *Server) handleDoctor(w http.ResponseWriter, _ *http.Request) {
-	cfg := s.Config()
+func (s *Server) doctorInstances(cfg config.Config) []instances.Instance {
 	instList := instances.DiscoverAll(cfg)
+	s.mu.RLock()
+	prevByID := make(map[string]instances.Instance, len(s.instList))
+	for _, it := range s.instList {
+		prevByID[it.ID] = it
+	}
+	snaps := make(map[string]string, len(s.snapshots))
+	for id, sp := range s.snapshots {
+		if em := strings.TrimSpace(sp.Email); em != "" {
+			snaps[id] = em
+		}
+	}
+	s.mu.RUnlock()
+
+	for i := range instList {
+		inst := &instList[i]
+		if !inst.Running || inst.Kind != instances.KindProfile || inst.SandboxAccount == "" {
+			continue
+		}
+		liveEmail := snaps[inst.ID]
+		if liveEmail == "" {
+			if prev, ok := prevByID[inst.ID]; ok {
+				liveEmail = strings.TrimSpace(prev.AccountMismatch)
+			}
+		}
+		if liveEmail != "" && !strings.EqualFold(liveEmail, inst.SandboxAccount) {
+			inst.Account = inst.SandboxAccount
+			inst.AccountMismatch = liveEmail
+		}
+	}
+	return instList
+}
+
+func (s *Server) refreshDoctor(cfg config.Config) doctor.Report {
+	instList := s.doctorInstances(cfg)
 	rep := doctor.RunChecks(cfg, instList, s.cdpWatcher.LastStatus())
 	s.mu.Lock()
 	s.doctorRep = rep
 	s.lastDocCheck = time.Now().Unix()
 	s.mu.Unlock()
+	return rep
+}
+
+func (s *Server) handleDoctor(w http.ResponseWriter, _ *http.Request) {
+	cfg := s.Config()
+	rep := s.refreshDoctor(cfg)
 	writeJSON(w, http.StatusOK, rep)
 }
 
@@ -43,9 +82,7 @@ func (s *Server) handleDoctorFix(w http.ResponseWriter, r *http.Request) {
 	cfg := s.Config()
 	fixRep := doctor.FixSafe(cfg, "")
 	s.PollOnce(r.Context())
-	s.mu.RLock()
-	docRep := s.doctorRep
-	s.mu.RUnlock()
+	docRep := s.refreshDoctor(cfg)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"fix":    fixRep,
 		"doctor": docRep,

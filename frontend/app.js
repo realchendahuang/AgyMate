@@ -1410,16 +1410,32 @@
 
     renderColabRadar(ov.colab);
 
+    const slotKindText = (inst) => {
+      if (!inst) return '';
+      if (inst.kind === 'main') return '系统默认';
+      if (inst.kind === 'ide') return 'IDE';
+      if (inst.kind === 'profile') return '独立空间';
+      return '外部实例';
+    };
+
     const renderSlotButtons = (inst) => {
       if (!inst) return '';
       const isRO = !!inst.readOnlyLifecycle;
+      const isBuiltinSlot = inst.kind === 'main' || inst.kind === 'ide';
+      const missingCDP = !!inst.running && !inst.cdpPort && !!state.overview && (isBuiltinSlot || !isRO);
+      const enableHudBtn = missingCDP
+        ? `<button type="button" class="text soft-blue" data-act="relaunch-cdp" data-id="${esc(inst.id)}" data-tip="优雅重启该窗口以启用悬浮窗与汉化">开启浮窗</button>`
+        : '';
       if (isRO) {
-        return inst.running
-          ? `<button type="button" class="text ghost" data-act="focus" data-id="${esc(inst.id)}">聚焦</button>`
+        if (inst.running) {
+          return `<button type="button" class="text ghost" data-act="focus" data-id="${esc(inst.id)}">聚焦</button>${enableHudBtn}`;
+        }
+        return isBuiltinSlot
+          ? `<button type="button" class="text soft-blue" data-act="launch" data-id="${esc(inst.id)}">启动</button>`
           : '';
       }
       return inst.running
-        ? `<button type="button" class="text ghost" data-act="focus" data-id="${esc(inst.id)}">聚焦</button>
+        ? `<button type="button" class="text ghost" data-act="focus" data-id="${esc(inst.id)}">聚焦</button>${enableHudBtn}
            <button type="button" class="text ghost" data-act="heal" data-id="${esc(inst.id)}">自愈</button>
            <button type="button" class="text danger" data-act="stop" data-id="${esc(inst.id)}">停止</button>`
         : `<button type="button" class="text soft-blue" data-act="launch" data-id="${esc(inst.id)}">启动</button>
@@ -1449,6 +1465,16 @@
       const slots = acct.instances || [];
       const isOnline = (acct.onlineCount || 0) > 0;
       const isWait = acct.liveState === 'waiting_approval';
+      const mismatchSlot = slots.find((s) => s.accountMismatch);
+      const keychainSlot = slots.find((s) => s.hostKeychainLinked);
+      const noCdpSlot = slots.find((s) => s.running && !s.cdpPort);
+      const isoWarnBadge = mismatchSlot
+        ? `<span class="badge pill err" data-tip="${esc(`账号串号：当前读到 ${mismatchSlot.accountMismatch}（期望 ${mismatchSlot.sandboxAccount || acct.displayName}），请勿在该窗口内退出登录，先执行安全修复并重启实例`)}"><i class="b-dot"></i>账号串号</span>`
+        : keychainSlot
+          ? `<span class="badge pill warn" data-tip="${esc('沙盒仍软链宿主钥匙串，Antigravity >= 2.36 启动后会串号，请点击自愈或安全修复')}">共享钥匙串</span>`
+          : noCdpSlot
+            ? `<span class="badge pill warn" data-tip="${esc('该窗口未开启 CDP 调试口，点击「开启浮窗」即可优雅重启并启用悬浮窗与汉化')}">无浮窗</span>`
+            : '';
       const stateLabel = !isOnline
         ? '<span class="badge pill">离线</span>'
         : isWait
@@ -1463,7 +1489,7 @@
       if (slots.length === 1) {
         const s0 = slots[0];
         const metaVer = [s0.hub?.lsVersion ? `内核 ${s0.hub.lsVersion}` : '', s0.cdpPort ? `端口 ${s0.cdpPort}` : ''].filter(Boolean).join(' · ');
-        subText = [s0.label || s0.id, metaVer, s0.readOnlyLifecycle ? '宿主' : '隔离'].filter(Boolean).join(' · ');
+        subText = [s0.label || s0.id, metaVer, slotKindText(s0)].filter(Boolean).join(' · ');
       } else {
         subText = `${slots.length} 个实例 · ${acct.onlineCount || 0} 在线`;
       }
@@ -1525,17 +1551,26 @@
               <span class="fold-chev"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2.5 3.75 5 6.25 7.5 3.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
             </summary>
             <div class="acct-slots">${slots.map((s) => {
-              const sDot = !s.running ? '' : s.liveState === 'waiting_approval' ? 'warn' : 'ok';
+              const sDot = !s.running ? '' : s.accountMismatch ? 'err' : s.liveState === 'waiting_approval' ? 'warn' : 'ok';
               const sMeta = [
+                s.accountMismatch ? `串号：当前读到 ${s.accountMismatch}（请勿在该窗口内登出，先执行安全修复并重启）` : '',
+                s.hostKeychainLinked ? '仍软链宿主钥匙串（请执行自愈或安全修复）' : '',
                 s.hub?.lsVersion ? `内核 ${s.hub.lsVersion}` : '',
-                s.cdpPort ? `端口 ${s.cdpPort}` : (s.running ? '未开 CDP（重启启用浮窗与汉化）' : ''),
-                s.readOnlyLifecycle ? '宿主' : '隔离',
+                s.cdpPort ? `端口 ${s.cdpPort}` : (s.running ? '未开 CDP（点击「开启浮窗」重启启用）' : ''),
+                slotKindText(s),
               ].filter(Boolean).join(' · ');
+              const sWarnBadge = s.accountMismatch
+                ? '<span class="badge pill err">账号串号</span>'
+                : s.hostKeychainLinked
+                  ? '<span class="badge pill warn">共享钥匙串</span>'
+                  : (s.running && !s.cdpPort)
+                    ? '<span class="badge pill warn">无浮窗</span>'
+                    : '';
               return `
                 <div class="acct-slot">
                   <span class="acct-slot-main"${sMeta ? ` data-tip="${esc(sMeta)}"` : ''}>
                     <span class="ci-dot ${sDot}"></span>
-                    <b>${esc(s.label || s.id)}</b>
+                    <b>${esc(s.label || s.id)}</b>${sWarnBadge}
                   </span>
                   <div class="acts">${renderSlotButtons(s)}</div>
                 </div>`;
@@ -1557,6 +1592,7 @@
           <div class="subscription-head" data-tip-title="${esc(acct.displayName)}" data-tip="${esc(headTip)}">
             <b>${esc(shortAcctLabel(acct.displayName))}</b>
             <div class="subscription-head-right">
+              ${isoWarnBadge}
               ${plan}
               ${stateLabel}
             </div>
@@ -3263,6 +3299,36 @@
             showStatus(`已停止 ${id}`, 'ok');
             flashEl(card);
             setTimeout(() => loadOverview(true), 600);
+          },
+        });
+        return;
+      }
+
+      if (act === 'relaunch-cdp') {
+        const hasBusy = instObj && (instObj.liveState === 'running' || instObj.liveState === 'waiting_approval');
+        openConfirmModal({
+          title: '重启并开启浮窗',
+          sub: instLabel,
+          desc: hasBusy
+            ? '当前仍有活跃任务，优雅重启会先关闭该窗口再重新打开（不会影响其他实例窗口与登录态）。'
+            : '将优雅退出并重新打开该窗口以启用悬浮窗与中文汉化，不会影响其他实例窗口与登录态。',
+          tone: hasBusy ? 'danger' : 'warn',
+          danger: hasBusy,
+          okLabel: '重启开启浮窗',
+          busyLabel: '重启中…',
+          meta: [
+            { k: '实例', v: instLabel },
+            { k: '状态', v: hasBusy ? '任务运行中' : '空闲', cls: hasBusy ? 'danger' : '' },
+          ],
+          onConfirm: async () => {
+            await api(`/api/instances/${encodeURIComponent(id)}/launch`, {
+              method: 'POST',
+              body: JSON.stringify({ restartForCdp: true }),
+            });
+            showStatus(`正在重启并开启浮窗：${id}`, 'ok');
+            flashEl(card);
+            setTimeout(() => loadOverview(true), 1600);
+            setTimeout(() => loadOverview(true), 4200);
           },
         });
         return;

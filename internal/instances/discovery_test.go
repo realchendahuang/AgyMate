@@ -174,3 +174,48 @@ func TestExtractEmailFromUserDataDirAppStorageAndVSCDB(t *testing.T) {
 		t.Fatalf("expected ide-user@example.com from state.vscdb, got %q", got)
 	}
 }
+
+func TestDiscoverProfileSandboxAccountIgnoresAppStorageFallback(t *testing.T) {
+	// Case 1: No sandbox token file, only app_storage.json (e.g. brand-new profile
+	// whose UI wrote the leaked host account before local OAuth completed).
+	pNoTok := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(pNoTok, "data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(pNoTok, "home", ".gemini"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pNoTok, "data", "app_storage.json"),
+		[]byte(`{"agy.onboarding.lastLoginUsername":"owner@gmail.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	instNoTok := discoverProfile(pNoTok, "fresh", "", nil)
+	if instNoTok.Account != "owner@gmail.com" {
+		t.Fatalf("expected fallback Account owner@gmail.com, got %q", instNoTok.Account)
+	}
+	if instNoTok.SandboxAccount != "" {
+		t.Fatalf("SandboxAccount must stay empty when no sandbox token exists, got %q", instNoTok.SandboxAccount)
+	}
+
+	// Case 2: Sandbox token file exists alongside a poisoned app_storage.json.
+	pWithTok := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(pWithTok, "data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(pWithTok, "home", ".gemini"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pWithTok, "data", "app_storage.json"),
+		[]byte(`{"agy.onboarding.lastLoginUsername":"owner@gmail.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pWithTok, "home", ".gemini", "jetski-standalone-oauth-token"),
+		[]byte(`{"id_token_email":"sandbox@gmail.com","token":{"access_token":"at","refresh_token":"rt"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	instWithTok := discoverProfile(pWithTok, "box1", "", nil)
+	if instWithTok.Account != "sandbox@gmail.com" || instWithTok.SandboxAccount != "sandbox@gmail.com" {
+		t.Fatalf("expected both Account and SandboxAccount to be sandbox@gmail.com, got Account=%q SandboxAccount=%q",
+			instWithTok.Account, instWithTok.SandboxAccount)
+	}
+}

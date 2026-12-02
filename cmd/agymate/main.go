@@ -209,6 +209,26 @@ func cmdStatus() *cobra.Command {
 					acct.DisplayName, slotsStr, stateStr, plan, quotaStr, ctxPct, cliMoney(acct.TodayUSD, ov.Pricing))
 			}
 			_ = tw.Flush()
+			var leakWarns []string
+			for _, iv := range ov.Instances {
+				if iv.AccountMismatch != "" {
+					expected := iv.SandboxAccount
+					if expected == "" {
+						expected = iv.Account
+					}
+					leakWarns = append(leakWarns, fmt.Sprintf("  - %s: 实时读到 %s（期望沙盒账号 %s），请勿在该窗口内退出登录！", iv.ID, iv.AccountMismatch, expected))
+				} else if iv.HostKeychainLinked {
+					leakWarns = append(leakWarns, fmt.Sprintf("  - %s: 仍软链宿主机 Library/Keychains（Antigravity >= 2.36 启动后会串号）", iv.ID))
+				}
+			}
+			if len(leakWarns) > 0 {
+				fmt.Println()
+				fmt.Println("警告: 检测到隔离实例账号隔离异常:")
+				for _, line := range leakWarns {
+					fmt.Println(line)
+				}
+				fmt.Println("修复建议: 先运行 `agymate doctor --fix` 移除宿主机钥匙串软链，再重启对应隔离实例。")
+			}
 			if ov.Colab.Enabled {
 				fmt.Println()
 				if len(ov.Colab.Accounts) > 0 {
@@ -800,7 +820,7 @@ func cmdProfile() *cobra.Command {
 		Run: func(_ *cobra.Command, _ []string) {
 			cfg := loadCfg()
 			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "实例ID\t类型\t运行状态\tPID\t绑定账号\t凭证状态\t损坏链接")
+			fmt.Fprintln(tw, "实例ID\t类型\t运行状态\tPID\t绑定账号\t凭证状态\t损坏链接\t隔离状态")
 			for _, inst := range instances.DiscoverAll(cfg) {
 				runTxt := "已停止"
 				if inst.Running {
@@ -810,8 +830,16 @@ func cmdProfile() *cobra.Command {
 				if acct == "" {
 					acct = "-"
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%d\n",
-					inst.ID, cliInstKind(inst.Kind), runTxt, inst.MainPID, acct, cliAuthState(inst.AuthState), inst.BrokenSymlinks)
+				isoTxt := "-"
+				if inst.Kind == instances.KindProfile {
+					if inst.HostKeychainLinked {
+						isoTxt = "共享宿主钥匙串!"
+					} else {
+						isoTxt = "正常"
+					}
+				}
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%d\t%s\n",
+					inst.ID, cliInstKind(inst.Kind), runTxt, inst.MainPID, acct, cliAuthState(inst.AuthState), inst.BrokenSymlinks, isoTxt)
 			}
 			_ = tw.Flush()
 		},

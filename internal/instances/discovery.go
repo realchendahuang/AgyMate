@@ -242,6 +242,7 @@ func discoverProfile(profileDir, name, appPath string, procs []procEntry) Instan
 	)
 
 	acc := ExtractAccountInfo(profileDir)
+	tokenEmail := acc.Email
 	if acc.Email == "" {
 		acc.Email = extractEmailFromUserDataDir(dataDir)
 	}
@@ -275,7 +276,7 @@ func discoverProfile(profileDir, name, appPath string, procs []procEntry) Instan
 		Hub:                hub,
 		CDPPort:            cdpPort,
 		Account:            acc.Email,
-		SandboxAccount:     acc.Email,
+		SandboxAccount:     tokenEmail,
 		AuthState:          authState,
 		AccessTokenExp:     acc.TokenExp,
 		HasRefreshToken:    acc.HasRefreshToken,
@@ -748,6 +749,12 @@ func findProfilePID(profileDir, dataDir string, procs []procEntry) int {
 		}
 	}
 	return 0
+}
+
+// ReadDevToolsPort reads the ephemeral localhost CDP port written by Electron into
+// <userDataDir>/DevToolsActivePort, returning 0 if the file is absent or invalid.
+func ReadDevToolsPort(userDataDir string) int {
+	return readDevToolsPort(userDataDir)
 }
 
 func readDevToolsPort(userDataDir string) int {
