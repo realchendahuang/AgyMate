@@ -13,9 +13,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/realchendahuang/AgyMate/internal/colab"
 	"github.com/realchendahuang/AgyMate/internal/config"
@@ -1498,5 +1501,204 @@ assert.strictEqual(sandbox.window.AgyI18n.t('未开 CDP'), 'No CDP');
 	cmd := exec.Command(nodeBin, "-e", script)
 	if out, cerr := cmd.CombinedOutput(); cerr != nil {
 		t.Fatalf("opaque-origin sandbox test failed: %v\n%s", cerr, string(out))
+	}
+}
+
+func TestSyncCDPOnceDeduplicatesBroadcastAndSharesSingleRoundSnapshot(t *testing.T) {
+	isolateHubTestEnv(t)
+
+	var mu sync.Mutex
+	wsEvals := 0
+	hudActive := map[string]bool{}
+	title1 := "Antigravity Window 1"
+	showSecond := true
+
+	mux := http.NewServeMux()
+	var port int
+	mux.HandleFunc("/json/list", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		t1 := title1
+		s2 := showSecond
+		mu.Unlock()
+		list := []map[string]any{
+			{
+				"id":                   "page-1",
+				"type":                 "page",
+				"title":                t1,
+				"url":                  "https://127.0.0.1:59200/",
+				"webSocketDebuggerUrl": fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/page-1", port),
+			},
+		}
+		if s2 {
+			list = append(list, map[string]any{
+				"id":                   "page-2",
+				"type":                 "page",
+				"title":                "Antigravity Window 2",
+				"url":                  "https://127.0.0.1:59200/c/2",
+				"webSocketDebuggerUrl": fmt.Sprintf("ws://127.0.0.1:%d/devtools/page/page-2", port),
+			})
+		}
+		_ = json.NewEncoder(w).Encode(list)
+	})
+	handleWS := func(pageID string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.CloseNow()
+			conn.SetReadLimit(16 * 1024 * 1024)
+			for {
+				_, msg, err := conn.Read(r.Context())
+				if err != nil {
+					return
+				}
+				var req struct {
+					ID     int `json:"id"`
+					Params struct {
+						Expression string `json:"expression"`
+					} `json:"params"`
+				}
+				if json.Unmarshal(msg, &req) != nil {
+					return
+				}
+				mu.Lock()
+				wsEvals++
+				var val any = true
+				switch {
+				case strings.Contains(req.Params.Expression, "return 'install';"):
+					if hudActive[pageID] {
+						val = "ok"
+					} else {
+						val = "install"
+					}
+				case strings.Contains(req.Params.Expression, "__agymateHudFp ="):
+					hudActive[pageID] = true
+					val = true
+				}
+				mu.Unlock()
+				resp, _ := json.Marshal(map[string]any{
+					"id":     req.ID,
+					"result": map[string]any{"result": map[string]any{"value": val}},
+				})
+				if err := conn.Write(r.Context(), websocket.MessageText, resp); err != nil {
+					return
+				}
+			}
+		}
+	}
+	mux.HandleFunc("/devtools/page/page-1", handleWS("page-1"))
+	mux.HandleFunc("/devtools/page/page-2", handleWS("page-2"))
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port = ln.Addr().(*net.TCPAddr).Port
+	srvHTTP := httptest.NewUnstartedServer(mux)
+	_ = srvHTTP.Listener.Close()
+	srvHTTP.Listener = ln
+	srvHTTP.Start()
+	defer srvHTTP.Close()
+
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+	cfg.CDP.Enabled = true
+	cfg.CDP.ZhInject = false
+	cfg.CDP.WindowHUD = true
+	cfg.Colab.Enabled = false
+
+	srv := NewServer(cfg, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html><head></head><body>AgyMate</body></html>")}})
+	srv.mu.Lock()
+	srv.instList = []instances.Instance{
+		{ID: "main", Label: "Antigravity", Account: "user@example.com", Running: true, CDPPort: port},
+	}
+	srv.snapshots = map[string]rpc.InstanceSnapshot{
+		"main": {
+			Email: "user@example.com",
+			Context: &rpc.ContextWindow{
+				CascadeID:           "11111111-1111-1111-1111-111111111111",
+				Title:               "Engine Audit",
+				Model:               "Gemini 4 Carbon (High)",
+				EstimatedTokensUsed: 50000,
+				MaxContextTokens:    512000,
+				UsagePct:            9.76,
+				CheckpointIndex:     -1,
+			},
+		},
+	}
+	srv.mu.Unlock()
+
+	subCh := make(chan string, 16)
+	srv.sseMu.Lock()
+	srv.subs[subCh] = struct{}{}
+	srv.sseMu.Unlock()
+	defer func() {
+		srv.sseMu.Lock()
+		delete(srv.subs, subCh)
+		srv.sseMu.Unlock()
+	}()
+
+	// Round 1: discovers 2 targets & installs HUD -> must broadcast exactly ONE "cdp" event.
+	t1 := srv.SyncCDPOnce(context.Background(), false)
+	if len(t1) != 2 || !t1[0].HUDActive || !t1[1].HUDActive {
+		t.Fatalf("round 1 expected 2 active HUD targets, got %+v", t1)
+	}
+	select {
+	case ev := <-subCh:
+		if ev != "cdp" {
+			t.Fatalf("round 1 expected 'cdp' broadcast, got %q", ev)
+		}
+	default:
+		t.Fatal("round 1 expected initial 'cdp' broadcast")
+	}
+
+	mu.Lock()
+	evalsAfterRound1 := wsEvals
+	mu.Unlock()
+
+	// Rounds 2 & 3 (idle 3s ticks with no changes): MUST emit 0 "cdp" broadcasts and 0 WS evals!
+	srv.SyncCDPOnce(context.Background(), false)
+	srv.SyncCDPOnce(context.Background(), false)
+
+	select {
+	case ev := <-subCh:
+		t.Fatalf("unchanged SyncCDPOnce ticks must NOT broadcast SSE event, got %q", ev)
+	default:
+	}
+	mu.Lock()
+	evalsAfterIdle := wsEvals
+	mu.Unlock()
+	if evalsAfterIdle != evalsAfterRound1 {
+		t.Fatalf("unchanged SyncCDPOnce ticks must perform 0 WS evals, got delta=%d", evalsAfterIdle-evalsAfterRound1)
+	}
+
+	// Round 4: second target closes -> MUST broadcast ONE "cdp" event.
+	mu.Lock()
+	showSecond = false
+	mu.Unlock()
+	t4 := srv.SyncCDPOnce(context.Background(), false)
+	if len(t4) != 1 {
+		t.Fatalf("round 4 expected 1 remaining target, got %+v", t4)
+	}
+	select {
+	case ev := <-subCh:
+		if ev != "cdp" {
+			t.Fatalf("round 4 expected 'cdp' broadcast on target removal, got %q", ev)
+		}
+	default:
+		t.Fatal("round 4 expected 'cdp' broadcast when target list changed")
+	}
+}
+
+func TestServeIndexHTMLExportedHelper(t *testing.T) {
+	fsys := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html><head><title>AgyMate</title></head><body>ok</body></html>")}}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	rec := httptest.NewRecorder()
+	if !ServeIndexHTML(rec, req, fsys, "tok-abc-123") {
+		t.Fatal("expected ServeIndexHTML to return true")
+	}
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `content="tok-abc-123"`) {
+		t.Fatalf("unexpected ServeIndexHTML response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

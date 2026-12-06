@@ -4,6 +4,7 @@ package instances
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -14,7 +15,9 @@ import (
 
 func listProcesses() []procEntry {
 	const psScript = `$p = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,CommandLine,Name; if ($p) { $p | ConvertTo-Json -Compress }`
-	out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", psScript).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command", psScript).Output()
 	if err != nil {
 		return nil
 	}
@@ -71,7 +74,9 @@ func IsPIDAlive(pid int) bool {
 		return false
 	}
 	pidStr := strconv.Itoa(pid)
-	out, err := exec.Command("tasklist", "/FI", "PID eq "+pidStr, "/NH", "/FO", "CSV").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "tasklist", "/FI", "PID eq "+pidStr, "/NH", "/FO", "CSV").Output()
 	if err != nil {
 		return false
 	}
@@ -99,7 +104,9 @@ func stopProcessTree(pid int, force bool) error {
 	if force {
 		args = append(args, "/F")
 	}
-	if out, err := exec.Command("taskkill", args...).CombinedOutput(); err != nil && IsPIDAlive(pid) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "taskkill", args...).CombinedOutput(); err != nil && IsPIDAlive(pid) {
 		return fmt.Errorf("taskkill failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	deadline := time.Now().Add(3 * time.Second)

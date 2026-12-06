@@ -35,11 +35,32 @@ type EventPayload struct {
 	} `json:"toolCall,omitempty"`
 }
 
+// hookHTTPClient is reused for non-blocking loopback hook ingestion without system proxy interference.
+var hookHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy: nil,
+	},
+	Timeout: 100 * time.Millisecond,
+}
+
 // InstallTargets returns all hooks.json paths (global + each isolated profile).
 func InstallTargets(cfg config.Config) []string {
-	realHome, _ := os.UserHomeDir()
-	targets := []string{
-		filepath.Join(realHome, ".gemini", "config", "hooks.json"),
+	realHome := strings.TrimSpace(config.HostHomeDir())
+	if realHome == "" {
+		realHome, _ = os.UserHomeDir()
+	}
+	seen := make(map[string]struct{})
+	var targets []string
+	addTarget := func(p string) {
+		clean := filepath.Clean(p)
+		if _, dup := seen[clean]; dup {
+			return
+		}
+		seen[clean] = struct{}{}
+		targets = append(targets, clean)
+	}
+	if realHome != "" {
+		addTarget(filepath.Join(realHome, ".gemini", "config", "hooks.json"))
 	}
 	profilesDir := config.ExpandPath(cfg.Paths.ProfilesDir)
 	if ents, err := os.ReadDir(profilesDir); err == nil {
@@ -49,7 +70,7 @@ func InstallTargets(cfg config.Config) []string {
 			}
 			pdir := filepath.Join(profilesDir, ent.Name())
 			if hasProfileDirLayout(pdir) {
-				targets = append(targets, filepath.Join(pdir, "home", ".gemini", "config", "hooks.json"))
+				addTarget(filepath.Join(pdir, "home", ".gemini", "config", "hooks.json"))
 			}
 		}
 	}
@@ -117,12 +138,7 @@ func UninstallHooks(cfg config.Config) ([]string, error) {
 			return modified, err
 		}
 		out = append(out, '\n')
-		tmp := p + ".tmp"
-		if err := os.WriteFile(tmp, out, 0o600); err != nil {
-			return modified, err
-		}
-		if err := os.Rename(tmp, p); err != nil {
-			_ = os.Remove(tmp)
+		if err := writeHooksAtomic(p, out); err != nil {
 			return modified, err
 		}
 		modified = append(modified, p)
@@ -204,7 +220,12 @@ func buildHookSpec(cliBin string) map[string]any {
 
 func mergeHooksFile(path string, spec map[string]any) error {
 	doc := make(map[string]any)
-	if raw, err := os.ReadFile(path); err == nil && len(bytes.TrimSpace(raw)) > 0 {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("read %s: %w", path, err)
+		}
+	} else if len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, &doc); err != nil {
 			return fmt.Errorf("invalid existing JSON in %s: %w", path, err)
 		}
@@ -218,11 +239,36 @@ func mergeHooksFile(path string, spec map[string]any) error {
 		return err
 	}
 	out = append(out, '\n')
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, out, 0o600); err != nil {
+	return writeHooksAtomic(path, out)
+}
+
+func writeHooksAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".hooks-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmp := f.Name()
+	cleanup := func() { _ = os.Remove(tmp) }
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
 }
 
 func shellQuote(s string) string {
@@ -289,26 +335,52 @@ func IngestFromStdin(listenAddr, eventOverride string) []byte {
 	if eventOverride != "" {
 		ev.HookEventName = eventOverride
 	}
-	if ev.InstanceID == "" {
-		cfg, _ := config.Load()
-		ev.InstanceID = InferInstanceIDForDir(cfg.Paths.ProfilesDir, ev)
+	var cfg config.Config
+	var cfgLoaded bool
+	loadCfg := func() config.Config {
+		if !cfgLoaded {
+			cfg, _ = config.Load()
+			cfgLoaded = true
+		}
+		return cfg
 	}
+	if ev.InstanceID == "" {
+		ev.InstanceID = InferInstanceIDForDir(loadCfg().Paths.ProfilesDir, ev)
+	}
+	addr := normalizeHookAddr(listenAddr, loadCfg().ListenAddr)
 	if ev.ConversationID != "" || ev.HookEventName != "" {
 		body, err := json.Marshal(ev)
 		if err == nil {
-			req, rerr := http.NewRequest(http.MethodPost, "http://"+listenAddr+"/api/hooks/ingest", bytes.NewReader(body))
+			req, rerr := http.NewRequest(http.MethodPost, "http://"+addr+"/api/hooks/ingest", bytes.NewReader(body))
 			if rerr == nil {
 				req.Header.Set("Content-Type", "application/json")
 				if tok := config.LoadHubToken(); tok != "" {
 					req.Header.Set("X-AgyMate-Token", tok)
 				}
-				client := &http.Client{Timeout: 100 * time.Millisecond}
-				resp, perr := client.Do(req)
+				resp, perr := hookHTTPClient.Do(req)
 				if perr == nil {
+					_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 					_ = resp.Body.Close()
 				}
 			}
 		}
 	}
 	return []byte("{}\n")
+}
+
+func normalizeHookAddr(explicit, fallback string) string {
+	addr := strings.TrimSpace(explicit)
+	if addr == "" {
+		addr = strings.TrimSpace(fallback)
+	}
+	if addr == "" {
+		return "127.0.0.1:3778"
+	}
+	if strings.HasPrefix(addr, ":") {
+		return "127.0.0.1" + addr
+	}
+	if strings.HasPrefix(addr, "0.0.0.0:") {
+		return "127.0.0.1:" + strings.TrimPrefix(addr, "0.0.0.0:")
+	}
+	return addr
 }

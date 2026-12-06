@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -182,6 +183,81 @@ func TestRunSidecarProxyForwardsAndInjectsHubToken(t *testing.T) {
 	fwdResp.Body.Close()
 	if tok := <-gotTokenCh; tok != "frontend-token-456" {
 		t.Fatalf("expected forwarded X-AgyMate-Token=frontend-token-456, got %q", tok)
+	}
+
+	cancel()
+	if perr := <-errCh; perr != nil {
+		t.Fatalf("RunSidecarProxy returned error on cancel: %v", perr)
+	}
+}
+
+func TestRunSidecarProxyRetriesOn401AfterHubTokenRotation(t *testing.T) {
+	dir := t.TempDir()
+	tokPath := filepath.Join(dir, "hub.token")
+	t.Setenv("AGYMATE_HUB_TOKEN", tokPath)
+	t.Setenv("AGYMATE_CONFIG", filepath.Join(dir, "config.json"))
+	if err := os.WriteFile(tokPath, []byte("rotated-hub-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var attempts atomic.Int32
+	mockHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		if r.Header.Get("X-AgyMate-Token") != "rotated-hub-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer mockHub.Close()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	_ = ln.Close()
+
+	t.Setenv("ANTIGRAVITY_SIDECAR_WEB_PORT", port)
+	t.Setenv("ANTIGRAVITY_SIDECAR_UI_TOKEN", "sidecar-secret")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- RunSidecarProxy(ctx, mockHub.URL)
+	}()
+
+	proxyURL := "http://127.0.0.1:" + port
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		resp, gerr := http.Get(proxyURL + "/api/health")
+		if gerr == nil {
+			resp.Body.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("sidecar proxy did not start: %v", gerr)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	attempts.Store(0)
+
+	req, _ := http.NewRequest(http.MethodPost, proxyURL+"/api/cdp/sync", strings.NewReader(`{"retry":true}`))
+	req.Header.Set("X-Sidecar-Token", "sidecar-secret")
+	req.Header.Set("X-AgyMate-Token", "stale-webview-token")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected sidecar proxy 401 retry -> 200, got %d", resp.StatusCode)
+	}
+	if got := attempts.Load(); got != 2 {
+		t.Fatalf("expected 2 upstream attempts (stale 401 + refreshed 200), got %d", got)
 	}
 
 	cancel()

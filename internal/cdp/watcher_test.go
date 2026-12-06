@@ -859,3 +859,486 @@ func TestBuiltinZhScriptFallbackAndExternalOverride(t *testing.T) {
 		t.Fatalf("ResolveZhSource(custom) = (%q, %v), want (%q, true)", cLabel, cExt, customFile)
 	}
 }
+
+func TestWatcherDeduplicatesUnchangedHUDAndReusesWebSocket(t *testing.T) {
+	var mu sync.Mutex
+	dialCount := 0
+	evalCount := 0
+	zhActive := false
+	hudActive := false
+	pageTitle := "Antigravity"
+
+	mux := http.NewServeMux()
+	var srvPort int
+	mux.HandleFunc("/json/list", func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		title := pageTitle
+		mu.Unlock()
+		wsURL := "ws://127.0.0.1:" + strconv.Itoa(srvPort) + "/devtools/page/tgt-persist"
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{
+				"id":                   "tgt-persist",
+				"type":                 "page",
+				"title":                title,
+				"url":                  "https://127.0.0.1:59100/",
+				"webSocketDebuggerUrl": wsURL,
+			},
+		})
+	})
+
+	// Persistent WS handler: serves multiple Runtime.evaluate messages over one connection, matching real Chromium CDP.
+	mux.HandleFunc("/devtools/page/tgt-persist", func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		conn.SetReadLimit(16 * 1024 * 1024)
+
+		mu.Lock()
+		dialCount++
+		mu.Unlock()
+
+		for {
+			_, msg, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			var req struct {
+				ID     int `json:"id"`
+				Params struct {
+					Expression string `json:"expression"`
+				} `json:"params"`
+			}
+			if json.Unmarshal(msg, &req) != nil {
+				return
+			}
+			mu.Lock()
+			evalCount++
+			expr := req.Params.Expression
+			var val any = true
+			switch {
+			case strings.Contains(expr, "__agyZhFp = "):
+				zhActive = true
+				val = "ok"
+			case strings.Contains(expr, "__agyZhFp ==="):
+				val = zhActive
+			case strings.Contains(expr, "return 'install';"):
+				if hudActive {
+					val = "ok"
+				} else {
+					val = "install"
+				}
+			case strings.Contains(expr, "__agymateHudFp = "):
+				hudActive = true
+				val = true
+			case strings.Contains(expr, "__agymateHudFp ==="):
+				val = hudActive
+			}
+			mu.Unlock()
+
+			resp, _ := json.Marshal(map[string]any{
+				"id": req.ID,
+				"result": map[string]any{
+					"result": map[string]any{"value": val},
+				},
+			})
+			if err := conn.Write(r.Context(), websocket.MessageText, resp); err != nil {
+				return
+			}
+		}
+	})
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvPort = ln.Addr().(*net.TCPAddr).Port
+	srv := httptest.NewUnstartedServer(mux)
+	_ = srv.Listener.Close()
+	srv.Listener = ln
+	srv.Start()
+	defer srv.Close()
+
+	zhFile := filepath.Join(t.TempDir(), "zh.js")
+	if err := os.WriteFile(zhFile, []byte("window.__zhMock = 1;"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.DefaultConfig()
+	cfg.CDP.Enabled = true
+	cfg.CDP.ZhInject = true
+	cfg.CDP.ZhScriptPath = zhFile
+	cfg.CDP.WindowHUD = true
+	instList := []instances.Instance{{ID: "main", CDPPort: srvPort, Running: true}}
+
+	w := NewWatcher()
+	ctx := context.Background()
+	hudPayload := &HUDData{
+		Badge:          "主窗口",
+		Account:        "dev@example.com",
+		State:          "idle",
+		Position:       "top-right",
+		ContextPct:     22.5,
+		TodayCostLabel: "$1.20",
+	}
+
+	// Pass 1: installs zh + HUD over ONE reused WebSocket connection (3 evals, 1 dial).
+	res1 := w.SyncAllDetailed(ctx, instList, cfg, func(string) *HUDData { return hudPayload }, false)
+	if !res1.TargetsChanged || !res1.HUDPushed || res1.EvalCount != 3 {
+		t.Fatalf("pass 1 = %+v, want TargetsChanged=true HUDPushed=true EvalCount=3", res1)
+	}
+	mu.Lock()
+	dials1, evals1 := dialCount, evalCount
+	mu.Unlock()
+	if dials1 != 1 || evals1 != 3 {
+		t.Fatalf("pass 1 expected 1 reused WS dial & 3 evals, got dials=%d evals=%d", dials1, evals1)
+	}
+
+	// Pass 2: identical HUDData -> 0 WS dials, 0 evals, TargetsChanged=false, HUDPushed=false.
+	res2 := w.SyncAllDetailed(ctx, instList, cfg, func(string) *HUDData { return hudPayload }, false)
+	if res2.TargetsChanged || res2.HUDPushed || res2.EvalCount != 0 {
+		t.Fatalf("pass 2 (unchanged) = %+v, want TargetsChanged=false HUDPushed=false EvalCount=0", res2)
+	}
+	if len(res2.Targets) != 1 || !res2.Targets[0].ZhInjected || !res2.Targets[0].HUDActive {
+		t.Fatalf("pass 2 targets lost active flags: %+v", res2.Targets)
+	}
+	mu.Lock()
+	dials2, evals2 := dialCount, evalCount
+	mu.Unlock()
+	if dials2 != dials1 || evals2 != evals1 {
+		t.Fatalf("pass 2 should perform 0 WS dials/evals, got delta dials=%d evals=%d", dials2-dials1, evals2-evals1)
+	}
+
+	// Pass 3: HUDData changes -> 1 fast-path eval, HUDPushed=true, but TargetStatus unchanged so TargetsChanged=false.
+	changedPayload := *hudPayload
+	changedPayload.ContextPct = 48.0
+	res3 := w.SyncAllDetailed(ctx, instList, cfg, func(string) *HUDData { return &changedPayload }, false)
+	if res3.TargetsChanged || !res3.HUDPushed || res3.EvalCount != 1 {
+		t.Fatalf("pass 3 (HUD data changed) = %+v, want TargetsChanged=false HUDPushed=true EvalCount=1", res3)
+	}
+
+	// Pass 4: simulate periodic liveness verify after >30s when page manually reloaded (hudActive=false).
+	mu.Lock()
+	hudActive = false
+	mu.Unlock()
+	w.mu.Lock()
+	for k, st := range w.hudState {
+		st.lastVerifyAt = time.Now().Add(-hudVerifyInterval - time.Second)
+		w.hudState[k] = st
+	}
+	w.mu.Unlock()
+	res4 := w.SyncAllDetailed(ctx, instList, cfg, func(string) *HUDData { return &changedPayload }, false)
+	if !res4.HUDPushed || len(res4.Targets) != 1 || !res4.Targets[0].HUDActive {
+		t.Fatalf("pass 4 (reload self-heal) = %+v, want HUDPushed=true HUDActive=true", res4)
+	}
+
+	// Pass 5: target title changes -> TargetsChanged=true so Hub broadcasts "cdp".
+	mu.Lock()
+	pageTitle = "Antigravity — New Workspace"
+	mu.Unlock()
+	res5 := w.SyncAllDetailed(ctx, instList, cfg, func(string) *HUDData { return &changedPayload }, false)
+	if !res5.TargetsChanged {
+		t.Fatalf("pass 5 (target title changed) expected TargetsChanged=true, got %+v", res5)
+	}
+}
+
+func TestHUDScriptMutationObserverThrottledBeforeFindTitlebar(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; skipping JS DOM harness")
+	}
+
+	harness := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+const code = fs.readFileSync('hud.js', 'utf8');
+let titlebarQueryCount = 0;
+let resizeObserveCount = 0;
+let resizeDisconnectCount = 0;
+const mutationCallbacks = [];
+const rafQueue = [];
+
+class MockMutationObserver {
+  constructor(cb) { this.cb = cb; }
+  observe(target, opts) { mutationCallbacks.push({ target, opts, cb: this.cb }); }
+  disconnect() {}
+}
+class MockResizeObserver {
+  constructor(cb) { this.cb = cb; }
+  observe() { resizeObserveCount++; }
+  disconnect() { resizeDisconnectCount++; }
+}
+
+function makeEl(tag) {
+  const attrs = new Map();
+  const el = {
+    tagName: String(tag || 'DIV').toUpperCase(),
+    id: '',
+    dataset: {},
+    style: { cssText: '' },
+    children: [],
+    parentElement: null,
+    parentNode: null,
+    isConnected: true,
+    shadowRoot: null,
+    classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+    setAttribute(k, v) { attrs.set(k, String(v)); },
+    getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+    hasAttribute(k) { return attrs.has(k); },
+    get firstElementChild() { return this.children[0] || null; },
+    get lastElementChild() { return this.children[this.children.length - 1] || null; },
+    get firstChild() { return this.children[0] || null; },
+    set innerHTML(v) {
+      if (this._sr) {
+        const re = /\bid="([^"]+)"/g;
+        let m;
+        while ((m = re.exec(String(v || ''))) !== null) {
+          if (!this._sr._byId.has(m[1])) {
+            const c = makeEl('span');
+            c.id = m[1];
+            this._sr._byId.set(m[1], c);
+          }
+        }
+      }
+    },
+    appendChild(ch) {
+      ch.parentElement = this;
+      ch.isConnected = true;
+      this.children.push(ch);
+      if (ch.id) document._byId.set(ch.id, ch);
+      return ch;
+    },
+    insertBefore(ch, ref) { return this.appendChild(ch); },
+    remove() {
+      this.isConnected = false;
+      if (document._byId.get(this.id) === this) document._byId.delete(this.id);
+    },
+    attachShadow() {
+      const sr = {
+        _byId: new Map(),
+        adoptedStyleSheets: null,
+        appendChild(ch) { ch._sr = sr; },
+        getElementById: (id) => sr._byId.get(id) || makeEl('span'),
+        querySelectorAll: () => [],
+      };
+      this.shadowRoot = sr;
+      return sr;
+    },
+    getBoundingClientRect: () => ({ left: 0, top: 0, right: 1200, bottom: 40, width: 1200, height: 40 }),
+    querySelector(sel) {
+      if (sel === '[data-testid="pane-titlebar-toolbar"]') return fakeToolbar;
+      return null;
+    },
+    querySelectorAll: () => [],
+    addEventListener() {},
+  };
+  return el;
+}
+
+const fakeTitlebar = makeEl('div');
+const fakeToolbar = makeEl('div');
+fakeTitlebar.appendChild(makeEl('div'));
+fakeTitlebar.appendChild(fakeToolbar);
+
+const document = {
+  _byId: new Map(),
+  documentElement: { getAttribute: () => '', appendChild: (e) => e },
+  body: makeEl('body'),
+  getElementById: (id) => document._byId.get(id) || null,
+  querySelector(sel) {
+    if (sel === '[class*="@container/titlebar"]') {
+      titlebarQueryCount++;
+      return fakeTitlebar;
+    }
+    return null;
+  },
+  querySelectorAll: () => [],
+  createElement: (tag) => makeEl(tag),
+  addEventListener() {},
+};
+
+const window = {
+  innerWidth: 1280,
+  innerHeight: 800,
+  document,
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  AbortController,
+  MutationObserver: MockMutationObserver,
+  ResizeObserver: MockResizeObserver,
+  setTimeout,
+  clearTimeout,
+  requestAnimationFrame(fn) { rafQueue.push(fn); return rafQueue.length; },
+  cancelAnimationFrame() {},
+  getComputedStyle: () => ({ colorScheme: 'dark', backgroundColor: 'rgb(24, 24, 27)' }),
+  location: { pathname: '/' },
+  addEventListener() {},
+};
+
+const ctx = vm.createContext({
+  window, document, localStorage: window.localStorage, AbortController,
+  MutationObserver: MockMutationObserver, ResizeObserver: MockResizeObserver,
+  getComputedStyle: window.getComputedStyle, location: window.location,
+  setTimeout, clearTimeout,
+  requestAnimationFrame: window.requestAnimationFrame,
+  cancelAnimationFrame: window.cancelAnimationFrame,
+  Math, Date, Number, String, Boolean, Array, JSON, RegExp, Set, Map,
+});
+vm.runInContext(code, ctx);
+window.__agymateHudUpdate({ badge: '主窗口', account: 'a@b.com', state: 'running', position: 'top-right', todayCostLabel: '$0.00' });
+
+// Second HUD update on the SAME titlebar must NOT call ResizeObserver disconnect/observe again.
+const obsBeforeSecond = resizeObserveCount;
+const discBeforeSecond = resizeDisconnectCount;
+window.__agymateHudUpdate({ badge: '主窗口', account: 'a@b.com', state: 'idle', position: 'top-right', todayCostLabel: '$0.10' });
+assert.strictEqual(resizeObserveCount, obsBeforeSecond, 'ResizeObserver must not re-observe unchanged titlebar');
+assert.strictEqual(resizeDisconnectCount, discBeforeSecond, 'ResizeObserver must not disconnect unchanged titlebar');
+
+// Fire 50 rapid DOM mutations (simulating LLM streaming tokens) and assert 0 synchronous findTitlebarAndToolbar queries!
+const domEntry = mutationCallbacks.find((m) => m.target === document.body);
+assert(domEntry, 'domObserver must observe document.body');
+titlebarQueryCount = 0;
+for (let i = 0; i < 50; i++) {
+  domEntry.cb([{ type: 'childList', addedNodes: [] }]);
+}
+assert.strictEqual(titlebarQueryCount, 0, 'MutationObserver callback must NOT run findTitlebarAndToolbar synchronously before rAF/throttle');
+
+// Running the single coalesced rAF performs at most 1 titlebar lookup.
+assert.strictEqual(rafQueue.length, 1, '50 mutations must coalesce into 1 scheduled rAF');
+rafQueue.shift()();
+assert.strictEqual(titlebarQueryCount, 1, 'rAF relayout performs 1 titlebar lookup');
+
+window.__agymateHudRemove();
+`
+	cmd := exec.Command(nodeBin, "-e", harness)
+	if out, cerr := cmd.CombinedOutput(); cerr != nil {
+		t.Fatalf("node HUD throttle harness failed: %v\n%s", cerr, string(out))
+	}
+}
+
+func TestZhInjectCleanupAndHUDExclusionWithNode(t *testing.T) {
+	nodeBin, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed; skipping JS DOM harness")
+	}
+
+	harness := `
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+const code = fs.readFileSync('zh_inject.js', 'utf8');
+let activeObserverCount = 0;
+const observedTargets = [];
+
+class MockMutationObserver {
+  constructor(cb) { this.cb = cb; this._active = false; }
+  observe(target) {
+    if (!this._active) { this._active = true; activeObserverCount++; }
+    observedTargets.push(target);
+  }
+  disconnect() {
+    if (this._active) { this._active = false; activeObserverCount--; }
+  }
+}
+
+function makeNode(type, tag, id) {
+  const attrs = new Map();
+  const classes = new Set();
+  return {
+    nodeType: type,
+    tagName: tag || 'DIV',
+    id: id || '',
+    isConnected: true,
+    childNodes: [],
+    parentElement: null,
+    shadowRoot: null,
+    textContent: '',
+    nodeValue: '',
+    classList: {
+      add: (c) => classes.add(c),
+      contains: (c) => classes.has(c),
+    },
+    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+    setAttribute: (k, v) => attrs.set(k, String(v)),
+    hasAttribute: (k) => attrs.has(k),
+    closest: () => null,
+  };
+}
+
+function Element() {}
+let rawAttachShadowCalls = 0;
+Element.prototype.attachShadow = function() {
+  rawAttachShadowCalls++;
+  const sr = { host: this, nodeType: 11, childNodes: [] };
+  this.shadowRoot = sr;
+  return sr;
+};
+
+let rawPushCalls = 0;
+const history = {
+  pushState() { rawPushCalls++; },
+  replaceState() {},
+};
+
+const body = makeNode(1, 'BODY', '');
+const hudHost = Object.assign(Object.create(Element.prototype), makeNode(1, 'DIV', 'agymate-hud-host'));
+const normalHost = Object.assign(Object.create(Element.prototype), makeNode(1, 'DIV', 'normal-widget'));
+
+const document = {
+  readyState: 'complete',
+  visibilityState: 'visible',
+  body,
+  addEventListener() {},
+};
+
+const window = {
+  document,
+  history,
+  Element,
+  AbortController,
+  MutationObserver: MockMutationObserver,
+  Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_FRAGMENT_NODE: 11 },
+  addEventListener() {},
+  setTimeout,
+  clearTimeout,
+};
+
+const ctx = vm.createContext({
+  window, document, history, Element, AbortController,
+  MutationObserver: MockMutationObserver,
+  Node: window.Node,
+  WeakSet, WeakMap, WeakRef, Set, Map, RegExp, Date, Math, Array, Object, String, Number, Boolean,
+  setTimeout, clearTimeout, queueMicrotask, console,
+});
+
+// First injection
+vm.runInContext(code, ctx);
+assert.strictEqual(typeof window.__agyZhCleanup, 'function', 'exposes __agyZhCleanup');
+assert.strictEqual(activeObserverCount, 1, 'observes document.body once');
+
+// Attaching shadowRoot on AgyMate HUD host must NOT be observed by zh_inject
+hudHost.attachShadow({ mode: 'open' });
+assert.strictEqual(activeObserverCount, 1, 'must NOT observe agymate-hud-host shadowRoot');
+
+// Attaching shadowRoot on a normal host IS observed
+normalHost.attachShadow({ mode: 'open' });
+assert.strictEqual(activeObserverCount, 2, 'observes regular shadowRoot');
+
+// Re-injecting must clean up previous observers and not stack wrappers
+vm.runInContext(code, ctx);
+assert.strictEqual(activeObserverCount, 1, 're-injection disconnects previous observers cleanly');
+
+// Explicit cleanup disconnects all observers & restores pristine APIs
+window.__agyZhCleanup();
+assert.strictEqual(activeObserverCount, 0, 'cleanup disconnects all observers');
+assert.strictEqual(rawAttachShadowCalls, 2);
+history.pushState({}, '', '/next');
+assert.strictEqual(rawPushCalls, 1, 'history.pushState restored cleanly');
+`
+	cmd := exec.Command(nodeBin, "-e", harness)
+	if out, cerr := cmd.CombinedOutput(); cerr != nil {
+		t.Fatalf("node zh_inject harness failed: %v\n%s", cerr, string(out))
+	}
+}

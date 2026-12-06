@@ -201,7 +201,7 @@ func FixSafe(cfg config.Config, cliBin string) FixReport {
 	}
 	if paths, err := EnsureSidecarForProfiles(cfg, cliBin); err != nil {
 		rep.Errors = append(rep.Errors, "注册 Sidecar 失败: "+err.Error())
-	} else {
+	} else if len(paths) > 0 {
 		rep.Fixed = append(rep.Fixed, fmt.Sprintf("已注册 Sidecar（%d 个目标）: %s", len(paths), paths[0]))
 	}
 	return rep

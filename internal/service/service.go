@@ -4,6 +4,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"fmt"
 	"os"
@@ -16,6 +17,50 @@ import (
 
 	"github.com/realchendahuang/AgyMate/internal/config"
 )
+
+const serviceCmdTimeout = 10 * time.Second
+
+func resolveHostHome() (string, error) {
+	if home := strings.TrimSpace(config.HostHomeDir()); home != "" {
+		return home, nil
+	}
+	return os.UserHomeDir()
+}
+
+func runServiceCmd(name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), serviceCmdTimeout)
+	defer cancel()
+	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".agymate-svc-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	cleanup := func() { _ = os.Remove(tmp) }
+	if err := f.Chmod(perm); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
+}
 
 const (
 	// Label is the neutral launchd agent identifier for AgyMate Hub.
@@ -54,9 +99,7 @@ func ResolveExecutable(binPath string) (string, error) {
 		}
 	}
 	if strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			p = filepath.Join(home, p[2:])
-		}
+		p = config.ExpandPath(p)
 	}
 	abs, err := filepath.Abs(p)
 	if err != nil {
@@ -160,7 +203,7 @@ func Install(binPath string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	home, err := os.UserHomeDir()
+	home, err := resolveHostHome()
 	if err != nil {
 		return "", err
 	}
@@ -176,7 +219,7 @@ func Install(binPath string) (string, error) {
 
 // Uninstall stops and removes the AgyMate Hub background service (plus any legacy plist).
 func Uninstall() (string, error) {
-	home, err := os.UserHomeDir()
+	home, err := resolveHostHome()
 	if err != nil {
 		return "", err
 	}
@@ -192,7 +235,7 @@ func Uninstall() (string, error) {
 
 // Restart reloads or restarts the installed background Hub service.
 func Restart() (string, error) {
-	home, err := os.UserHomeDir()
+	home, err := resolveHostHome()
 	if err != nil {
 		return "", err
 	}
@@ -201,20 +244,20 @@ func Restart() (string, error) {
 		domain := "gui/" + strconv.Itoa(os.Getuid())
 		target := domain + "/" + Label
 		plistPath := LaunchdPlistPath(home)
-		if exec.Command("launchctl", "print", target).Run() != nil {
+		if _, err := runServiceCmd("launchctl", "print", target); err != nil {
 			if _, statErr := os.Stat(plistPath); statErr != nil {
 				return "", fmt.Errorf("后台服务尚未安装 (%s)，请先运行 `agymate service install`", plistPath)
 			}
-			if out, err := exec.Command("launchctl", "bootstrap", domain, plistPath).CombinedOutput(); err != nil {
+			if out, err := runServiceCmd("launchctl", "bootstrap", domain, plistPath); err != nil {
 				return "", fmt.Errorf("launchctl bootstrap 失败: %w (%s)", err, strings.TrimSpace(string(out)))
 			}
 		}
-		if out, err := exec.Command("launchctl", "kickstart", "-k", target).CombinedOutput(); err != nil {
+		if out, err := runServiceCmd("launchctl", "kickstart", "-k", target); err != nil {
 			return "", fmt.Errorf("launchctl kickstart 失败: %w (%s)", err, strings.TrimSpace(string(out)))
 		}
 		return fmt.Sprintf("已重启后台服务 %s (launchd)", Label), nil
 	case "linux":
-		if out, err := exec.Command("systemctl", "--user", "restart", SystemdUnitName).CombinedOutput(); err != nil {
+		if out, err := runServiceCmd("systemctl", "--user", "restart", SystemdUnitName); err != nil {
 			return "", fmt.Errorf("systemctl restart 失败: %w (%s)", err, strings.TrimSpace(string(out)))
 		}
 		return fmt.Sprintf("已重启后台服务 %s (systemd --user)", SystemdUnitName), nil
@@ -225,7 +268,7 @@ func Restart() (string, error) {
 
 // Status inspects whether the AgyMate Hub user service is installed and running.
 func Status() (StatusInfo, error) {
-	home, err := os.UserHomeDir()
+	home, err := resolveHostHome()
 	if err != nil {
 		return StatusInfo{}, err
 	}
@@ -237,7 +280,7 @@ func Status() (StatusInfo, error) {
 		_, legacyErr := os.Stat(legacyPath)
 		domain := "gui/" + strconv.Itoa(os.Getuid())
 		target := domain + "/" + Label
-		out, printErr := exec.Command("launchctl", "print", target).CombinedOutput()
+		out, printErr := runServiceCmd("launchctl", "print", target)
 		info := StatusInfo{
 			Supported:      true,
 			Manager:        "launchd",
@@ -256,7 +299,7 @@ func Status() (StatusInfo, error) {
 	case "linux":
 		unitPath := SystemdUnitPath(home)
 		_, stErr := os.Stat(unitPath)
-		out, activeErr := exec.Command("systemctl", "--user", "is-active", SystemdUnitName).CombinedOutput()
+		out, activeErr := runServiceCmd("systemctl", "--user", "is-active", SystemdUnitName)
 		state := strings.TrimSpace(string(out))
 		return StatusInfo{
 			Supported: true,
@@ -290,15 +333,15 @@ func installLaunchd(bin, home string) (string, error) {
 		return "", err
 	}
 	content := RenderLaunchdPlist(bin, home, logDir)
-	if err := os.WriteFile(plistPath, []byte(content), 0o644); err != nil {
+	if err := writeFileAtomic(plistPath, []byte(content), 0o644); err != nil {
 		return "", err
 	}
 
 	target := domain + "/" + Label
-	if exec.Command("launchctl", "print", target).Run() == nil {
-		_ = exec.Command("launchctl", "bootout", target).Run()
+	if _, err := runServiceCmd("launchctl", "print", target); err == nil {
+		_, _ = runServiceCmd("launchctl", "bootout", target)
 		for i := 0; i < 45; i++ {
-			if exec.Command("launchctl", "print", target).Run() != nil {
+			if _, perr := runServiceCmd("launchctl", "print", target); perr != nil {
 				break
 			}
 			time.Sleep(150 * time.Millisecond)
@@ -307,17 +350,22 @@ func installLaunchd(bin, home string) (string, error) {
 	var lastOut []byte
 	var lastErr error
 	for i := 0; i < 5; i++ {
-		lastOut, lastErr = exec.Command("launchctl", "bootstrap", domain, plistPath).CombinedOutput()
-		if lastErr == nil || exec.Command("launchctl", "print", target).Run() == nil {
+		lastOut, lastErr = runServiceCmd("launchctl", "bootstrap", domain, plistPath)
+		if lastErr == nil {
+			break
+		}
+		if _, perr := runServiceCmd("launchctl", "print", target); perr == nil {
 			lastErr = nil
 			break
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	if lastErr != nil && exec.Command("launchctl", "print", target).Run() != nil {
-		return "", fmt.Errorf("launchctl bootstrap 失败: %w (%s)", lastErr, strings.TrimSpace(string(lastOut)))
+	if lastErr != nil {
+		if _, perr := runServiceCmd("launchctl", "print", target); perr != nil {
+			return "", fmt.Errorf("launchctl bootstrap 失败: %w (%s)", lastErr, strings.TrimSpace(string(lastOut)))
+		}
 	}
-	_ = exec.Command("launchctl", "kickstart", "-k", target).Run()
+	_, _ = runServiceCmd("launchctl", "kickstart", "-k", target)
 	if migrated {
 		return fmt.Sprintf("已安装并启动后台服务 %s（已从旧版 %s 平滑迁移）", plistPath, LegacyLabel), nil
 	}
@@ -328,7 +376,7 @@ func uninstallLaunchd(home string) (string, error) {
 	domain := "gui/" + strconv.Itoa(os.Getuid())
 	migrated := cleanupLegacyLaunchd(domain, home)
 	plistPath := LaunchdPlistPath(home)
-	_ = exec.Command("launchctl", "bootout", domain+"/"+Label).Run()
+	_, _ = runServiceCmd("launchctl", "bootout", domain+"/"+Label)
 	err := os.Remove(plistPath)
 	if err != nil && !os.IsNotExist(err) {
 		return "", err
@@ -343,9 +391,10 @@ func cleanupLegacyLaunchd(domain, home string) bool {
 	legacyPath := LegacyLaunchdPlistPath(home)
 	_, err := os.Stat(legacyPath)
 	hadFile := err == nil
-	loaded := exec.Command("launchctl", "print", domain+"/"+LegacyLabel).Run() == nil
+	_, printErr := runServiceCmd("launchctl", "print", domain+"/"+LegacyLabel)
+	loaded := printErr == nil
 	if loaded {
-		_ = exec.Command("launchctl", "bootout", domain+"/"+LegacyLabel).Run()
+		_, _ = runServiceCmd("launchctl", "bootout", domain+"/"+LegacyLabel)
 	}
 	if hadFile {
 		_ = os.Remove(legacyPath)
@@ -358,27 +407,27 @@ func installSystemd(bin, home string) (string, error) {
 	if err := os.MkdirAll(filepath.Dir(unitPath), 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(unitPath, []byte(RenderSystemdUnit(bin)), 0o644); err != nil {
+	if err := writeFileAtomic(unitPath, []byte(RenderSystemdUnit(bin)), 0o644); err != nil {
 		return "", err
 	}
-	if out, err := exec.Command("systemctl", "--user", "daemon-reload").CombinedOutput(); err != nil {
+	if out, err := runServiceCmd("systemctl", "--user", "daemon-reload"); err != nil {
 		return "", fmt.Errorf("systemctl daemon-reload failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	if out, err := exec.Command("systemctl", "--user", "enable", "--now", SystemdUnitName).CombinedOutput(); err != nil {
+	if out, err := runServiceCmd("systemctl", "--user", "enable", "--now", SystemdUnitName); err != nil {
 		return "", fmt.Errorf("systemctl enable --now failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	_ = exec.Command("systemctl", "--user", "restart", SystemdUnitName).Run()
+	_, _ = runServiceCmd("systemctl", "--user", "restart", SystemdUnitName)
 	return fmt.Sprintf("installed and started %s", unitPath), nil
 }
 
 func uninstallSystemd(home string) (string, error) {
-	_ = exec.Command("systemctl", "--user", "disable", "--now", SystemdUnitName).Run()
+	_, _ = runServiceCmd("systemctl", "--user", "disable", "--now", SystemdUnitName)
 	unitPath := SystemdUnitPath(home)
 	err := os.Remove(unitPath)
 	if err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
-	_ = exec.Command("systemctl", "--user", "daemon-reload").Run()
+	_, _ = runServiceCmd("systemctl", "--user", "daemon-reload")
 	return "removed systemd user service " + SystemdUnitName, nil
 }
 

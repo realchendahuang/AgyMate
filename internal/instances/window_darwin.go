@@ -3,8 +3,10 @@
 package instances
 
 import (
+	"context"
 	"fmt"
 	"os/exec"
+	"time"
 )
 
 // FocusWindow brings an Antigravity instance window to the foreground on macOS.
@@ -14,13 +16,18 @@ func FocusWindow(inst Instance) error {
 			`tell application "System Events" to set frontmost of first process whose unix id is %d to true`,
 			inst.MainPID,
 		)
-		if err := exec.Command("osascript", "-e", script).Run(); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := exec.CommandContext(ctx, "osascript", "-e", script).Run()
+		cancel()
+		if err == nil {
 			return nil
 		}
 	}
 	if inst.Kind == KindMain || inst.Kind == KindIDE {
 		if inst.AppPath != "" {
-			return exec.Command("open", "-a", inst.AppPath).Run()
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			return exec.CommandContext(ctx, "open", "-a", inst.AppPath).Run()
 		}
 	}
 	return fmt.Errorf("instance %q has no active window PID to focus", inst.ID)

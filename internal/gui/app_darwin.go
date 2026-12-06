@@ -1,21 +1,15 @@
-// Package gui implements AgyMate's standalone macOS desktop companion using Wails v3,
-// adopting the proven architecture of yetone/magpie:
-//   - Embedded Go Hub (or seamless attachment to an existing local Hub) with fresh
-//     Wails Assets.Handler serving this binary's embedded Tone UI frontend
-//   - Dual-window experience: left-click menu bar icon opens a non-activating Quick Panel
-//     (NSPanel); full dashboard opens in a standalone MacTitleBarHiddenInset window
-//   - Native macOS Application Menu (preserving Cmd+C/V/X/A/Z), SingleInstance lock,
-//     monochrome template tray icon, and live background quota/cost status updates
+//go:build darwin && cgo
+
 package gui
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
-	"math"
+	"io"
 	"net/http"
 	"os/exec"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,19 +22,24 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-const (
-	repoURL       = "https://github.com/realchendahuang/AgyMate"
-	panelWidth    = 404
-	panelHeight   = 580
-	mainDefWidth  = 1240
-	mainDefHeight = 820
-)
+//go:embed tray.png
+var trayIcon []byte // 44x44 (@2x) monochrome black template icon tinted by macOS menu bar
 
-// Options configures the desktop companion startup.
-type Options struct {
-	ListenAddr string
-	StartTray  bool // start minimized to the menu bar without immediately showing the main window
-}
+//go:embed icon-1024.png
+var appIconLarge []byte // 1024x1024 Tone UI obsidian squircle icon
+
+const (
+	repoURL                  = "https://github.com/realchendahuang/AgyMate"
+	panelWidth               = 404
+	panelHeight              = 580
+	mainDefWidth             = 1240
+	mainDefHeight            = 820
+	trayRefreshActiveEvery   = 15 * time.Second
+	trayRefreshHiddenEvery   = 30 * time.Second
+	trayOfflineThreshold     = 2
+	trayOfflineStatusSummary = "本地 Hub 重连中…"
+	trayOfflineTooltip       = "AgyMate · 本地 Hub 重连中…"
+)
 
 type desktopHost struct {
 	app        *application.App
@@ -51,12 +50,14 @@ type desktopHost struct {
 	statusItem *application.MenuItem
 	backend    *hubBackend
 
-	quitting atomic.Bool
-	ready    chan struct{}
-	readyMu  sync.Once
+	quitting  atomic.Bool
+	ready     chan struct{}
+	readyMu   sync.Once
+	refreshCh chan struct{}
+	wg        sync.WaitGroup
 }
 
-// Run starts the AgyMate desktop companion and blocks until the user quits.
+// Run starts the AgyMate macOS desktop companion and blocks until the user quits.
 func Run(opts Options) error {
 	cfg, err := config.Load()
 	if err != nil {
@@ -76,19 +77,33 @@ func Run(opts Options) error {
 	defer backend.stopFn()
 
 	h := &desktopHost{
-		backend: backend,
-		ready:   make(chan struct{}),
+		backend:   backend,
+		ready:     make(chan struct{}),
+		refreshCh: make(chan struct{}, 1),
 	}
 
 	assetHandler := newDesktopAssetHandler(backend, desktopActions{
 		openMain: func(view string) {
+			if h.quitting.Load() {
+				return
+			}
 			application.InvokeAsync(func() {
+				if h.quitting.Load() {
+					return
+				}
 				h.hidePanel()
 				h.showMain(view)
 			})
 		},
 		hidePanel: func() {
-			application.InvokeAsync(h.hidePanel)
+			if h.quitting.Load() {
+				return
+			}
+			application.InvokeAsync(func() {
+				if !h.quitting.Load() {
+					h.hidePanel()
+				}
+			})
 		},
 		openURL: func(rawURL string) {
 			h.openExternalURL(rawURL)
@@ -105,13 +120,18 @@ func Run(opts Options) error {
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "cc.agymate.desktop",
 			OnSecondInstanceLaunch: func(_ application.SecondInstanceData) {
+				if h.quitting.Load() {
+					return
+				}
 				application.InvokeAsync(func() {
-					h.showMain("")
+					if !h.quitting.Load() {
+						h.showMain("")
+					}
 				})
 			},
 		},
 		Mac: application.MacOptions{
-			ActivationPolicy:                                application.ActivationPolicyAccessory,
+			ActivationPolicy: application.ActivationPolicyAccessory,
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 		OnShutdown: func() {
@@ -122,18 +142,16 @@ func Run(opts Options) error {
 	})
 
 	// Native macOS Application Menu: keeps Edit (Cmd+C/V/X/A/Z) and Window shortcuts working in WKWebView.
-	if runtime.GOOS == "darwin" {
-		appMenu := application.DefaultApplicationMenu()
-		if helpItem := appMenu.FindByRole(application.HelpMenu); helpItem != nil {
-			if helpSub := helpItem.GetSubmenu(); helpSub != nil {
-				helpSub.Clear()
-				helpSub.Add("AgyMate 文档与源码").OnClick(func(*application.Context) {
-					h.openExternalURL(repoURL)
-				})
-			}
+	appMenu := application.DefaultApplicationMenu()
+	if helpItem := appMenu.FindByRole(application.HelpMenu); helpItem != nil {
+		if helpSub := helpItem.GetSubmenu(); helpSub != nil {
+			helpSub.Clear()
+			helpSub.Add("AgyMate 文档与源码").OnClick(func(*application.Context) {
+				h.openExternalURL(repoURL)
+			})
 		}
-		h.app.Menu.Set(appMenu)
 	}
+	h.app.Menu.Set(appMenu)
 
 	// Standalone Main Dashboard Window (MacTitleBarHiddenInset + Tone UI Shell)
 	h.mainWin = h.app.Window.NewWithOptions(application.WebviewWindowOptions{
@@ -188,8 +206,13 @@ func Run(opts Options) error {
 	// Intercept Dock icon click so macOS opens ONLY the main window (never the hidden panel).
 	h.app.Event.RegisterApplicationEventHook(events.Mac.ApplicationShouldHandleReopen, func(e *application.ApplicationEvent) {
 		e.Cancel()
+		if h.quitting.Load() {
+			return
+		}
 		application.InvokeAsync(func() {
-			h.showMain("")
+			if !h.quitting.Load() {
+				h.showMain("")
+			}
 		})
 	})
 
@@ -216,35 +239,43 @@ func Run(opts Options) error {
 		}
 	})
 	h.trayMenu.Add("同步客户端浮窗").OnClick(func(*application.Context) {
-		go h.triggerCDPSync()
+		h.wg.Add(1)
+		go func() {
+			defer h.wg.Done()
+			h.triggerCDPSync(ctx)
+		}()
 	})
 	h.trayMenu.AddSeparator()
 	h.trayMenu.Add("在浏览器中打开").OnClick(func(*application.Context) {
 		h.openExternalURL(h.backend.baseURL)
 	})
 	h.trayMenu.Add("重新加载界面").OnClick(func(*application.Context) {
+		h.backend.refreshToken()
 		if h.mainWin != nil {
 			h.mainWin.Reload()
 		}
 		if h.panelWin != nil {
 			h.panelWin.Reload()
 		}
+		h.requestTrayRefresh()
 	})
 	verLabel := fmt.Sprintf("AgyMate v%s", version.Version)
 	h.trayMenu.Add(verLabel).SetEnabled(false)
 	h.trayMenu.AddSeparator()
 	h.trayMenu.Add("退出 AgyMate").OnClick(func(*application.Context) {
 		h.quitting.Store(true)
+		cancel()
 		h.app.Quit()
 	})
 
-	// Attach right-click context menu & left-click Quick Panel toggle (just like yetone/magpie)
+	// Attach right-click context menu & left-click Quick Panel toggle
 	h.tray.SetMenu(h.trayMenu)
 	h.tray.AttachWindow(h.panelWin).WindowOffset(6)
 	h.tray.OnClick(func() {
 		h.togglePanel()
 	})
 	h.tray.OnRightClick(func() {
+		h.requestTrayRefresh()
 		h.tray.OpenMenu()
 	})
 
@@ -252,9 +283,17 @@ func Run(opts Options) error {
 		h.readyMu.Do(func() { close(h.ready) })
 	})
 
-	go h.watchTrayStatus(ctx)
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		h.watchTrayStatus(ctx)
+	}()
 
-	return h.app.Run()
+	runErr := h.app.Run()
+	h.quitting.Store(true)
+	cancel()
+	h.wg.Wait()
+	return runErr
 }
 
 func (h *desktopHost) showMain(view string) {
@@ -263,10 +302,10 @@ func (h *desktopHost) showMain(view string) {
 	}
 	h.mainWin.Show()
 	h.mainWin.Focus()
-	if view != "" {
-		js := fmt.Sprintf(`document.querySelector('#main-nav .opt[data-view=%q]')?.click()`, view)
+	if js, ok := buildShowMainJS(view); ok {
 		h.mainWin.ExecJS(js)
 	}
+	h.requestTrayRefresh()
 }
 
 func (h *desktopHost) hidePanel() {
@@ -286,36 +325,52 @@ func (h *desktopHost) togglePanel() {
 	_ = h.tray.PositionWindow(h.panelWin, 6)
 	h.panelWin.Show()
 	h.panelWin.Focus()
+	h.requestTrayRefresh()
+}
+
+func (h *desktopHost) anyWindowVisible() bool {
+	if h.mainWin != nil && h.mainWin.IsVisible() {
+		return true
+	}
+	if h.panelWin != nil && h.panelWin.IsVisible() {
+		return true
+	}
+	return false
+}
+
+func (h *desktopHost) requestTrayRefresh() {
+	if h.quitting.Load() || h.refreshCh == nil {
+		return
+	}
+	select {
+	case h.refreshCh <- struct{}{}:
+	default:
+	}
 }
 
 func (h *desktopHost) openExternalURL(rawURL string) {
+	safeURL, ok := validateExternalURL(rawURL)
+	if !ok {
+		return
+	}
 	if h.app != nil && h.app.Browser != nil {
-		if err := h.app.Browser.OpenURL(rawURL); err == nil {
+		if err := h.app.Browser.OpenURL(safeURL); err == nil {
 			return
 		}
 	}
-	switch runtime.GOOS {
-	case "darwin":
-		_ = exec.Command("open", rawURL).Start()
-	case "windows":
-		_ = exec.Command("rundll32", "url.dll,FileProtocolHandler", rawURL).Start()
-	default:
-		_ = exec.Command("xdg-open", rawURL).Start()
-	}
+	_ = exec.Command("open", safeURL).Start()
 }
 
-func (h *desktopHost) triggerCDPSync() {
-	req, err := http.NewRequest(http.MethodPost, h.backend.baseURL+"/api/cdp/sync", nil)
+func (h *desktopHost) triggerCDPSync(ctx context.Context) {
+	rctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	resp, err := h.backend.doAuthenticatedRequest(rctx, http.MethodPost, "/api/cdp/sync", nil)
 	if err != nil {
 		return
 	}
-	if tok := h.backend.currentToken(); tok != "" {
-		req.Header.Set("X-AgyMate-Token", tok)
-	}
-	hc := &http.Client{Timeout: 4 * time.Second}
-	resp, err := hc.Do(req)
-	if err == nil {
-		_ = resp.Body.Close()
+	drainAndClose(resp.Body)
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		h.requestTrayRefresh()
 	}
 }
 
@@ -328,19 +383,22 @@ func (h *desktopHost) watchTrayStatus(ctx context.Context) {
 
 	var lastSummary string
 	var lastTip string
-	update := func() {
-		ov, ok := h.fetchOverview(ctx)
-		if !ok {
-			return
-		}
-		summary, tip := formatTraySummary(ov)
+	var consecutiveFailures int
+
+	applyTrayLabels := func(summary, tip string) {
 		if summary == lastSummary && tip == lastTip {
 			return
 		}
 		lastSummary = summary
 		lastTip = tip
+		if h.quitting.Load() {
+			return
+		}
 		application.InvokeAsync(func() {
-			if h.statusItem != nil {
+			if h.quitting.Load() {
+				return
+			}
+			if h.statusItem != nil && h.trayMenu != nil {
 				h.statusItem.SetLabel(summary)
 				h.trayMenu.Update()
 			}
@@ -350,22 +408,72 @@ func (h *desktopHost) watchTrayStatus(ctx context.Context) {
 		})
 	}
 
-	// Quick initial fetch, then periodic updates every 15s.
+	update := func() {
+		if h.quitting.Load() {
+			return
+		}
+		ov, ok := h.fetchOverview(ctx)
+		if !ok {
+			consecutiveFailures++
+			if consecutiveFailures >= trayOfflineThreshold {
+				h.backend.markTokenStale()
+				applyTrayLabels(trayOfflineStatusSummary, trayOfflineTooltip)
+			}
+			return
+		}
+		if consecutiveFailures > 0 {
+			// Hub recovered after an outage; refresh disk token proactively.
+			h.backend.refreshToken()
+			consecutiveFailures = 0
+		}
+		summary, tip := formatTraySummary(ov)
+		applyTrayLabels(summary, tip)
+	}
+
+	// Quick initial fetch once the app finishes booting.
+	initTimer := time.NewTimer(1200 * time.Millisecond)
 	select {
-	case <-time.After(1200 * time.Millisecond):
+	case <-initTimer.C:
+		update()
+	case <-h.refreshCh:
+		if !initTimer.Stop() {
+			select {
+			case <-initTimer.C:
+			default:
+			}
+		}
 		update()
 	case <-ctx.Done():
+		initTimer.Stop()
 		return
 	}
 
-	ticker := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
+	nextInterval := func() time.Duration {
+		if h.anyWindowVisible() {
+			return trayRefreshActiveEvery
+		}
+		return trayRefreshHiddenEvery
+	}
+
+	timer := time.NewTimer(nextInterval())
+	defer timer.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			update()
+			timer.Reset(nextInterval())
+		case <-h.refreshCh:
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			update()
+			timer.Reset(nextInterval())
 		}
 	}
 }
@@ -378,54 +486,16 @@ func (h *desktopHost) fetchOverview(ctx context.Context) (hub.OverviewPayload, b
 	if err != nil {
 		return ov, false
 	}
-	hc := &http.Client{Timeout: 3 * time.Second}
-	resp, err := hc.Do(req)
+	resp, err := h.backend.client().Do(req)
 	if err != nil {
 		return ov, false
 	}
-	defer resp.Body.Close()
+	defer drainAndClose(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		return ov, false
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&ov); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&ov); err != nil {
 		return ov, false
 	}
 	return ov, true
-}
-
-func formatTraySummary(ov hub.OverviewPayload) (menuLine string, tooltip string) {
-	online := 0
-	for _, inst := range ov.Instances {
-		if inst.LiveState != "" && inst.LiveState != "offline" {
-			online++
-		}
-	}
-	total := len(ov.Instances)
-
-	minQuota := -1.0
-	for _, acct := range ov.Accounts {
-		for _, b := range acct.Buckets {
-			if b.Disabled {
-				continue
-			}
-			if minQuota < 0 || b.RemainingPct < minQuota {
-				minQuota = b.RemainingPct
-			}
-		}
-	}
-
-	costStr := fmt.Sprintf("$%.2f", ov.TodaySummary.TotalUSD)
-	if strings.EqualFold(ov.Pricing.Currency, "CNY") && ov.Pricing.USDToCNY > 0 {
-		costStr = fmt.Sprintf("¥%.2f", ov.TodaySummary.TotalUSD*ov.Pricing.USDToCNY)
-	}
-
-	parts := []string{
-		fmt.Sprintf("今日 %s", costStr),
-		fmt.Sprintf("%d/%d 在线", online, total),
-	}
-	if minQuota >= 0 {
-		parts = append(parts, fmt.Sprintf("最低配额 %d%%", int(math.Round(minQuota))))
-	}
-	line := strings.Join(parts, " · ")
-	return line, "AgyMate · " + line
 }

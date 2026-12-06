@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"regexp"
@@ -190,6 +191,31 @@ type HUDHeatDay struct {
 	Level  int     `json:"level"`
 }
 
+const (
+	zhCheckInterval    = 45 * time.Second
+	hudVerifyInterval  = 30 * time.Second
+	cdpListHTTPTimeout = 900 * time.Millisecond
+	cdpEvalTimeout     = 6 * time.Second
+)
+
+// SyncResult reports both the discovered CDP targets and whether anything actually changed
+// during a sync pass, enabling strict change-driven Hub SSE broadcasting.
+type SyncResult struct {
+	Targets        []TargetStatus
+	TargetsChanged bool
+	HUDPushed      bool
+	EvalCount      int
+}
+
+type hudTargetState struct {
+	url          string
+	hudFP        string
+	dataHash     [32]byte
+	hasDataHash  bool
+	active       bool
+	lastVerifyAt time.Time
+}
+
 // Watcher maintains CDP target state and caches inject.js by mtime/hash.
 type Watcher struct {
 	httpClient  *http.Client
@@ -202,6 +228,8 @@ type Watcher struct {
 	builtinZhFP string
 	hudFP       string
 	lastSeen    map[string]time.Time
+	lastZhFP    map[string]string
+	hudState    map[string]hudTargetState
 	lastStatus  []TargetStatus
 }
 
@@ -210,10 +238,12 @@ func NewWatcher() *Watcher {
 	hudSum := sha256.Sum256([]byte(hudScript))
 	zhSum := sha256.Sum256([]byte(builtinZhScript))
 	return &Watcher{
-		httpClient:  &http.Client{Timeout: 1500 * time.Millisecond},
+		httpClient:  &http.Client{Timeout: cdpListHTTPTimeout},
 		hudFP:       "agy-hud-" + hex.EncodeToString(hudSum[:])[:16],
 		builtinZhFP: "agy-zh-builtin-" + hex.EncodeToString(zhSum[:])[:16],
 		lastSeen:    make(map[string]time.Time),
+		lastZhFP:    make(map[string]string),
+		hudState:    make(map[string]hudTargetState),
 	}
 }
 
@@ -279,34 +309,72 @@ func (w *Watcher) loadZhScript(path string) (src string, fp string, err error) {
 
 // ScanTargets discovers live Antigravity page targets on instances with DevToolsActivePort.
 func (w *Watcher) ScanTargets(ctx context.Context, instList []instances.Instance) []TargetStatus {
-	var out []TargetStatus
+	type probeItem struct {
+		idx  int
+		inst instances.Instance
+	}
+	var toProbe []probeItem
 	for _, inst := range instList {
 		if inst.CDPPort <= 0 {
 			continue
 		}
-		targets, err := w.listJSON(ctx, inst.CDPPort)
+		toProbe = append(toProbe, probeItem{idx: len(toProbe), inst: inst})
+	}
+	if len(toProbe) == 0 {
+		return nil
+	}
+
+	perInst := make([][]TargetStatus, len(toProbe))
+	probeOne := func(item probeItem) {
+		targets, err := w.listJSON(ctx, item.inst.CDPPort)
 		if err != nil {
-			continue
+			return
 		}
+		var list []TargetStatus
 		for _, t := range targets {
 			if t.Type != "page" || !localPageURLRe.MatchString(t.URL) || t.WebSocketDebuggerURL == "" {
 				continue
 			}
-			out = append(out, TargetStatus{
-				InstanceID: inst.ID,
-				Port:       inst.CDPPort,
+			list = append(list, TargetStatus{
+				InstanceID: item.inst.ID,
+				Port:       item.inst.CDPPort,
 				TargetID:   t.ID,
 				Title:      t.Title,
 				URL:        t.URL,
 				WSURL:      t.WebSocketDebuggerURL,
 			})
 		}
+		perInst[item.idx] = list
+	}
+
+	if len(toProbe) == 1 {
+		probeOne(toProbe[0])
+	} else {
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 8)
+		for _, item := range toProbe {
+			wg.Add(1)
+			go func(it probeItem) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				probeOne(it)
+			}(item)
+		}
+		wg.Wait()
+	}
+
+	var out []TargetStatus
+	for _, list := range perInst {
+		out = append(out, list...)
 	}
 	return out
 }
 
 func (w *Watcher) listJSON(ctx context.Context, port int) ([]cdpTarget, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/json/list", port), nil)
+	reqCtx, cancel := context.WithTimeout(ctx, cdpListHTTPTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/json/list", port), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -314,23 +382,56 @@ func (w *Watcher) listJSON(ctx context.Context, port int) ([]cdpTarget, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	var out []cdpTarget
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&out); err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// SyncAll scans live targets and injects Chinese localization + HUD when enabled.
-// When force is true, it bypasses the 30s per-target throttle.
-func (w *Watcher) SyncAll(ctx context.Context, instList []instances.Instance, cfg config.Config, hudFn func(instID string) *HUDData, force bool) []TargetStatus {
-	if !cfg.CDP.Enabled {
-		return nil
+func targetStatusSlicesEqual(a, b []TargetStatus) bool {
+	if len(a) != len(b) {
+		return false
 	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// SyncAll scans live targets and injects Chinese localization + HUD when enabled.
+// When force is true, it bypasses per-target throttles and hash deduplication.
+func (w *Watcher) SyncAll(ctx context.Context, instList []instances.Instance, cfg config.Config, hudFn func(instID string) *HUDData, force bool) []TargetStatus {
+	return w.SyncAllDetailed(ctx, instList, cfg, hudFn, force).Targets
+}
+
+// SyncAllDetailed performs change-aware CDP synchronization:
+//   - Reuses a single lazy WebSocket connection per target per pass (0 dials when unchanged).
+//   - Skips pushing HUDData when its SHA-256 fingerprint, hudFP, and URL are unchanged
+//     (with a tiny periodic liveness verify to self-heal manual page reloads).
+//   - Checks __agyZhFp via a tiny expression before resending the full localization script.
+//   - Reports TargetsChanged so callers broadcast SSE "cdp" strictly on real state transitions.
+func (w *Watcher) SyncAllDetailed(ctx context.Context, instList []instances.Instance, cfg config.Config, hudFn func(instID string) *HUDData, force bool) SyncResult {
+	if !cfg.CDP.Enabled {
+		w.mu.Lock()
+		changed := len(w.lastStatus) > 0
+		w.lastStatus = nil
+		clear(w.lastSeen)
+		clear(w.lastZhFP)
+		clear(w.hudState)
+		w.mu.Unlock()
+		return SyncResult{TargetsChanged: changed}
+	}
+
 	targets := w.ScanTargets(ctx, instList)
 	var zhSrc, zhFP string
 	var zhErr error
@@ -338,38 +439,68 @@ func (w *Watcher) SyncAll(ctx context.Context, instList []instances.Instance, cf
 		zhSrc, zhFP, zhErr = w.loadZhScript(cfg.CDP.ZhScriptPath)
 	}
 
-	hudAllowed := make(map[string]bool)
+	hudAllowed := make(map[string]bool, len(cfg.CDP.HUDInstances))
 	for _, id := range cfg.CDP.HUDInstances {
 		hudAllowed[id] = true
 	}
 
 	now := time.Now()
+	hudPushed := false
+	evalCount := 0
+	hfpJSON, _ := json.Marshal(w.hudFP)
+	var zhFPJSON []byte
+	if zhFP != "" {
+		zhFPJSON, _ = json.Marshal(zhFP)
+	}
+
 	for i := range targets {
 		tgt := &targets[i]
 		key := tgt.InstanceID + "|" + tgt.TargetID
+		sess := newEvalSession(tgt.WSURL)
 
 		if cfg.CDP.ZhInject && zhErr == nil && zhSrc != "" {
 			w.mu.Lock()
 			last := w.lastSeen["zh:"+key]
+			prevZhFP := w.lastZhFP[key]
 			w.mu.Unlock()
-			if force || now.Sub(last) >= 45*time.Second {
-				fpJSON, _ := json.Marshal(zhFP)
+
+			needFullZh := force || prevZhFP == "" || prevZhFP != zhFP
+			if !needFullZh && now.Sub(last) >= zhCheckInterval {
+				// Tiny liveness check (~60 bytes) avoids resending & reparsing ~260KB zh_inject.js every 45s.
+				evalCount++
+				checkVal, checkErr := sess.eval(ctx, fmt.Sprintf(`window.__agyZhFp === %s`, zhFPJSON))
+				if checkErr != nil {
+					tgt.LastError = checkErr.Error()
+				} else if alive, ok := checkVal.(bool); ok && alive {
+					tgt.ZhInjected = true
+					w.mu.Lock()
+					w.lastSeen["zh:"+key] = now
+					w.mu.Unlock()
+				} else {
+					needFullZh = true
+				}
+			} else if !needFullZh {
+				tgt.ZhInjected = true
+			}
+
+			if needFullZh {
 				expr := fmt.Sprintf(`(()=>{
 					if (window.__agyZhFp === %s) return 'skip';
 					window.__agyZhFp = %s;
 					%s
 					return 'ok';
-				})()`, fpJSON, fpJSON, zhSrc)
-				if _, err := Eval(ctx, tgt.WSURL, expr); err != nil {
+				})()`, zhFPJSON, zhFPJSON, zhSrc)
+				evalCount++
+				if _, err := sess.eval(ctx, expr); err != nil {
 					tgt.LastError = err.Error()
 				} else {
 					tgt.ZhInjected = true
+					hudPushed = true
 					w.mu.Lock()
 					w.lastSeen["zh:"+key] = now
+					w.lastZhFP[key] = zhFP
 					w.mu.Unlock()
 				}
-			} else {
-				tgt.ZhInjected = true
 			}
 		}
 
@@ -377,43 +508,100 @@ func (w *Watcher) SyncAll(ctx context.Context, instList []instances.Instance, cf
 		if wantHUD && hudFn != nil {
 			if data := hudFn(tgt.InstanceID); data != nil {
 				dataJSON, _ := json.Marshal(data)
-				hfpJSON, _ := json.Marshal(w.hudFP)
-				// Fast path: update existing HUD in place without resending & reparsing ~60KB hud.js every 3s.
-				fastExpr := fmt.Sprintf(`(()=>{
-					if (window.__agymateHudFp === %s && typeof window.__agymateHudUpdate === 'function') {
-						window.__agymateHudUpdate(%s);
-						return 'ok';
-					}
-					return 'install';
-				})()`, hfpJSON, dataJSON)
-				val, err := Eval(ctx, tgt.WSURL, fastExpr)
-				if err == nil && (val == "ok" || val == true) {
-					tgt.HUDActive = true
-				} else if err == nil && val == "install" {
-					installExpr := fmt.Sprintf(`(()=>{
-						if (typeof window.__agymateHudRemove === 'function') {
-							try { window.__agymateHudRemove(); } catch (e) {}
-						}
-						try { delete window.__agymateHudRemove; } catch (e) { window.__agymateHudRemove = undefined; }
-						%s
-						window.__agymateHudFp = %s;
-						if (typeof window.__agymateHudUpdate === 'function') {
-							window.__agymateHudUpdate(%s);
-							return true;
-						}
-						return false;
-					})()`, hudScript, hfpJSON, dataJSON)
-					if ival, ierr := Eval(ctx, tgt.WSURL, installExpr); ierr != nil {
-						if tgt.LastError == "" {
-							tgt.LastError = ierr.Error()
-						}
-					} else if b, ok := ival.(bool); ok && b {
+				dataHash := sha256.Sum256(dataJSON)
+
+				w.mu.Lock()
+				st, hasSt := w.hudState[key]
+				w.mu.Unlock()
+
+				unchanged := !force && hasSt && st.active && st.hudFP == w.hudFP &&
+					st.url == tgt.URL && st.hasDataHash && st.dataHash == dataHash
+
+				needPush := !unchanged
+				if unchanged {
+					if now.Sub(st.lastVerifyAt) < hudVerifyInterval {
 						tgt.HUDActive = true
+					} else {
+						// Periodic tiny liveness probe to self-heal manual window reloads without resending HUDData.
+						evalCount++
+						v, verr := sess.eval(ctx, fmt.Sprintf(`window.__agymateHudFp === %s && typeof window.__agymateHudUpdate === 'function'`, hfpJSON))
+						if verr != nil {
+							if tgt.LastError == "" {
+								tgt.LastError = verr.Error()
+							}
+							w.mu.Lock()
+							st.active = false
+							w.hudState[key] = st
+							w.mu.Unlock()
+						} else if alive, ok := v.(bool); ok && alive {
+							tgt.HUDActive = true
+							w.mu.Lock()
+							st.lastVerifyAt = now
+							w.hudState[key] = st
+							w.mu.Unlock()
+						} else {
+							needPush = true
+						}
 					}
-				} else if err != nil {
-					if tgt.LastError == "" {
-						tgt.LastError = err.Error()
+				}
+
+				if needPush {
+					// Fast path: update existing HUD in place without resending & reparsing ~60KB hud.js.
+					fastExpr := fmt.Sprintf(`(()=>{
+						if (window.__agymateHudFp === %s && typeof window.__agymateHudUpdate === 'function') {
+							window.__agymateHudUpdate(%s);
+							return 'ok';
+						}
+						return 'install';
+					})()`, hfpJSON, dataJSON)
+					evalCount++
+					val, err := sess.eval(ctx, fastExpr)
+					if err == nil && (val == "ok" || val == true) {
+						tgt.HUDActive = true
+						hudPushed = true
+					} else if err == nil && val == "install" {
+						installExpr := fmt.Sprintf(`(()=>{
+							if (typeof window.__agymateHudRemove === 'function') {
+								try { window.__agymateHudRemove(); } catch (e) {}
+							}
+							try { delete window.__agymateHudRemove; } catch (e) { window.__agymateHudRemove = undefined; }
+							%s
+							window.__agymateHudFp = %s;
+							if (typeof window.__agymateHudUpdate === 'function') {
+								window.__agymateHudUpdate(%s);
+								return true;
+							}
+							return false;
+						})()`, hudScript, hfpJSON, dataJSON)
+						evalCount++
+						if ival, ierr := sess.eval(ctx, installExpr); ierr != nil {
+							if tgt.LastError == "" {
+								tgt.LastError = ierr.Error()
+							}
+						} else if b, ok := ival.(bool); ok && b {
+							tgt.HUDActive = true
+							hudPushed = true
+						}
+					} else if err != nil {
+						if tgt.LastError == "" {
+							tgt.LastError = err.Error()
+						}
 					}
+
+					w.mu.Lock()
+					if tgt.HUDActive {
+						w.hudState[key] = hudTargetState{
+							url:          tgt.URL,
+							hudFP:        w.hudFP,
+							dataHash:     dataHash,
+							hasDataHash:  true,
+							active:       true,
+							lastVerifyAt: now,
+						}
+					} else {
+						delete(w.hudState, key)
+					}
+					w.mu.Unlock()
 				}
 			}
 			w.mu.Lock()
@@ -421,15 +609,21 @@ func (w *Watcher) SyncAll(ctx context.Context, instList []instances.Instance, cf
 			w.mu.Unlock()
 		} else if !wantHUD {
 			w.mu.Lock()
-			hadHUD := !w.lastSeen["hudoff:"+key].IsZero()
+			hadOff := !w.lastSeen["hudoff:"+key].IsZero()
+			wasActive := w.hudState[key].active
 			w.mu.Unlock()
-			if force || !hadHUD {
-				_, _ = Eval(ctx, tgt.WSURL, `if (typeof window.__agymateHudRemove === 'function') { window.__agymateHudRemove(); delete window.__agymateHudFp; }`)
+			if force || !hadOff || wasActive {
+				evalCount++
+				_, _ = sess.eval(ctx, `if (typeof window.__agymateHudRemove === 'function') { window.__agymateHudRemove(); delete window.__agymateHudFp; }`)
+				hudPushed = true
 				w.mu.Lock()
 				w.lastSeen["hudoff:"+key] = now
+				delete(w.hudState, key)
 				w.mu.Unlock()
 			}
 		}
+
+		sess.close()
 	}
 
 	activeKeys := make(map[string]struct{}, len(targets))
@@ -443,9 +637,26 @@ func (w *Watcher) SyncAll(ctx context.Context, instList []instances.Instance, cf
 			delete(w.lastSeen, k)
 		}
 	}
+	for k := range w.lastZhFP {
+		if _, ok := activeKeys[k]; !ok {
+			delete(w.lastZhFP, k)
+		}
+	}
+	for k := range w.hudState {
+		if _, ok := activeKeys[k]; !ok {
+			delete(w.hudState, k)
+		}
+	}
+	targetsChanged := !targetStatusSlicesEqual(w.lastStatus, targets)
 	w.lastStatus = targets
 	w.mu.Unlock()
-	return targets
+
+	return SyncResult{
+		Targets:        targets,
+		TargetsChanged: targetsChanged,
+		HUDPushed:      hudPushed,
+		EvalCount:      evalCount,
+	}
 }
 
 // ProbeTargetStatus inspects live window variables (__agyZhFp and #agymate-hud-host shadowRoot)
@@ -479,20 +690,63 @@ func (w *Watcher) LastStatus() []TargetStatus {
 	return cp
 }
 
-// Eval evaluates a JavaScript expression in a CDP WebSocket target and returns the decoded value.
-func Eval(ctx context.Context, wsURL, expression string) (any, error) {
-	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+// evalSession lazily opens and reuses a single CDP WebSocket connection across
+// multiple Runtime.evaluate calls within one target sync pass, then closes cleanly.
+type evalSession struct {
+	wsURL  string
+	conn   *websocket.Conn
+	nextID int
+}
+
+func newEvalSession(wsURL string) *evalSession {
+	return &evalSession{wsURL: wsURL}
+}
+
+func (s *evalSession) abort() {
+	if s.conn == nil {
+		return
+	}
+	_ = s.conn.CloseNow()
+	s.conn = nil
+}
+
+func (s *evalSession) close() {
+	if s.conn == nil {
+		return
+	}
+	_ = s.conn.Close(websocket.StatusNormalClosure, "")
+	_ = s.conn.CloseNow()
+	s.conn = nil
+}
+
+func (s *evalSession) eval(ctx context.Context, expression string) (any, error) {
+	reused := s.conn != nil
+	val, err := s.evalOnce(ctx, expression)
+	if err != nil && reused {
+		// Peer may have closed the connection after the previous response; retry once on a fresh dial.
+		s.abort()
+		return s.evalOnce(ctx, expression)
+	}
+	return val, err
+}
+
+func (s *evalSession) evalOnce(ctx context.Context, expression string) (any, error) {
+	cctx, cancel := context.WithTimeout(ctx, cdpEvalTimeout)
 	defer cancel()
 
-	conn, _, err := websocket.Dial(cctx, wsURL, nil)
-	if err != nil {
-		return nil, err
+	if s.conn == nil {
+		conn, _, err := websocket.Dial(cctx, s.wsURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		conn.SetReadLimit(16 * 1024 * 1024)
+		s.conn = conn
 	}
-	defer conn.CloseNow()
-	conn.SetReadLimit(16 * 1024 * 1024)
 
+	s.nextID++
+	reqID := s.nextID
 	req, err := json.Marshal(map[string]any{
-		"id":     1,
+		"id":     reqID,
 		"method": "Runtime.evaluate",
 		"params": map[string]any{
 			"expression":    expression,
@@ -503,13 +757,15 @@ func Eval(ctx context.Context, wsURL, expression string) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := conn.Write(cctx, websocket.MessageText, req); err != nil {
+	if err := s.conn.Write(cctx, websocket.MessageText, req); err != nil {
+		s.abort()
 		return nil, err
 	}
 
 	for {
-		_, msgBytes, err := conn.Read(cctx)
+		_, msgBytes, err := s.conn.Read(cctx)
 		if err != nil {
+			s.abort()
 			return nil, err
 		}
 		var resp struct {
@@ -526,10 +782,9 @@ func Eval(ctx context.Context, wsURL, expression string) (any, error) {
 				} `json:"exceptionDetails"`
 			} `json:"result"`
 		}
-		if json.Unmarshal(msgBytes, &resp) != nil || resp.ID != 1 {
+		if json.Unmarshal(msgBytes, &resp) != nil || resp.ID != reqID {
 			continue
 		}
-		_ = conn.Close(websocket.StatusNormalClosure, "")
 		if resp.Error != nil {
 			return nil, fmt.Errorf("cdp error: %s", resp.Error.Message)
 		}
@@ -538,6 +793,13 @@ func Eval(ctx context.Context, wsURL, expression string) (any, error) {
 		}
 		return resp.Result.Result.Value, nil
 	}
+}
+
+// Eval evaluates a JavaScript expression in a CDP WebSocket target and returns the decoded value.
+func Eval(ctx context.Context, wsURL, expression string) (any, error) {
+	sess := newEvalSession(wsURL)
+	defer sess.close()
+	return sess.evalOnce(ctx, expression)
 }
 
 // FormatResetCountdown renders a localized Chinese reset countdown such as "1小时17分", "6天20小时", or "15分钟".

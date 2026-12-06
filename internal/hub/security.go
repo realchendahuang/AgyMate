@@ -13,15 +13,20 @@ import (
 )
 
 func (s *Server) serveIndexHTML(w http.ResponseWriter, r *http.Request) bool {
-	if s.frontendFS == nil {
+	return ServeIndexHTML(w, r, s.frontendFS, s.authToken)
+}
+
+// ServeIndexHTML serves index.html from frontendFS with the local CSRF token meta tag injected.
+func ServeIndexHTML(w http.ResponseWriter, r *http.Request, frontendFS fs.FS, authToken string) bool {
+	if frontendFS == nil {
 		return false
 	}
-	raw, err := fs.ReadFile(s.frontendFS, "index.html")
+	raw, err := fs.ReadFile(frontendFS, "index.html")
 	if err != nil {
 		return false
 	}
-	if s.authToken != "" {
-		metaTag := []byte(`<meta name="agymate-token" content="` + html.EscapeString(s.authToken) + `">` + "\n")
+	if authToken != "" {
+		metaTag := []byte(`<meta name="agymate-token" content="` + html.EscapeString(authToken) + `">` + "\n")
 		if idx := bytes.Index(bytes.ToLower(raw), []byte("</head>")); idx >= 0 {
 			out := make([]byte, 0, len(raw)+len(metaTag))
 			out = append(out, raw[:idx]...)

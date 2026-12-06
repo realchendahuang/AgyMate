@@ -1,6 +1,7 @@
 package service
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,5 +54,45 @@ func TestExtractLaunchdSummary(t *testing.T) {
 	sample := "gui/501/io.agymate.hub = {\n\tstate = running\n\tpid = 4210\n}\n"
 	if got := extractLaunchdSummary(sample); got != "state=running pid=4210" {
 		t.Fatalf("unexpected summary: %q", got)
+	}
+}
+
+func TestResolveHostHomeSandboxAndTestIsolation(t *testing.T) {
+	fakeHost := t.TempDir()
+	sandboxHome := filepath.Join(fakeHost, ".antigravity-profiles", "p1", "home")
+	if err := os.MkdirAll(sandboxHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", sandboxHome)
+	t.Setenv("AGYMATE_HOST_HOME", fakeHost)
+	t.Setenv("REAL_HOME", "")
+
+	got, err := resolveHostHome()
+	if err != nil {
+		t.Fatalf("resolveHostHome error: %v", err)
+	}
+	if got != fakeHost {
+		t.Fatalf("resolveHostHome() in sandbox = %q, want %q", got, fakeHost)
+	}
+
+	resolvedBin, err := ResolveExecutable("~/.local/bin/agymate")
+	if err != nil {
+		t.Fatalf("ResolveExecutable error: %v", err)
+	}
+	wantBin := filepath.Join(fakeHost, ".local", "bin", "agymate")
+	if resolvedBin != wantBin {
+		t.Fatalf("ResolveExecutable(~/.local/bin/agymate) in sandbox = %q, want %q", resolvedBin, wantBin)
+	}
+
+	// Standard temp HOME must remain isolated even when AGYMATE_HOST_HOME is set.
+	isoHome := t.TempDir()
+	t.Setenv("HOME", isoHome)
+	t.Setenv("AGYMATE_HOST_HOME", fakeHost)
+	gotIso, err := resolveHostHome()
+	if err != nil {
+		t.Fatalf("resolveHostHome iso error: %v", err)
+	}
+	if gotIso != isoHome {
+		t.Fatalf("resolveHostHome() in isolated test = %q, want %q", gotIso, isoHome)
 	}
 }

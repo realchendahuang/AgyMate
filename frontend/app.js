@@ -587,7 +587,7 @@
     const toneCls = (kind === 'ok' || kind === 'err' || kind === 'warn') ? kind : '';
     const iconHtml = TOAST_ICONS[kind] ? `<span class="st-ico">${TOAST_ICONS[kind]}</span>` : '';
     el.innerHTML = `${iconHtml}<span>${esc(msg)}</span>`;
-    el.className = 'status lift' + (toneCls ? ' ' + toneCls : '');
+    el.className = 'status lift tone-chrome-glass-elevated' + (toneCls ? ' ' + toneCls : '');
     el.hidden = false;
     clearTimeout(statusTimer);
     if (kind === 'busy' && ttlMs <= 0) return;
@@ -662,6 +662,16 @@
     }
   }
 
+  const THEME_ICONS = {
+    moon: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>',
+    sun: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>',
+  };
+
+  function syncThemeButtonIcon(dark) {
+    const btn = $('btn-theme');
+    if (btn) btn.innerHTML = dark ? THEME_ICONS.sun : THEME_ICONS.moon;
+  }
+
   function applyThemeName(dark, withTransition = true) {
     const root = document.documentElement;
     const target = dark ? 'dark' : 'light';
@@ -670,7 +680,9 @@
       setTimeout(() => root.classList.remove('theming'), 220);
     }
     root.dataset.theme = target;
+    root.dataset.toneMode = target;
     root.classList.toggle('dark', dark);
+    syncThemeButtonIcon(dark);
     const meta = document.querySelector('meta[name="color-scheme"]');
     if (meta) meta.content = target;
   }
@@ -683,7 +695,9 @@
       const root = document.documentElement;
       if (!root.dataset.theme) {
         root.classList.toggle('dark', mq.matches);
+        root.dataset.toneMode = mq.matches ? 'dark' : 'light';
       }
+      syncThemeButtonIcon(root.classList.contains('dark'));
     };
     syncSystemTheme();
     if (typeof mq.addEventListener === 'function') {
@@ -734,7 +748,9 @@
         if ((target === 'dark') === mq.matches) {
           safeStorageRemove('agymate-color-scheme');
           delete root.dataset.theme;
+          root.dataset.toneMode = mq.matches ? 'dark' : 'light';
           root.classList.toggle('dark', mq.matches);
+          syncThemeButtonIcon(mq.matches);
           if (meta) meta.content = 'light dark';
         } else {
           safeStorageSet('agymate-color-scheme', target);
@@ -752,7 +768,12 @@
         if (msg.data.tokens) applyMagpieTokens(msg.data.tokens);
       } else if (msg.event === 'visibility' && msg.data) {
         document.documentElement.classList.toggle('magpie-out-of-sight', !msg.data.visible);
-        if (msg.data.visible) loadOverview(false);
+        if (msg.data.visible) {
+          flushPendingOnVisible(true);
+        } else if (sseRefreshTimer) {
+          clearTimeout(sseRefreshTimer);
+          sseRefreshTimer = null;
+        }
       } else if (msg.event === 'action') {
         switchView('overview');
         loadOverview(true);
@@ -1409,34 +1430,41 @@
     const burn = ov.burnRate15m || {};
     const roi = ov.monthRoi || {};
 
+    const KPI_ICONS = {
+      card: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>',
+      trend: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>',
+      pulse: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h4l2.5-6 3.5 12 2.5-6H20"/></svg>',
+      zap: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+    };
+
     const subUsd = roi.subUsd || 0;
     const acctCount = accounts.length || instances.length;
     const roiKpiHtml = subUsd > 0
       ? `<div class="kpi" data-tip="订阅基准 ${fmtMoney(subUsd)} · ${acctCount} 个账号">
-          <span class="kpi-label">本月回本</span>
+          <div class="kpi-head"><span class="kpi-label">本月回本</span>${KPI_ICONS.trend}</div>
           <div class="kpi-val"><b>${fmtMoney(roi.allMonthUsd)}</b><span class="kpi-pill">${(roi.roiMultiple || 0).toFixed(1)}×</span></div>
           <span class="kpi-sub">基准 ${fmtMoney(subUsd)}</span>
         </div>`
       : `<div class="kpi" data-tip="${acctCount} 个账号 · 在线 ${onlineInstances}/${instances.length}">
-          <span class="kpi-label">本月累计</span>
+          <div class="kpi-head"><span class="kpi-label">本月累计</span>${KPI_ICONS.trend}</div>
           <div class="kpi-val"><b>${fmtMoney(roi.allMonthUsd)}</b></div>
           <span class="kpi-sub">${acctCount} 个账号</span>
         </div>`;
 
     $('overview-kpis').innerHTML = `
       <div class="kpi" data-tip="15m 速率 ${fmtMoney(burn.usdPerHour)}/h · ${fmtTokens(burn.tokensPerMin)}/m">
-        <span class="kpi-label">今日消费</span>
+        <div class="kpi-head"><span class="kpi-label">今日消费</span>${KPI_ICONS.card}</div>
         <div class="kpi-val"><b>${fmtMoney(sum.totalUsd)}</b></div>
         <span class="kpi-sub">${(sum.calls || 0).toLocaleString()} 次调用</span>
       </div>
       ${roiKpiHtml}
       <div class="kpi" data-tip="运行中 ${runCount} · 待确认 ${waitCount}">
-        <span class="kpi-label">活跃会话</span>
+        <div class="kpi-head"><span class="kpi-label">活跃会话</span>${KPI_ICONS.pulse}</div>
         <div class="kpi-val"><b>${runCount + waitCount}</b>${waitCount > 0 ? `<span class="kpi-pill warn">${waitCount} 待确认</span>` : ''}</div>
         <span class="kpi-sub">在线 ${onlineAccounts}/${acctCount}</span>
       </div>
       <div class="kpi" data-tip="已省 ${fmtMoney(sum.savedByCacheUsd)}">
-        <span class="kpi-label">缓存命中</span>
+        <div class="kpi-head"><span class="kpi-label">缓存命中</span>${KPI_ICONS.zap}</div>
         <div class="kpi-val"><b>${(sum.cacheHitRate || 0).toFixed(1)}%</b></div>
         <span class="kpi-sub">省 ${fmtMoney(sum.savedByCacheUsd)}</span>
       </div>
@@ -1631,7 +1659,7 @@
               ${stateLabel}
             </div>
           </div>
-          ${rings.length ? `<div class="ring-row">${rings.join('')}</div>` : `<span class="badge">${isOnline ? '同步中…' : '未运行'}</span>`}
+          ${rings.length ? `<div class="ring-row${rings.length <= 3 ? ' few' : ''}">${rings.join('')}</div>` : `<span class="badge">${isOnline ? '同步中…' : '未运行'}</span>`}
           ${slotsHTML}
           ${footHTML}
         </article>`;
@@ -1828,7 +1856,7 @@
         <strong>${esc(lead)}</strong>
         ${meta ? `<span>${esc(meta)}</span>` : ''}
       </div>
-      <span class="mono" style="font-size:11.5px;color:var(--claude-ink-muted)">点击任意调用或会话查看法医详情</span>
+      <span style="font-size:12px;color:var(--tone-ink-muted)">点击任意调用或会话查看详情</span>
     `;
     el.hidden = false;
   }
@@ -1849,24 +1877,31 @@
       chartTipEl.dataset.tip = `扫描耗时 ${(rep.scanMs || 0).toFixed(1)}ms`;
     }
 
+    const TEL_ICONS = {
+      card: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>',
+      layers: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>',
+      zap: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+      gauge: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>',
+    };
+
     $('tel-kpis').innerHTML = `
       <div class="kpi" data-tip="共 ${sum.calls || 0} 次调用${sum.imageCalls ? ` · ${sum.imageCalls} 次生图` : ''}">
-        <span class="kpi-label">${esc(pLabel)}消费</span>
+        <div class="kpi-head"><span class="kpi-label">${esc(pLabel)}消费</span>${TEL_ICONS.card}</div>
         <div class="kpi-val"><b>${fmtMoney(sum.totalUsd)}</b></div>
         <span class="kpi-sub">${(sum.calls || 0).toLocaleString()} 次调用</span>
       </div>
       <div class="kpi" data-tip="输入 ${fmtTokens(sum.inputTokens)} · 输出 ${fmtTokens(sum.outputTokens)}">
-        <span class="kpi-label">总 Tokens</span>
+        <div class="kpi-head"><span class="kpi-label">总 Tokens</span>${TEL_ICONS.layers}</div>
         <div class="kpi-val"><b>${fmtTokens(sum.totalTokens)}</b></div>
         <span class="kpi-sub">入 ${fmtTokens(sum.inputTokens)} · 出 ${fmtTokens(sum.outputTokens)}</span>
       </div>
       <div class="kpi" data-tip="读取 ${fmtTokens(sum.cacheTokens)} · 已省 ${fmtMoney(sum.savedByCacheUsd)}">
-        <span class="kpi-label">缓存命中</span>
+        <div class="kpi-head"><span class="kpi-label">缓存命中</span>${TEL_ICONS.zap}</div>
         <div class="kpi-val"><b>${(sum.cacheHitRate || 0).toFixed(1)}%</b></div>
         <span class="kpi-sub">省 ${fmtMoney(sum.savedByCacheUsd)}</span>
       </div>
       <div class="kpi" data-tip="${fmtTokens(rep.burnRate15m?.tokensPerMin)}/m · ${rep.burnRate15m?.calls15m || 0} 次调用">
-        <span class="kpi-label">15m 速率</span>
+        <div class="kpi-head"><span class="kpi-label">15m 速率</span>${TEL_ICONS.gauge}</div>
         <div class="kpi-val"><b>${fmtMoney(rep.burnRate15m?.usdPerHour)}/h</b></div>
         <span class="kpi-sub">${fmtTokens(rep.burnRate15m?.tokensPerMin)}/m</span>
       </div>
@@ -2010,38 +2045,73 @@
       return;
     }
 
-    const availW = Math.max(296, (host.clientWidth || 340));
+    const availW = Math.max(320, (host.clientWidth || 640));
     const maxTok = Math.max(1, ...trend.map((b) => (b.inputTokens || 0) + (b.cacheTokens || 0) + (b.outputTokens || 0)));
-    const H = 152;
-    const padB = 22;
-    const padT = 8;
+    const H = 186;
+    const padL = 62;
+    const padR = 12;
+    const padB = 24;
+    const padT = 10;
     const chartH = H - padB - padT;
-    const gap = trend.length > 24 ? 4 : 6;
-    const idealBarW = Math.floor((availW - 16 - Math.max(0, trend.length - 1) * gap) / Math.max(trend.length, 6));
-    const barW = Math.max(9, Math.min(28, idealBarW));
-    const W = Math.max(availW, trend.length * (barW + gap) + 16);
+    const plotW = Math.max(220, availW - padL - padR);
+    const n = trend.length;
+    const minSlot = n > 24 ? 14 : 24;
+    const innerW = Math.max(plotW, n * minSlot);
+    const W = padL + innerW + padR;
+    const slotW = innerW / Math.max(1, n);
+    const barW = Math.max(9, Math.min(36, Math.round(slotW * 0.56)));
 
+    const gridYs = [
+      { y: padT, lbl: fmtTokens(maxTok) },
+      { y: padT + chartH * 0.5, lbl: fmtTokens(maxTok * 0.5) },
+      { y: padT + chartH, lbl: '0' },
+    ];
+    const gridHtml = gridYs.map((g, idx) => `
+      <line x1="${padL}" y1="${g.y.toFixed(1)}" x2="${W - padR}" y2="${g.y.toFixed(1)}" stroke="${idx === 2 ? 'var(--tone-border)' : 'var(--tone-border-subtle)'}" stroke-width="1"></line>
+      <text x="${padL - 8}" y="${(g.y + 3.5).toFixed(1)}" text-anchor="end" font-size="10.5" font-family="var(--tone-font-sans)" fill="var(--tone-ink-faint)" style="font-variant-numeric:tabular-nums">${esc(g.lbl)}</text>
+    `).join('');
+
+    const clipDefs = [];
     const bars = trend.map((b, i) => {
-      const x = 8 + i * (barW + gap);
-      const hCache = Math.round(((b.cacheTokens || 0) / maxTok) * chartH);
-      const hIn = Math.round(((b.inputTokens || 0) / maxTok) * chartH);
-      const hOut = Math.round(((b.outputTokens || 0) / maxTok) * chartH);
-      const yCache = H - padB - hCache;
-      const yIn = yCache - hIn;
-      const yOut = yIn - hOut;
+      const slotX = padL + i * slotW;
+      const x = slotX + (slotW - barW) / 2;
+      const tot = (b.inputTokens || 0) + (b.cacheTokens || 0) + (b.outputTokens || 0);
+      const rawCache = Math.round(((b.cacheTokens || 0) / maxTok) * chartH);
+      const rawIn = Math.round(((b.inputTokens || 0) / maxTok) * chartH);
+      const rawOut = Math.round(((b.outputTokens || 0) / maxTok) * chartH);
+      const hCache = (b.cacheTokens || 0) > 0 ? Math.max(2, rawCache) : 0;
+      const hIn = (b.inputTokens || 0) > 0 ? Math.max(2, rawIn) : 0;
+      const hOut = (b.outputTokens || 0) > 0 ? Math.max(2, rawOut) : 0;
+      const totalH = Math.min(chartH, hCache + hIn + hOut);
+      const scale = (hCache + hIn + hOut) > chartH ? chartH / (hCache + hIn + hOut) : 1;
+      const sCache = hCache * scale;
+      const sIn = hIn * scale;
+      const sOut = hOut * scale;
+      const yBase = H - padB;
+      const yTop = yBase - totalH;
+      const yCache = yBase - sCache;
+      const yIn = yCache - sIn;
+      const yOut = yIn - sOut;
+      const clipId = `tb-clip-${i}`;
+      if (totalH > 0) {
+        clipDefs.push(`<clipPath id="${clipId}"><rect x="${x.toFixed(1)}" y="${yTop.toFixed(1)}" width="${barW}" height="${(totalH + 6).toFixed(1)}" rx="4"></rect></clipPath>`);
+      }
       const maxLabels = availW < 420 ? 6 : 12;
-      const showLbl = trend.length <= maxLabels || i % Math.ceil(trend.length / maxLabels) === 0;
+      const showLbl = n <= maxLabels || i % Math.ceil(n / maxLabels) === 0;
       return `
-        <g class="tbar" data-tbar-idx="${i}" data-x="${x + barW / 2}">
-          <rect x="${x}" y="${padT}" width="${barW}" height="${chartH}" rx="3" fill="transparent"></rect>
-          <rect x="${x}" y="${yCache}" width="${barW}" height="${Math.max(hCache > 0 ? 2 : 0, hCache)}" rx="2" fill="var(--c3)"></rect>
-          <rect x="${x}" y="${yIn}" width="${barW}" height="${hIn}" fill="var(--c2)"></rect>
-          <rect x="${x}" y="${yOut}" width="${barW}" height="${hOut}" rx="2" fill="var(--c4)"></rect>
-          ${showLbl ? `<text x="${x + barW / 2}" y="${H - 6}" text-anchor="middle" font-size="10" fill="var(--muted)">${esc(b.label)}</text>` : ''}
+        <g class="tbar" data-tbar-idx="${i}" data-x="${(x + barW / 2).toFixed(1)}">
+          <rect x="${slotX.toFixed(1)}" y="${padT}" width="${slotW.toFixed(1)}" height="${chartH}" rx="4" fill="transparent"></rect>
+          ${tot > 0 ? `
+          <g clip-path="url(#${clipId})">
+            <rect x="${x.toFixed(1)}" y="${yCache.toFixed(1)}" width="${barW}" height="${sCache.toFixed(1)}" fill="var(--c3)"></rect>
+            <rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW}" height="${sIn.toFixed(1)}" fill="var(--c2)"></rect>
+            <rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW}" height="${sOut.toFixed(1)}" fill="var(--c4)"></rect>
+          </g>` : ''}
+          ${showLbl ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10.5" font-family="var(--tone-font-sans)" fill="var(--tone-ink-faint)" style="font-variant-numeric:tabular-nums">${esc(b.label)}</text>` : ''}
         </g>`;
     }).join('');
 
-    host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="display:block;min-width:100%">${bars}</svg>`;
+    host.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" style="display:block;min-width:100%"><defs>${clipDefs.join('')}</defs>${gridHtml}${bars}</svg>`;
 
     const showBarTip = (g) => {
       const idx = Number(g.dataset.tbarIdx);
@@ -2078,24 +2148,49 @@
   }
 
   // ---- 视图 3：会话与上下文 ----
+  // ---- 页面可见性感知、单飞合并与 SSE 节流刷新（防止隐藏桌面窗口/标签空转耗电） ----
+  let overviewInFlight = null;
+  let sessionsInFlight = null;
+  let lastOverviewFetchAt = 0;
+  let lastSessionsFetchAt = 0;
+  let pendingOverviewRefresh = false;
+  let pendingSessionsRefresh = false;
+  let sseRefreshTimer = null;
+  let sseQueuedKind = '';
+  const MIN_SSE_REFRESH_MS = 1200;
+  const VISIBLE_STALE_MS = 15000;
+
+  function isPageHidden() {
+    return Boolean(document.hidden || document.documentElement.classList.contains('magpie-out-of-sight'));
+  }
+
   async function loadSessions() {
-    try {
-      const q = $('session-search-input').value.trim();
-      const data = await api('/api/sessions?' + new URLSearchParams({
-        q,
-        instance: state.searchInst,
-        workspace: state.searchWs || 'all',
-        limit: '30',
-      }).toString());
-      state.sessions = data;
-      const wsFromHits = (data.hits || [])
-        .filter((h) => h.workspace)
-        .map((h) => ({ workspace: h.workspace, name: h.workspace.split(/[\\/]/).pop() || h.workspace }));
-      if (wsFromHits.length > 0) syncWorkspaceSelectOptions(wsFromHits);
-      renderSessions();
-    } catch (e) {
-      showStatus('加载会话失败：' + humanizeError(e), 'err');
-    }
+    if (sessionsInFlight) return sessionsInFlight;
+    const run = (async () => {
+      try {
+        const q = $('session-search-input').value.trim();
+        const data = await api('/api/sessions?' + new URLSearchParams({
+          q,
+          instance: state.searchInst,
+          workspace: state.searchWs || 'all',
+          limit: '30',
+        }).toString());
+        lastSessionsFetchAt = Date.now();
+        pendingSessionsRefresh = false;
+        state.sessions = data;
+        const wsFromHits = (data.hits || [])
+          .filter((h) => h.workspace)
+          .map((h) => ({ workspace: h.workspace, name: h.workspace.split(/[\\/]/).pop() || h.workspace }));
+        if (wsFromHits.length > 0) syncWorkspaceSelectOptions(wsFromHits);
+        renderSessions();
+      } catch (e) {
+        showStatus('加载会话失败：' + humanizeError(e), 'err');
+      } finally {
+        sessionsInFlight = null;
+      }
+    })();
+    sessionsInFlight = run;
+    return run;
   }
 
   function renderSessions() {
@@ -2281,10 +2376,10 @@
     const sum = state.cache;
     if (!sum) return;
     $('cache-kpis').innerHTML = `
-      <div class="kpi"><span class="kpi-label">总占用</span><div class="kpi-val"><b>${fmtBytes(sum.totalBytes)}</b></div></div>
-      <div class="kpi"><span class="kpi-label">可释放</span><div class="kpi-val"><b style="color:var(--accent)">${fmtBytes(sum.reclaimableBytes)}</b></div></div>
-      <div class="kpi"><span class="kpi-label">保留条数</span><div class="kpi-val"><b>${sum.keepCount}</b></div></div>
-      <div class="kpi"><span class="kpi-label">已扫描</span><div class="kpi-val"><b>${(sum.items || []).length}</b></div></div>
+      <div class="kpi"><div class="kpi-head"><span class="kpi-label">总占用</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="8" cy="4" rx="5.25" ry="2"/><path d="M2.75 4v8c0 1.1 2.35 2 5.25 2s5.25-.9 5.25-2V4"/><path d="M2.75 8c0 1.1 2.35 2 5.25 2s5.25-.9 5.25-2"/></svg></div><div class="kpi-val"><b>${fmtBytes(sum.totalBytes)}</b></div></div>
+      <div class="kpi"><div class="kpi-head"><span class="kpi-label">可释放</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.75 4.5h10.5M6 4.5V3a.75.75 0 0 1 .75-.75h2.5A.75.75 0 0 1 10 3v1.5M4.25 4.5l.6 8.1a1.25 1.25 0 0 0 1.25 1.15h3.8a1.25 1.25 0 0 0 1.25-1.15l.6-8.1"/></svg></div><div class="kpi-val"><b style="color:var(--accent)">${fmtBytes(sum.reclaimableBytes)}</b></div></div>
+      <div class="kpi"><div class="kpi-head"><span class="kpi-label">保留条数</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.25 13 4.2v3.7c0 3.15-2.1 5.15-5 5.85-2.9-.7-5-2.7-5-5.85V4.2L8 2.25Z"/></svg></div><div class="kpi-val"><b>${sum.keepCount}</b></div></div>
+      <div class="kpi"><div class="kpi-head"><span class="kpi-label">已扫描</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5V4a1.5 1.5 0 0 1 1.5-1.5h1.5M10.5 2.5H12A1.5 1.5 0 0 1 13.5 4v1.5M13.5 10.5V12a1.5 1.5 0 0 1-1.5 1.5h-1.5M5.5 13.5H4A1.5 1.5 0 0 1 2.5 12v-1.5M4.5 8h7"/></svg></div><div class="kpi-val"><b>${(sum.items || []).length}</b></div></div>
     `;
 
     const items = getFilteredCacheItems(sum.items).slice(0, 120);
@@ -2360,17 +2455,81 @@
   }
 
   async function loadOverview(force = false) {
+    if (!force && overviewInFlight) return overviewInFlight;
     const refreshBtn = $('btn-refresh');
     if (force && refreshBtn) refreshBtn.classList.add('spin');
-    try {
-      const ov = await api('/api/overview' + (force ? '?refresh=1' : ''));
-      state.overview = ov;
-      renderOverview();
-      if (state.view === 'doctor') renderDoctor();
-    } catch (e) {
-      showStatus('刷新数据失败：' + humanizeError(e), 'err');
-    } finally {
-      if (refreshBtn) refreshBtn.classList.remove('spin');
+    const run = (async () => {
+      try {
+        const ov = await api('/api/overview' + (force ? '?refresh=1' : ''));
+        lastOverviewFetchAt = Date.now();
+        pendingOverviewRefresh = false;
+        state.overview = ov;
+        renderOverview();
+        if (state.view === 'doctor') renderDoctor();
+      } catch (e) {
+        showStatus('刷新数据失败：' + humanizeError(e), 'err');
+      } finally {
+        if (refreshBtn) refreshBtn.classList.remove('spin');
+        overviewInFlight = null;
+      }
+    })();
+    overviewInFlight = run;
+    return run;
+  }
+
+  function scheduleLiveRefresh(kind = 'overview') {
+    if (isPageHidden()) {
+      pendingOverviewRefresh = true;
+      if (kind === 'sessions' || state.view === 'sessions') {
+        pendingSessionsRefresh = true;
+      }
+      if (sseRefreshTimer) {
+        clearTimeout(sseRefreshTimer);
+        sseRefreshTimer = null;
+      }
+      return;
+    }
+
+    // Merge queued event priority (sessions/overview > cdp)
+    if (!sseQueuedKind || sseQueuedKind === 'cdp') {
+      sseQueuedKind = kind || 'overview';
+    } else if (kind === 'sessions') {
+      sseQueuedKind = 'sessions';
+    }
+
+    if (sseRefreshTimer) return;
+    const elapsed = Date.now() - lastOverviewFetchAt;
+    const delay = elapsed >= MIN_SSE_REFRESH_MS ? 180 : Math.max(180, MIN_SSE_REFRESH_MS - elapsed);
+    sseRefreshTimer = setTimeout(() => {
+      sseRefreshTimer = null;
+      const activeKind = sseQueuedKind || 'overview';
+      sseQueuedKind = '';
+      if (isPageHidden()) {
+        pendingOverviewRefresh = true;
+        if (activeKind === 'sessions' || state.view === 'sessions') {
+          pendingSessionsRefresh = true;
+        }
+        return;
+      }
+      loadOverview(false);
+      if (state.view === 'sessions' && activeKind !== 'cdp') {
+        loadSessions();
+      }
+    }, delay);
+  }
+
+  function flushPendingOnVisible(forceCheck = false) {
+    if (isPageHidden()) return;
+    const now = Date.now();
+    const overviewStale = pendingOverviewRefresh || (forceCheck && now - lastOverviewFetchAt > MIN_SSE_REFRESH_MS) || (now - lastOverviewFetchAt > VISIBLE_STALE_MS);
+    const sessionsStale = state.view === 'sessions' && (pendingSessionsRefresh || (now - lastSessionsFetchAt > VISIBLE_STALE_MS));
+    if (overviewStale) {
+      pendingOverviewRefresh = false;
+      loadOverview(false);
+    }
+    if (sessionsStale) {
+      pendingSessionsRefresh = false;
+      loadSessions();
     }
   }
 
@@ -2597,10 +2756,10 @@
     });
     const poly = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
     const area = `${padL},${H - padB} ${poly} ${pts[pts.length - 1].x.toFixed(1)},${H - padB}`;
-    const markers = pts.filter((p) => p.t.compacted).map((p) => `<line x1="${p.x.toFixed(1)}" y1="${padT}" x2="${p.x.toFixed(1)}" y2="${H - padB}" stroke="var(--claude-plum)" stroke-dasharray="3 2" stroke-width="1"></line>`).join('');
+    const markers = pts.filter((p) => p.t.compacted).map((p) => `<line x1="${p.x.toFixed(1)}" y1="${padT}" x2="${p.x.toFixed(1)}" y2="${H - padB}" stroke="var(--tone-ai)" stroke-dasharray="3 2" stroke-width="1"></line>`).join('');
     const dots = pts.map((p) => {
       const isBust = p.t.cacheBust && p.t.cacheBustReason !== 'compaction';
-      const fill = isBust ? 'var(--claude-error)' : p.t.compacted ? 'var(--claude-plum)' : p.t.spike ? 'var(--claude-clay)' : 'var(--accent)';
+      const fill = isBust ? 'var(--tone-danger)' : p.t.compacted ? 'var(--tone-ai)' : p.t.spike ? 'var(--tone-warning)' : 'var(--accent)';
       const r = (isBust || p.t.spike) ? 3.2 : 2.1;
       const flags = [
         p.t.spike ? `膨胀 +${fmtTokens(p.t.contextDelta)}` : '',
@@ -2651,7 +2810,7 @@
               <summary>
                 <span class="mono" style="color:var(--muted)">#${t.turn}</span>
                 <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.userSnippet || t.modelName || '模型生成')}${tagsHtml}</span>
-                <span class="mono" style="color:${t.spike ? 'var(--claude-clay)' : 'var(--muted)'}">${esc(delta)}</span>
+                <span class="mono" style="color:${t.spike ? 'var(--tone-warning-ink)' : 'var(--muted)'}">${esc(delta)}</span>
                 <span class="mono" style="color:var(--accent);font-weight:600">${t.tps > 0 ? `${t.tps.toFixed(1)} t/s` : '--'}</span>
                 <span class="mono" style="color:var(--muted)">${fmtMsShort(t.ttftMs)}</span>
               </summary>
@@ -2660,7 +2819,7 @@
                   <span>输入/缓存：<b style="color:var(--fg)">${fmtTokens(t.inputTokens)} / ${fmtTokens(t.cacheTokens)}</b>（命中 ${Math.round(t.cacheHitPct || 0)}%）</span>
                   <span>输出(思/答)：<b style="color:var(--fg)">${fmtTokens(t.thinkingTokens)} / ${fmtTokens(t.responseTokens)}</b></span>
                   <span>TTFT/流式：<b style="color:var(--fg)">${fmtMsShort(t.ttftMs)} / ${fmtMsShort(t.streamMs)}</b></span>
-                  <span>费用：<b style="color:var(--green)">${fmtMoney(t.costUsd)}</b>${t.wastedUsd >= 0.01 ? ` · 浪费 <b style="color:var(--claude-error)">${fmtMoney(t.wastedUsd)}</b>` : ''}</span>
+                  <span>费用：<b style="color:var(--green)">${fmtMoney(t.costUsd)}</b>${t.wastedUsd >= 0.01 ? ` · 浪费 <b style="color:var(--tone-danger)">${fmtMoney(t.wastedUsd)}</b>` : ''}</span>
                 </div>
                 ${toolsHtml}
               </div>
@@ -3612,7 +3771,7 @@
       }
     });
 
-    // Tone UI (TN-BRAND-111, v10.0) 账单分享卡片模态框
+    // Tone UI (TN-BRAND-111, v12.0) 账单分享卡片模态框
     const buildRecapSVG = () => {
       const rep = state.telemetry?.report || {};
       const sum = rep.summary || {};
@@ -3622,16 +3781,18 @@
       const en = isEnglishUI();
 
       const bg = dark ? '#09090b' : '#ffffff';
-      const cardBg = dark ? '#111113' : '#ffffff';
-      const recessed = dark ? '#27272a' : '#f4f4f5';
-      const border = dark ? 'rgba(255,255,255,0.12)' : '#e4e4e7';
+      const cardBg = dark ? '#121215' : '#ffffff';
+      const recessed = dark ? '#242429' : '#f4f4f5';
+      const border = dark ? 'rgba(255,255,255,0.1)' : 'rgba(9,9,11,0.095)';
       const ink = dark ? '#fafafa' : '#09090b';
       const inkSub = dark ? '#d4d4d8' : '#3f3f46';
       const inkMuted = dark ? '#a1a1aa' : '#52525b';
       const accent = dark ? '#4099ff' : '#0b7fff';
       const success = dark ? '#6ee7b7' : '#15803d';
+      const fontSans = 'Geist, -apple-system, BlinkMacSystemFont, PingFang SC, HarmonyOS Sans SC, sans-serif';
+      const fontMono = 'Geist Mono, ui-monospace, SFMono-Regular, Menlo, monospace';
       const heat = dark
-        ? ['#27272a', 'rgba(64,153,255,0.22)', 'rgba(64,153,255,0.46)', 'rgba(64,153,255,0.72)', '#4099ff']
+        ? ['#242429', 'rgba(64,153,255,0.22)', 'rgba(64,153,255,0.46)', 'rgba(64,153,255,0.72)', '#4099ff']
         : ['#f4f4f5', '#dbeafe', '#93c5fd', '#3b82f6', '#0b7fff'];
 
       const W = 800;
@@ -3659,9 +3820,9 @@
         const x = 36 + idx * 184;
         return `
           <rect x="${x}" y="96" width="172" height="92" rx="12" fill="${cardBg}" stroke="${border}" stroke-width="1"/>
-          <text x="${x + 14}" y="118" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="11" font-weight="500" fill="${inkMuted}">${esc(item.k)}</text>
-          <text x="${x + 14}" y="152" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="24" font-weight="600" letter-spacing="-0.025em" fill="${item.accent}">${esc(item.v)}</text>
-          <text x="${x + 14}" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="11" fill="${inkSub}">${esc(item.sub)}</text>`;
+          <text x="${x + 14}" y="118" font-family="${fontSans}" font-size="11" font-weight="500" fill="${inkMuted}">${esc(item.k)}</text>
+          <text x="${x + 14}" y="152" font-family="${fontSans}" font-size="24" font-weight="600" letter-spacing="-0.025em" fill="${item.accent}">${esc(item.v)}</text>
+          <text x="${x + 14}" y="174" font-family="${fontSans}" font-size="11" fill="${inkSub}">${esc(item.sub)}</text>`;
       }).join('');
 
       const days = (state.heatmap?.days || []).slice(-182);
@@ -3683,8 +3844,8 @@
         const pct = Math.max(4, Math.min(100, Math.round(m.sharePct || 0)));
         const name = (m.modelName || '--').slice(0, 26);
         return `
-          <text x="412" y="${y}" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="11.5" font-weight="500" fill="${ink}">${esc(name)}</text>
-          <text x="762" y="${y}" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11.5" fill="${inkSub}">${esc(fmtMoney(m.totalUsd || 0))}</text>
+          <text x="412" y="${y}" font-family="${fontSans}" font-size="11.5" font-weight="500" fill="${ink}">${esc(name)}</text>
+          <text x="762" y="${y}" text-anchor="end" font-family="${fontMono}" font-size="11.5" fill="${inkSub}">${esc(fmtMoney(m.totalUsd || 0))}</text>
           <rect x="412" y="${y + 7}" width="350" height="5" rx="2.5" fill="${recessed}"/>
           <rect x="412" y="${y + 7}" width="${Math.round(350 * pct / 100)}" height="5" rx="2.5" fill="${idx === 0 ? accent : ink}"/>`;
       }).join('');
@@ -3696,27 +3857,28 @@
 
       return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
         <rect width="${W}" height="${H}" rx="16" fill="${bg}" stroke="${border}" stroke-width="1"/>
-        <g transform="translate(36, 30)" stroke="${ink}" stroke-width="2" stroke-linecap="round">
-          <line x1="12" y1="2.5" x2="12" y2="7.5"/>
-          <line x1="12" y1="16.5" x2="12" y2="21.5"/>
-          <line x1="3.8" y1="7.2" x2="8.1" y2="9.7"/>
-          <line x1="15.9" y1="14.3" x2="20.2" y2="16.8"/>
-          <line x1="20.2" y1="7.2" x2="15.9" y2="9.7"/>
-          <line x1="8.1" y1="14.3" x2="3.8" y2="16.8"/>
-          <circle cx="12" cy="12" r="1.6" fill="${accent}" stroke="none"/>
+        <rect x="36" y="30" width="28" height="28" rx="8" fill="${ink}"/>
+        <g transform="translate(38, 32)" stroke="${bg}" stroke-width="2" stroke-linecap="round">
+          <line x1="12" y1="3" x2="12" y2="7.5"/>
+          <line x1="12" y1="16.5" x2="12" y2="21"/>
+          <line x1="4.2" y1="7.5" x2="8.1" y2="9.75"/>
+          <line x1="15.9" y1="14.25" x2="19.8" y2="16.5"/>
+          <line x1="19.8" y1="7.5" x2="15.9" y2="9.75"/>
+          <line x1="8.1" y1="14.25" x2="4.2" y2="16.5"/>
+          <circle cx="12" cy="12" r="1.65" fill="${accent}" stroke="none"/>
         </g>
-        <text x="70" y="48" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="20" font-weight="600" letter-spacing="-0.025em" fill="${ink}">${esc(titleTxt)}</text>
-        <text x="70" y="68" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="12" fill="${inkMuted}">${esc(subTxt)}</text>
-        <text x="764" y="48" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="14" font-weight="600" letter-spacing="-0.015em" fill="${inkSub}">AgyMate</text>
-        <text x="764" y="66" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11" fill="${inkMuted}">${esc(new Date().toISOString().slice(0, 10))}</text>
+        <text x="74" y="48" font-family="${fontSans}" font-size="20" font-weight="600" letter-spacing="-0.025em" fill="${ink}">${esc(titleTxt)}</text>
+        <text x="74" y="68" font-family="${fontSans}" font-size="12" fill="${inkMuted}">${esc(subTxt)}</text>
+        <text x="764" y="48" text-anchor="end" font-family="${fontSans}" font-size="14" font-weight="600" letter-spacing="-0.015em" fill="${inkSub}">AgyMate</text>
+        <text x="764" y="66" text-anchor="end" font-family="${fontMono}" font-size="11" fill="${inkMuted}">${esc(new Date().toISOString().slice(0, 10))}</text>
         ${kpiCards}
-        <text x="36" y="216" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="11.5" font-weight="600" fill="${inkMuted}">${en ? '26-WEEK ACTIVITY' : '26 周活跃热力'}</text>
-        ${hmCells || `<text x="36" y="264" font-family="Inter, sans-serif" font-size="12" fill="${inkMuted}">${en ? 'No activity data yet' : '暂无热力数据'}</text>`}
-        <text x="412" y="216" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="11.5" font-weight="600" fill="${inkMuted}">${en ? 'TOP MODELS' : '主力模型'}</text>
-        ${modelRows || `<text x="412" y="252" font-family="Inter, sans-serif" font-size="12" fill="${inkMuted}">${en ? 'No model usage in this period' : '当前区间暂无模型记录'}</text>`}
+        <text x="36" y="216" font-family="${fontSans}" font-size="11.5" font-weight="600" fill="${inkMuted}">${en ? '26-WEEK ACTIVITY' : '26 周活跃热力'}</text>
+        ${hmCells || `<text x="36" y="264" font-family="${fontSans}" font-size="12" fill="${inkMuted}">${en ? 'No activity data yet' : '暂无热力数据'}</text>`}
+        <text x="412" y="216" font-family="${fontSans}" font-size="11.5" font-weight="600" fill="${inkMuted}">${en ? 'TOP MODELS' : '主力模型'}</text>
+        ${modelRows || `<text x="412" y="252" font-family="${fontSans}" font-size="12" fill="${inkMuted}">${en ? 'No model usage in this period' : '当前区间暂无模型记录'}</text>`}
         <line x1="36" y1="398" x2="764" y2="398" stroke="${border}" stroke-width="1"/>
-        <text x="36" y="426" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="11.5" fill="${inkSub}">${esc(projLine.slice(0, 86))}</text>
-        <text x="764" y="426" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11" fill="${inkMuted}">github.com/realchendahuang/AgyMate</text>
+        <text x="36" y="426" font-family="${fontSans}" font-size="11.5" fill="${inkSub}">${esc(projLine.slice(0, 86))}</text>
+        <text x="764" y="426" text-anchor="end" font-family="${fontMono}" font-size="11" fill="${inkMuted}">github.com/realchendahuang/AgyMate</text>
       </svg>`;
     };
 
@@ -4100,6 +4262,16 @@
     }
   }
 
+  function parseSSEKind(raw) {
+    if (!raw) return 'overview';
+    try {
+      const parsed = JSON.parse(raw);
+      return typeof parsed === 'string' ? parsed : 'overview';
+    } catch {
+      return String(raw).replace(/^"|"$/g, '').trim() || 'overview';
+    }
+  }
+
   function connectSSE() {
     const pill = $('sse-pill');
     const es = new EventSource('/api/events');
@@ -4107,14 +4279,24 @@
       pill.className = 'sse-dot-btn ok';
       syncSSEPillTooltip();
     });
-    es.addEventListener('update', () => {
-      loadOverview(false);
-      if (state.view === 'sessions') loadSessions();
+    es.addEventListener('update', (ev) => {
+      scheduleLiveRefresh(parseSSEKind(ev?.data));
     });
     es.onerror = () => {
       pill.className = 'sse-dot-btn err';
       syncSSEPillTooltip();
     };
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        if (sseRefreshTimer) {
+          clearTimeout(sseRefreshTimer);
+          sseRefreshTimer = null;
+        }
+        return;
+      }
+      flushPendingOnVisible(false);
+    });
   }
 
   initThemeAndBridge();

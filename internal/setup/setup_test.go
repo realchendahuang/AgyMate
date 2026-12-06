@@ -170,3 +170,32 @@ func TestResolveCLIBinRejectsDesktopApp(t *testing.T) {
 		t.Fatalf("expected ResolveCLIBin to reject desktop app and fall back to %q, got %q", want, got)
 	}
 }
+
+func TestResolveHomeSandboxAndTestIsolation(t *testing.T) {
+	fakeHost := t.TempDir()
+	sandboxHome := filepath.Join(fakeHost, ".antigravity-profiles", "bloyere", "home")
+	if err := os.MkdirAll(sandboxHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", sandboxHome)
+	t.Setenv("AGYMATE_HOST_HOME", fakeHost)
+	t.Setenv("REAL_HOME", "")
+
+	got, err := resolveHome("")
+	if err != nil || got != fakeHost {
+		t.Fatalf("resolveHome(\"\") in sandbox = (%q, %v), want (%q, nil)", got, err, fakeHost)
+	}
+	override := t.TempDir()
+	gotOverride, err := resolveHome(override)
+	if err != nil || gotOverride != override {
+		t.Fatalf("resolveHome(override) = (%q, %v), want (%q, nil)", gotOverride, err, override)
+	}
+
+	isoHome := t.TempDir()
+	t.Setenv("HOME", isoHome)
+	t.Setenv("AGYMATE_HOST_HOME", fakeHost)
+	gotIso, err := resolveHome("")
+	if err != nil || gotIso != isoHome {
+		t.Fatalf("resolveHome(\"\") in isolated test = (%q, %v), want (%q, nil)", gotIso, err, isoHome)
+	}
+}

@@ -203,3 +203,52 @@ func TestHooksRejectDesktopAppExecutable(t *testing.T) {
 		t.Fatalf("expected CheckInstalled to succeed after repair, got installed=%d total=%d missing=%v", installed, total, missing)
 	}
 }
+
+func TestInstallTargetsUsesHostHomeInSandboxAndPreservesTestIsolation(t *testing.T) {
+	// 1. Inside an isolated sandbox HOME, InstallTargets must target the REAL host home + profile home without duplication.
+	fakeHost := t.TempDir()
+	profilesDir := filepath.Join(fakeHost, ".antigravity-profiles")
+	sandboxHome := filepath.Join(profilesDir, "bloyere", "home")
+	if err := os.MkdirAll(sandboxHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", sandboxHome)
+	t.Setenv("AGYMATE_HOST_HOME", fakeHost)
+	t.Setenv("REAL_HOME", "")
+
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = "~/.antigravity-profiles"
+	targets := InstallTargets(cfg)
+
+	wantHost := filepath.Join(fakeHost, ".gemini", "config", "hooks.json")
+	wantProfile := filepath.Join(sandboxHome, ".gemini", "config", "hooks.json")
+	if len(targets) != 2 || targets[0] != wantHost || targets[1] != wantProfile {
+		t.Fatalf("sandbox InstallTargets = %v, want [%s %s]", targets, wantHost, wantProfile)
+	}
+
+	// 2. Standard unit-test t.Setenv("HOME", t.TempDir()) stays isolated even if AGYMATE_HOST_HOME is set.
+	isoHome := t.TempDir()
+	t.Setenv("HOME", isoHome)
+	t.Setenv("AGYMATE_HOST_HOME", fakeHost)
+
+	isoTargets := InstallTargets(cfg)
+	wantIso := filepath.Join(isoHome, ".gemini", "config", "hooks.json")
+	if len(isoTargets) != 1 || isoTargets[0] != wantIso {
+		t.Fatalf("isolated test InstallTargets = %v, want [%s]", isoTargets, wantIso)
+	}
+}
+
+func TestTrackerIngestUsesConfiguredProfilesDir(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = "/srv/custom-profiles"
+	tr := NewTracker(func() config.Config { return cfg })
+
+	sess := tr.Ingest(EventPayload{
+		ConversationID: "cid-custom",
+		HookEventName:  "SessionStart",
+		TranscriptPath: "/srv/custom-profiles/alpha/home/.gemini/antigravity/transcript.jsonl",
+	})
+	if sess.InstanceID != "alpha" {
+		t.Fatalf("expected inferred InstanceID=alpha from custom ProfilesDir, got %q", sess.InstanceID)
+	}
+}

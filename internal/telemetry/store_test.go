@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"math"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -346,5 +348,228 @@ func TestConversationDetailSpeedCompactionAndHeatmap(t *testing.T) {
 	lastDay := hm[len(hm)-1]
 	if lastDay.Calls != 2 || lastDay.Level != 4 {
 		t.Fatalf("expected today's heatmap day to have 2 calls & level 4, got %+v", lastDay)
+	}
+}
+
+func TestStoreNonBlockingReadsDuringSlowCollectAndSingleflight(t *testing.T) {
+	tmp := t.TempDir()
+	gdir := filepath.Join(tmp, "main-gemini")
+	cid1 := "77777777-7777-7777-7777-777777777771"
+	cid2 := "77777777-7777-7777-7777-777777777772"
+	nowTS := time.Now().Unix()
+
+	db1 := filepath.Join(gdir, "conversations", cid1+".db")
+	createTestConvDB(t, db1, makeStepMetadataBlob(nowTS-60, 1000, 3000, 200, "b1"))
+	createTestSummaryDB(t, filepath.Join(gdir, "conversation_summaries.db"), cid1, "Fast Read Session", "file:///repo/app", time.Now().Format(time.RFC3339))
+
+	instList := []instances.Instance{{ID: "main", Label: "Antigravity", GeminiDirs: []string{gdir}}}
+	store := NewStore(nil)
+
+	// Warm initial snapshot and verify zero-copy pointer reuse on unchanged second call.
+	snap1 := store.Snapshot(instList)
+	snap2 := store.Snapshot(instList)
+	if snap1 == nil || snap1 != snap2 {
+		t.Fatalf("expected unchanged Snapshot calls to return identical immutable pointer")
+	}
+
+	// Add a second DB and block its parse via parseDBHook to simulate slow SQLite I/O.
+	db2 := filepath.Join(gdir, "conversations", cid2+".db")
+	createTestConvDB(t, db2, makeStepMetadataBlob(nowTS-10, 2000, 4000, 400, "b2"))
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var parseCalls atomic.Int32
+	store.parseDBHook = func(instID, dbPath string) ([]CallRecord, []ImageEvent) {
+		if parseCalls.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		return store.parseSingleDB(instID, dbPath)
+	}
+
+	// Leader goroutine starts slow collect.
+	done1 := make(chan TelemetryReport, 1)
+	go func() {
+		done1 <- store.QueryTelemetry(instList, "today", "std", "all", 0)
+	}()
+
+	<-entered
+
+	// Coalesced second QueryTelemetry joins singleflight rather than parsing DB twice.
+	done2 := make(chan TelemetryReport, 1)
+	go func() {
+		done2 <- store.QueryTelemetry(instList, "today", "std", "all", 0)
+	}()
+
+	// Concurrent LatestSnapshot, empty-query SearchConversations, and QueryConversationDetail
+	// MUST complete immediately without blocking behind slow dbCache collectMu!
+	nonBlockDone := make(chan error, 1)
+	go func() {
+		if ls := store.LatestSnapshot(); ls != snap1 {
+			nonBlockDone <- os.ErrInvalid
+			return
+		}
+		hits := store.SearchConversations(context.Background(), instList, "", "all", 20)
+		if len(hits) != 1 || hits[0].CascadeID != cid1 {
+			nonBlockDone <- os.ErrNotExist
+			return
+		}
+		nonBlockDone <- nil
+	}()
+
+	select {
+	case err := <-nonBlockDone:
+		if err != nil {
+			close(release)
+			t.Fatalf("concurrent non-blocking read failed: %v", err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		close(release)
+		t.Fatal("concurrent read blocked behind slow collect() SQLite I/O")
+	}
+
+	// Unblock slow parse and verify both singleflight callers see both DBs with only 1 parse.
+	close(release)
+	r1 := <-done1
+	r2 := <-done2
+	if r1.Summary.Calls != 2 || r2.Summary.Calls != 2 {
+		t.Fatalf("expected both coalesced reports to see 2 calls, got r1=%d r2=%d", r1.Summary.Calls, r2.Summary.Calls)
+	}
+	if got := parseCalls.Load(); got != 1 {
+		t.Fatalf("expected singleflight to invoke parseDBHook once, got %d", got)
+	}
+}
+
+func TestStoreDetailCacheHitAndInvalidation(t *testing.T) {
+	tmp := t.TempDir()
+	gdir := filepath.Join(tmp, "gemini")
+	cid := "88888888-8888-8888-8888-888888888888"
+	dbPath := filepath.Join(gdir, "conversations", cid+".db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	con, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := con.Exec(`
+		CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB, step_payload BLOB);
+		CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);
+	`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := con.Exec(`INSERT INTO gen_metadata(idx, data) VALUES(0, ?)`,
+		makeGenMetadataBlob("b0", "Gemini 4 Carbon (High)", 0, 5000, 15000, 200, 50, 150, 1, 0, 2, 0)); err != nil {
+		t.Fatal(err)
+	}
+	con.Close()
+
+	instList := []instances.Instance{{ID: "main", GeminiDirs: []string{gdir}}}
+	store := NewStore(nil)
+
+	d1 := store.QueryConversationDetail(context.Background(), instList, "main", cid, "std")
+	if len(d1.Turns) != 1 {
+		t.Fatalf("expected 1 turn, got %d", len(d1.Turns))
+	}
+	store.detailMu.RLock()
+	cachedCount := len(store.detailCache)
+	store.detailMu.RUnlock()
+	if cachedCount != 1 {
+		t.Fatalf("expected 1 cached detail entry, got %d", cachedCount)
+	}
+
+	// Second call hits detail cache.
+	d2 := store.QueryConversationDetail(context.Background(), instList, "main", cid, "std")
+	if len(d2.Turns) != 1 || d2.TotalOutput != d1.TotalOutput {
+		t.Fatalf("cached detail mismatch: %+v vs %+v", d2, d1)
+	}
+
+	// Mutate DB and bump mtime -> cache invalidates automatically.
+	con2, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := con2.Exec(`INSERT INTO gen_metadata(idx, data) VALUES(1, ?)`,
+		makeGenMetadataBlob("b1", "Gemini 4 Carbon (High)", 1, 6000, 20000, 300, 100, 200, 1, 0, 2, 0)); err != nil {
+		t.Fatal(err)
+	}
+	con2.Close()
+	future := time.Now().Add(2 * time.Second)
+	_ = os.Chtimes(dbPath, future, future)
+
+	d3 := store.QueryConversationDetail(context.Background(), instList, "main", cid, "std")
+	if len(d3.Turns) != 2 {
+		t.Fatalf("expected invalidated detail cache to return 2 turns, got %d", len(d3.Turns))
+	}
+}
+
+func TestComputeCallCostAndSavingsMatchesLegacyFormula(t *testing.T) {
+	models := []string{
+		"Claude Opus 5.5 (High)",
+		"Claude Sonnet 5.5 (Medium)",
+		"Gemini 3.8 Flash",
+		"Gemini 4 Carbon (High)",
+		"gpt-oss-120b",
+	}
+	modes := []string{"std", "promo", "nc_std", "nc_promo"}
+	for _, m := range models {
+		p := PricingForModel(m, "")
+		for _, mode := range modes {
+			cc, saved := computeCallCostAndSavings(p, 12345, 87654, 4321, 1500, 2821, mode)
+			legacyCC := ComputeCallCost(m, "", 12345, 87654, 4321, 1500, 2821, mode)
+			ncMode := "nc_std"
+			if mode == "promo" || mode == "nc_promo" {
+				ncMode = "nc_promo"
+			}
+			legacyNoCache := ComputeCallCost(m, "", 12345, 87654, 4321, 1500, 2821, ncMode)
+			legacySaved := legacyNoCache.TotalUSD - legacyCC.TotalUSD
+			if legacySaved < 0 {
+				legacySaved = 0
+			}
+			if math.Abs(cc.TotalUSD-legacyCC.TotalUSD) > 1e-12 {
+				t.Fatalf("model=%s mode=%s TotalUSD mismatch: %.12f vs %.12f", m, mode, cc.TotalUSD, legacyCC.TotalUSD)
+			}
+			if math.Abs(saved-legacySaved) > 1e-12 {
+				t.Fatalf("model=%s mode=%s savedUSD mismatch: %.12f vs %.12f", m, mode, saved, legacySaved)
+			}
+		}
+	}
+}
+
+func BenchmarkQueryTelemetryHotPath(b *testing.B) {
+	now := time.Now().Unix()
+	recs := make([]CallRecord, 2000)
+	models := []string{"Claude Opus 5.5 (High)", "Gemini 4 Carbon (High)", "Gemini 3.8 Flash", "Claude Sonnet 5.5 (Medium)"}
+	for i := range recs {
+		recs[i] = CallRecord{
+			GenIndex:    i % 20,
+			Timestamp:   now - int64((i%600)*10),
+			InstanceID:  "main",
+			CascadeID:   "11111111-1111-1111-1111-111111111111",
+			ModelName:   models[i%len(models)],
+			Input:       5000 + int64(i%1000),
+			CacheRead:   80000,
+			Output:      500,
+			Thinking:    200,
+			ResponseOut: 300,
+			TTFTMs:      900,
+			StreamMs:    2400,
+		}
+	}
+	instList := []instances.Instance{{ID: "main", Label: "Antigravity", Account: "bench@example.com"}}
+	store := NewStore(nil)
+	store.latestSumMap = map[string]summaryMeta{}
+	store.latestSnap = &Snapshot{
+		instKey:     buildInstListKey(instList),
+		sumGen:      0,
+		records:     recs,
+		summaryMeta: store.latestSumMap,
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rep := store.QueryTelemetry(instList, "today", "std", "all", 200)
+		if rep.Summary.Calls == 0 {
+			b.Fatal("unexpected empty report")
+		}
 	}
 }

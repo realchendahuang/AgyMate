@@ -71,6 +71,9 @@ func resolveHome(override string) (string, error) {
 	if strings.TrimSpace(override) != "" {
 		return filepath.Clean(override), nil
 	}
+	if home := strings.TrimSpace(config.HostHomeDir()); home != "" {
+		return home, nil
+	}
 	return os.UserHomeDir()
 }
 
@@ -284,7 +287,7 @@ func Run(ctx context.Context, opts Options) Report {
 			Summary: reason,
 		})
 	} else {
-		rStep := stepRefreshRuntime(ctx, home, rep.ListenAddr)
+		rStep := stepRefreshRuntime(ctx, home, cfg, rep.ListenAddr)
 		rep.Steps = append(rep.Steps, rStep)
 	}
 
@@ -423,18 +426,27 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 		})
 	} else {
 		var removed []string
+		var rmErrs []string
 		for _, dir := range pluginDirs {
 			if _, err := os.Stat(dir); err == nil {
 				if rerr := os.RemoveAll(dir); rerr == nil {
 					removed = append(removed, dir)
+				} else {
+					rmErrs = append(rmErrs, fmt.Sprintf("%s: %v", dir, rerr))
 				}
 			}
+		}
+		status := "ok"
+		summary := fmt.Sprintf("已移除 %d 处插件目录", len(removed))
+		if len(rmErrs) > 0 {
+			status = "warn"
+			summary = fmt.Sprintf("已移除 %d 处插件目录，%d 处失败: %s", len(removed), len(rmErrs), strings.Join(rmErrs, "; "))
 		}
 		rep.Steps = append(rep.Steps, StepResult{
 			ID:      "plugin",
 			Title:   "移除 Antigravity 原生插件",
-			Status:  "ok",
-			Summary: fmt.Sprintf("已移除 %d 处插件目录", len(removed)),
+			Status:  status,
+			Summary: summary,
 			Paths:   removed,
 		})
 	}
@@ -485,18 +497,30 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 		})
 	} else {
 		var purged []string
+		var purgeErrs []string
 		for _, dir := range []string{cfgDir, stateDir} {
 			if dir != "" && dir != home && dir != "/" && dir != "." {
+				if _, statErr := os.Stat(dir); statErr != nil && os.IsNotExist(statErr) {
+					continue
+				}
 				if err := os.RemoveAll(dir); err == nil {
 					purged = append(purged, dir)
+				} else {
+					purgeErrs = append(purgeErrs, fmt.Sprintf("%s: %v", dir, err))
 				}
 			}
+		}
+		status := "ok"
+		summary := fmt.Sprintf("已清理 %d 个数据目录", len(purged))
+		if len(purgeErrs) > 0 {
+			status = "warn"
+			summary = fmt.Sprintf("已清理 %d 个数据目录，%d 处失败: %s", len(purged), len(purgeErrs), strings.Join(purgeErrs, "; "))
 		}
 		rep.Steps = append(rep.Steps, StepResult{
 			ID:      "data",
 			Title:   "彻底清理配置与数据目录 (--purge)",
-			Status:  "ok",
-			Summary: fmt.Sprintf("已清理 %d 个数据目录", len(purged)),
+			Status:  status,
+			Summary: summary,
 			Paths:   purged,
 		})
 	}
@@ -568,12 +592,22 @@ func stepConfigMigrate(dryRun bool) (StepResult, string) {
 			}
 			if migrated {
 				out, merr := json.MarshalIndent(doc, "", "  ")
-				if merr == nil {
-					out = append(out, '\n')
-					tmp := cfgPath + ".tmp"
-					if werr := os.WriteFile(tmp, out, 0o600); werr == nil {
-						_ = os.Rename(tmp, cfgPath)
-					}
+				if merr != nil {
+					return StepResult{
+						ID:      "config",
+						Title:   "配置文件初始化与迁移",
+						Status:  "error",
+						Summary: fmt.Sprintf("序列化迁移配置失败: %v", merr),
+					}, addr
+				}
+				out = append(out, '\n')
+				if werr := writeConfigAtomic(cfgPath, out); werr != nil {
+					return StepResult{
+						ID:      "config",
+						Title:   "配置文件初始化与迁移",
+						Status:  "error",
+						Summary: fmt.Sprintf("写入迁移配置 %s 失败: %v", cfgPath, werr),
+					}, addr
 				}
 			}
 		}
@@ -720,10 +754,48 @@ func stepInstallMagpiePlugin(home string, magpieFS fs.FS, force bool, devDir str
 	}
 }
 
-func stepRefreshRuntime(ctx context.Context, home, listenAddr string) StepResult {
-	refreshedLS := refreshRunningLanguageServers(ctx, home)
+func newSetupLoopbackClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			Proxy: nil,
+		},
+		Timeout: timeout,
+	}
+}
 
-	hc := &http.Client{Timeout: 1200 * time.Millisecond}
+func writeConfigAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	f, err := os.CreateTemp(dir, ".config-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	cleanup := func() { _ = os.Remove(tmp) }
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		cleanup()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		cleanup()
+		return err
+	}
+	return nil
+}
+
+func stepRefreshRuntime(ctx context.Context, home string, cfg config.Config, listenAddr string) StepResult {
+	refreshedLS := refreshRunningLanguageServers(ctx, home, cfg)
+
+	hc := newSetupLoopbackClient(1200 * time.Millisecond)
 	ready := false
 	healthURL := "http://" + listenAddr + "/api/health"
 	for i := 0; i < 40; i++ {
@@ -741,7 +813,16 @@ func stepRefreshRuntime(ctx context.Context, home, listenAddr string) StepResult
 				}
 			}
 		}
-		time.Sleep(250 * time.Millisecond)
+		timer := time.NewTimer(250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			break
+		case <-timer.C:
+		}
+		if ctx.Err() != nil {
+			break
+		}
 	}
 
 	if !ready {
@@ -755,7 +836,7 @@ func stepRefreshRuntime(ctx context.Context, home, listenAddr string) StepResult
 
 	syncOK := false
 	tok := config.LoadHubToken()
-	syncClient := &http.Client{Timeout: 5 * time.Second}
+	syncClient := newSetupLoopbackClient(5 * time.Second)
 	for _, ep := range []string{"/api/cdp/sync", "/api/cdp/inject-now"} {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+listenAddr+ep, bytes.NewReader([]byte("{}")))
 		if err != nil {
@@ -790,8 +871,8 @@ func stepRefreshRuntime(ctx context.Context, home, listenAddr string) StepResult
 	}
 }
 
-func refreshRunningLanguageServers(ctx context.Context, home string) int {
-	hc := &http.Client{Timeout: 3 * time.Second}
+func refreshRunningLanguageServers(ctx context.Context, home string, cfg config.Config) int {
+	hc := newSetupLoopbackClient(3 * time.Second)
 	seen := make(map[string]bool)
 	count := 0
 
@@ -826,6 +907,12 @@ func refreshRunningLanguageServers(ctx context.Context, home string) int {
 		filepath.Join(home, ".gemini", "antigravity", "daemon", "hub_*.json"),
 		filepath.Join(home, ".gemini", "antigravity-ide", "daemon", "hub_*.json"),
 		filepath.Join(home, ".antigravity-profiles", "*", "home", ".gemini", "antigravity", "daemon", "hub_*.json"),
+	}
+	if customProfiles := strings.TrimSpace(config.ExpandPath(cfg.Paths.ProfilesDir)); customProfiles != "" {
+		customPat := filepath.Join(customProfiles, "*", "home", ".gemini", "antigravity", "daemon", "hub_*.json")
+		if customPat != patterns[2] {
+			patterns = append(patterns, customPat)
+		}
 	}
 	for _, pat := range patterns {
 		matches, _ := filepath.Glob(pat)
@@ -905,13 +992,24 @@ func extractPluginTree(srcFS fs.FS, dst, binPath string, isAntigravityPlugin boo
 		return walkErr
 	}
 
-	if err := os.RemoveAll(dst); err != nil {
+	// Atomic swap with rollback so an interrupted rename never leaves dst missing.
+	var backup string
+	if _, statErr := os.Stat(dst); statErr == nil {
+		backup = fmt.Sprintf("%s.bak-%d", dst, time.Now().UnixNano())
+		if err := os.Rename(dst, backup); err != nil {
+			cleanup()
+			return err
+		}
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		if backup != "" {
+			_ = os.Rename(backup, dst)
+		}
 		cleanup()
 		return err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
-		cleanup()
-		return err
+	if backup != "" {
+		_ = os.RemoveAll(backup)
 	}
 	return nil
 }

@@ -2,9 +2,12 @@ package gui
 
 import (
 	"bytes"
+	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/realchendahuang/AgyMate/internal/config"
@@ -94,5 +97,232 @@ func TestFormatTraySummary(t *testing.T) {
 	}
 	if tip != "AgyMate · "+want {
 		t.Fatalf("tip = %q", tip)
+	}
+}
+
+func TestValidateDesktopViewAndExecJSInjectionDefense(t *testing.T) {
+	validViews := []string{"overview", "telemetry", "sessions", "doctor", "storage", "settings"}
+	for _, v := range validViews {
+		got, ok := ValidateDesktopView("  " + strings.ToUpper(v) + " ")
+		if !ok || got != v {
+			t.Fatalf("ValidateDesktopView(%q) = (%q, %v), want (%q, true)", v, got, ok, v)
+		}
+		js, hasJS := buildShowMainJS(v)
+		if !hasJS || !strings.Contains(js, `"`+v+`"`) {
+			t.Fatalf("buildShowMainJS(%q) = (%q, %v)", v, js, hasJS)
+		}
+	}
+
+	if got, ok := ValidateDesktopView("   "); !ok || got != "" {
+		t.Fatalf("empty view should be valid without switching tab, got (%q, %v)", got, ok)
+	}
+	if js, ok := buildShowMainJS(""); ok || js != "" {
+		t.Fatalf("empty view should not emit JS, got (%q, %v)", js, ok)
+	}
+
+	malicious := []string{
+		`overview');alert(1);//`,
+		`overview"]')?.click();alert(1);//`,
+		"telemetry\nwindow.location='http://evil'",
+		`<script>alert(1)</script>`,
+		`../settings`,
+		`unknown-view`,
+	}
+
+	var invoked bool
+	backend := &hubBackend{
+		addr:      "127.0.0.1:3778",
+		baseURL:   "http://127.0.0.1:3778",
+		authToken: "tok",
+		embedded:  true,
+	}
+	hdl := newDesktopAssetHandler(backend, desktopActions{
+		openMain: func(string) { invoked = true },
+	})
+
+	for _, bad := range malicious {
+		if got, ok := ValidateDesktopView(bad); ok || got != "" {
+			t.Fatalf("ValidateDesktopView(%q) unexpectedly accepted: %q", bad, got)
+		}
+		if js, ok := buildShowMainJS(bad); ok || js != "" {
+			t.Fatalf("buildShowMainJS(%q) unexpectedly emitted JS: %q", bad, js)
+		}
+		body := `{"view":` + `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`).Replace(bad) + `"}`
+		req := httptest.NewRequest(http.MethodPost, "/_desktop/open-main", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		hdl.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST /_desktop/open-main with %q returned %d, want 400", bad, rec.Code)
+		}
+		if invoked {
+			t.Fatalf("openMain callback must not be invoked for invalid view %q", bad)
+		}
+	}
+}
+
+func TestDesktopBridgeOpenURLValidation(t *testing.T) {
+	var opened []string
+	backend := &hubBackend{
+		addr:      "127.0.0.1:3778",
+		baseURL:   "http://127.0.0.1:3778",
+		authToken: "tok",
+		embedded:  true,
+	}
+	hdl := newDesktopAssetHandler(backend, desktopActions{
+		openURL: func(u string) { opened = append(opened, u) },
+	})
+
+	reqOK := httptest.NewRequest(http.MethodPost, "/_desktop/open-url", strings.NewReader(`{"url":"https://github.com/realchendahuang/AgyMate"}`))
+	recOK := httptest.NewRecorder()
+	hdl.ServeHTTP(recOK, reqOK)
+	if recOK.Code != http.StatusOK || len(opened) != 1 || opened[0] != "https://github.com/realchendahuang/AgyMate" {
+		t.Fatalf("valid open-url failed: code=%d opened=%v", recOK.Code, opened)
+	}
+
+	for _, bad := range []string{
+		`{"url":"javascript:alert(1)"}`,
+		`{"url":"file:///etc/passwd"}`,
+		`{"url":"http://"}`,
+		`{"url":"https://example.com/\nfoo"}`,
+		`{"url":""}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/_desktop/open-url", strings.NewReader(bad))
+		rec := httptest.NewRecorder()
+		hdl.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST /_desktop/open-url with %s returned %d, want 400", bad, rec.Code)
+		}
+	}
+	if len(opened) != 1 {
+		t.Fatalf("invalid URLs must not trigger openURL callback, got %v", opened)
+	}
+}
+
+func TestAttachedProxyRefreshesTokenOn401AndRetries(t *testing.T) {
+	var activeHubToken atomic.Value
+	activeHubToken.Store("tok-v1")
+
+	var upstreamHits atomic.Int32
+	mockHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits.Add(1)
+		wantTok := activeHubToken.Load().(string)
+		if r.Header.Get("X-AgyMate-Token") != wantTok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true,"echo":` + string(raw) + `}`))
+	}))
+	defer mockHub.Close()
+
+	addr := strings.TrimPrefix(mockHub.URL, "http://")
+	backend, err := newAttachedHubBackend(addr, mockHub.URL, func() string {
+		return activeHubToken.Load().(string)
+	})
+	if err != nil {
+		t.Fatalf("newAttachedHubBackend: %v", err)
+	}
+	hdl := newDesktopAssetHandler(backend, desktopActions{})
+
+	// Simulate Hub restart rotating hub.token from tok-v1 -> tok-v2 while desktop WKWebView
+	// still sends the stale tok-v1 header captured when index.html originally loaded.
+	activeHubToken.Store("tok-v2")
+
+	req1 := httptest.NewRequest(http.MethodPost, "/api/cdp/sync", strings.NewReader(`{"force":true}`))
+	req1.Header.Set("Content-Type", "application/json")
+	req1.Header.Set("X-AgyMate-Token", "tok-v1")
+	rec1 := httptest.NewRecorder()
+	hdl.ServeHTTP(rec1, req1)
+
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("expected transparent 401 retry -> 200, got %d: %s", rec1.Code, rec1.Body.String())
+	}
+	if !strings.Contains(rec1.Body.String(), `"force":true`) {
+		t.Fatalf("retried request body was lost or corrupted: %s", rec1.Body.String())
+	}
+	if got := upstreamHits.Load(); got != 2 {
+		t.Fatalf("expected 2 upstream hits (401 + retry), got %d", got)
+	}
+
+	// Second request (still carrying stale WKWebView header tok-v1) must now succeed on first try.
+	upstreamHits.Store(0)
+	req2 := httptest.NewRequest(http.MethodPost, "/api/cdp/sync", strings.NewReader(`{"second":true}`))
+	req2.Header.Set("Content-Type", "application/json")
+	req2.Header.Set("X-AgyMate-Token", "tok-v1")
+	rec2 := httptest.NewRecorder()
+	hdl.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK || upstreamHits.Load() != 1 {
+		t.Fatalf("expected cached rotated token to succeed in 1 hit, got code=%d hits=%d", rec2.Code, upstreamHits.Load())
+	}
+
+	// Reloaded index.html must inject the fresh tok-v2 meta tag.
+	reqIdx := httptest.NewRequest(http.MethodGet, "/", nil)
+	recIdx := httptest.NewRecorder()
+	hdl.ServeHTTP(recIdx, reqIdx)
+	if !strings.Contains(recIdx.Body.String(), `name="agymate-token" content="tok-v2"`) {
+		t.Fatalf("expected refreshed index.html to contain tok-v2")
+	}
+}
+
+func TestDoAuthenticatedRequestRetriesOn401(t *testing.T) {
+	var diskToken atomic.Value
+	diskToken.Store("old-token")
+
+	var hits atomic.Int32
+	mockHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.Header.Get("X-AgyMate-Token") != "rotated-token" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer mockHub.Close()
+
+	addr := strings.TrimPrefix(mockHub.URL, "http://")
+	backend, err := newAttachedHubBackend(addr, mockHub.URL, func() string {
+		return diskToken.Load().(string)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	diskToken.Store("rotated-token")
+
+	resp, err := backend.doAuthenticatedRequest(context.Background(), http.MethodPost, "/api/cdp/sync", []byte(`{}`))
+	if err != nil {
+		t.Fatalf("doAuthenticatedRequest error: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || hits.Load() != 2 {
+		t.Fatalf("got status=%d hits=%d, want 200 in 2 hits", resp.StatusCode, hits.Load())
+	}
+}
+
+func TestAttachedProxyErrorHandlerReturnsJSON503(t *testing.T) {
+	// Point at a closed local port to trigger ReverseProxy.ErrorHandler.
+	ts := httptest.NewServer(http.NewServeMux())
+	deadURL := ts.URL
+	ts.Close()
+
+	addr := strings.TrimPrefix(deadURL, "http://")
+	backend, err := newAttachedHubBackend(addr, deadURL, func() string { return "tok" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	hdl := newDesktopAssetHandler(backend, desktopActions{})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+	rec := httptest.NewRecorder()
+	hdl.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when hub unreachable, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Header().Get("Content-Type"), "application/json") || !strings.Contains(rec.Body.String(), `"ok":false`) {
+		t.Fatalf("expected JSON error payload, got ct=%q body=%q", rec.Header().Get("Content-Type"), rec.Body.String())
 	}
 }

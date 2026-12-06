@@ -63,11 +63,13 @@ type pendingOAuthFlow struct {
 	CreatedAt    time.Time
 }
 
+var defaultColabHTTPClient = &http.Client{Timeout: 12 * time.Second}
+
 func (c *Collector) getHTTPClient() *http.Client {
 	if c.httpClient != nil {
 		return c.httpClient
 	}
-	return &http.Client{Timeout: 12 * time.Second}
+	return defaultColabHTTPClient
 }
 
 func (c *Collector) getAuthURL() string {
@@ -160,6 +162,23 @@ func (c *Collector) StartOAuthFlow(listenAddr, loginHint string) (authURL, state
 		if now.Sub(v.CreatedAt) > oauthFlowTTL {
 			delete(c.pendingFlows, k)
 		}
+	}
+	const maxPendingOAuthFlows = 64
+	for len(c.pendingFlows) >= maxPendingOAuthFlows {
+		var oldestKey string
+		var oldestTime time.Time
+		first := true
+		for k, v := range c.pendingFlows {
+			if first || v.CreatedAt.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = v.CreatedAt
+				first = false
+			}
+		}
+		if oldestKey == "" {
+			break
+		}
+		delete(c.pendingFlows, oldestKey)
 	}
 	c.pendingFlows[state] = pendingOAuthFlow{
 		CodeVerifier: verifier,
@@ -418,7 +437,10 @@ func (c *Collector) resolveUserEmail(ctx context.Context, accessToken, idToken s
 	if err == nil {
 		req.Header.Set("Authorization", "Bearer "+accessToken)
 		if resp, rerr := c.getHTTPClient().Do(req); rerr == nil {
-			defer resp.Body.Close()
+			defer func() {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+				_ = resp.Body.Close()
+			}()
 			if resp.StatusCode < 300 {
 				var info struct {
 					Email string `json:"email"`

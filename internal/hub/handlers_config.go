@@ -177,23 +177,38 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 
 	cdpWasEnabled := cur.CDP.Enabled
 	go func() {
-		bgCtx := context.Background()
+		bgCtx := s.backgroundCtx()
+		if bgCtx.Err() != nil {
+			return
+		}
 		if next.CDP.Enabled {
 			// Push immediate forced CDP sync first so position/currency/HUD toggle reflects without waiting on RPC/Colab poll.
-			s.SyncCDPOnce(bgCtx, true)
+			sctx, cancel := context.WithTimeout(bgCtx, 10*time.Second)
+			s.SyncCDPOnce(sctx, true)
+			cancel()
 		} else if cdpWasEnabled {
 			// User disabled CDP entirely: tear down any existing window HUDs cleanly.
+			sctx, cancel := context.WithTimeout(bgCtx, 10*time.Second)
+			s.cdpSyncMu.Lock()
 			instList := s.cachedInstancesOrDiscover(next)
 			teardownCfg := next
 			teardownCfg.CDP.Enabled = true
 			teardownCfg.CDP.ZhInject = false
 			teardownCfg.CDP.WindowHUD = false
-			s.cdpWatcher.SyncAll(bgCtx, instList, teardownCfg, nil, true)
-			s.broadcast("cdp")
+			res := s.cdpWatcher.SyncAllDetailed(sctx, instList, teardownCfg, nil, true)
+			s.cdpSyncMu.Unlock()
+			cancel()
+			if res.TargetsChanged || res.HUDPushed {
+				s.broadcast("cdp")
+			}
 		}
-		s.PollOnceWithForce(bgCtx, true)
-		if next.CDP.Enabled {
-			s.SyncCDPOnce(bgCtx, true)
+		pctx, pcancel := context.WithTimeout(bgCtx, 20*time.Second)
+		s.PollOnceWithForce(pctx, true)
+		pcancel()
+		if next.CDP.Enabled && bgCtx.Err() == nil {
+			sctx, scancel := context.WithTimeout(bgCtx, 10*time.Second)
+			s.SyncCDPOnce(sctx, false)
+			scancel()
 		}
 	}()
 	writeJSON(w, http.StatusOK, next.MaskedCopy())

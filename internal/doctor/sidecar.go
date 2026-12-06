@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -151,6 +153,7 @@ func EnsureSidecarForProfiles(cfg config.Config, cliBin string) ([]string, error
 	}
 	paths = append(paths, mainPath)
 
+	var errs []error
 	for _, inst := range instances.DiscoverAll(cfg) {
 		if inst.Kind != instances.KindProfile || strings.TrimSpace(inst.ProfileDir) == "" {
 			continue
@@ -161,9 +164,11 @@ func EnsureSidecarForProfiles(cfg config.Config, cliBin string) ([]string, error
 		}
 		if p, pErr := EnsureSidecarIn(profHome, cliBin); pErr == nil {
 			paths = append(paths, p)
+		} else {
+			errs = append(errs, fmt.Errorf("profile %s: %w", inst.ID, pErr))
 		}
 	}
-	return paths, nil
+	return paths, errors.Join(errs...)
 }
 
 // RemoveSidecarForProfiles removes AgyMate's Sidecar registration from the primary home directory
@@ -235,12 +240,28 @@ func EnsureSidecarIn(homeDir, cliBin string) (string, error) {
 		return "", err
 	}
 	raw = append(raw, '\n')
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+	f, err := os.CreateTemp(filepath.Dir(p), ".sidecar-*.tmp")
+	if err != nil {
+		return "", err
+	}
+	tmp := f.Name()
+	cleanup := func() { _ = os.Remove(tmp) }
+	if err := f.Chmod(0o644); err != nil {
+		_ = f.Close()
+		cleanup()
+		return "", err
+	}
+	if _, err := f.Write(raw); err != nil {
+		_ = f.Close()
+		cleanup()
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		cleanup()
 		return "", err
 	}
 	if err := os.Rename(tmp, p); err != nil {
-		_ = os.Remove(tmp)
+		cleanup()
 		return "", err
 	}
 	return p, nil
@@ -290,9 +311,25 @@ func RunSidecarProxy(ctx context.Context, hubListenAddr string) error {
 	}
 
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.FlushInterval = -1 // immediate flush for SSE /api/events
+	proxy.Transport = &sidecarTokenTransport{
+		base: &http.Transport{
+			Proxy: nil, // local loopback Hub must never route through system HTTP proxy
+			DialContext: (&net.Dialer{
+				Timeout:   2 * time.Second,
+				KeepAlive: 30 * time.Second,
+			}).DialContext,
+			MaxIdleConns:          16,
+			MaxIdleConnsPerHost:   16,
+			IdleConnTimeout:       30 * time.Second,
+			ExpectContinueTimeout: 1 * time.Second,
+		},
+	}
 	origDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
 		origDirector(req)
+		req.Host = target.Host
+		req.Header.Del("Origin")
 		// Strip sidecar token parameter before forwarding to the local Hub.
 		if req.URL != nil {
 			q := req.URL.Query()
@@ -303,7 +340,7 @@ func RunSidecarProxy(ctx context.Context, hubListenAddr string) error {
 			req.URL.RawQuery = q.Encode()
 		}
 		if authed, _ := req.Context().Value(sidecarAuthedKey).(bool); authed && req.Header.Get("X-AgyMate-Token") == "" {
-			if tok := config.LoadHubToken(); tok != "" {
+			if tok := strings.TrimSpace(config.LoadHubToken()); tok != "" {
 				req.Header.Set("X-AgyMate-Token", tok)
 			}
 		}
@@ -376,6 +413,91 @@ func RunSidecarProxy(ctx context.Context, hubListenAddr string) error {
 	case err := <-errCh:
 		return err
 	}
+}
+
+const maxSidecarRetryBodyBytes = 2 << 20
+
+type sidecarTokenTransport struct {
+	base http.RoundTripper
+}
+
+type sidecarMultiReadCloser struct {
+	io.Reader
+	io.Closer
+}
+
+func (t *sidecarTokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	authed, _ := req.Context().Value(sidecarAuthedKey).(bool)
+	if !authed || (req.URL != nil && req.URL.Path == "/api/events") {
+		return base.RoundTrip(req)
+	}
+
+	var (
+		bodyBytes    []byte
+		hasBuffered  bool
+		canRetryBody = true
+		restoreBody  io.ReadCloser
+	)
+	if req.Method != http.MethodGet && req.Method != http.MethodHead && req.Body != nil && req.Body != http.NoBody {
+		if req.ContentLength > maxSidecarRetryBodyBytes {
+			canRetryBody = false
+		} else {
+			buf, err := io.ReadAll(io.LimitReader(req.Body, maxSidecarRetryBodyBytes+1))
+			if err != nil {
+				_ = req.Body.Close()
+				return nil, err
+			}
+			if int64(len(buf)) <= maxSidecarRetryBodyBytes {
+				_ = req.Body.Close()
+				bodyBytes = buf
+				hasBuffered = true
+			} else {
+				canRetryBody = false
+				restoreBody = &sidecarMultiReadCloser{
+					Reader: io.MultiReader(bytes.NewReader(buf), req.Body),
+					Closer: req.Body,
+				}
+			}
+		}
+	}
+
+	buildAttempt := func(overrideTok string) *http.Request {
+		cloned := req.Clone(req.Context())
+		if hasBuffered {
+			if len(bodyBytes) == 0 {
+				cloned.Body = http.NoBody
+				cloned.ContentLength = 0
+			} else {
+				cloned.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+				cloned.ContentLength = int64(len(bodyBytes))
+			}
+			cloned.TransferEncoding = nil
+		} else if restoreBody != nil {
+			cloned.Body = restoreBody
+		}
+		if overrideTok != "" {
+			cloned.Header.Set("X-AgyMate-Token", overrideTok)
+		}
+		return cloned
+	}
+
+	sentTok := strings.TrimSpace(req.Header.Get("X-AgyMate-Token"))
+	resp, err := base.RoundTrip(buildAttempt(""))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode == http.StatusUnauthorized && canRetryBody {
+		if freshTok := strings.TrimSpace(config.LoadHubToken()); freshTok != "" && freshTok != sentTok {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			_ = resp.Body.Close()
+			return base.RoundTrip(buildAttempt(freshTok))
+		}
+	}
+	return resp, nil
 }
 
 func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
@@ -682,7 +804,12 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
       }
 
       retryBtn.addEventListener('click', function() { probe(true); });
-      setInterval(function() { probe(false); }, 2500);
+      document.addEventListener('visibilitychange', function() {
+        if (!document.hidden) probe(false);
+      });
+      setInterval(function() {
+        if (!document.hidden) probe(false);
+      }, 2500);
     })();
   </script>
 </body>

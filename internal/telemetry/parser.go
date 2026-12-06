@@ -59,8 +59,13 @@ type ModelPricing struct {
 // PricingForModel returns promo and standard rates per 1M tokens.
 // Custom rules in ~/.config/agymate/pricing.json take precedence when present.
 func PricingForModel(modelName, modelID string) ModelPricing {
+	_, rules := loadActivePricingOverrides()
+	return pricingForModelWithRules(modelName, modelID, rules)
+}
+
+func pricingForModelWithRules(modelName, modelID string, rules []compiledPricingRule) ModelPricing {
 	low := strings.ToLower(modelName + " " + modelID)
-	if custom, ok := lookupPricingOverride(low); ok {
+	if custom, ok := matchPricingOverride(low, rules); ok {
 		return custom
 	}
 	switch {
@@ -89,18 +94,24 @@ type CostComponents struct {
 
 // ComputeCallCost calculates USD cost under mode: "promo", "std", "nc_promo", "nc_std".
 func ComputeCallCost(modelName, modelID string, inp, cache, out, think, resp int64, mode string) CostComponents {
-	p := PricingForModel(modelName, modelID)
-	var rIn, rCache, rOut float64
+	return computeCallCostWithPricing(PricingForModel(modelName, modelID), inp, cache, out, think, resp, mode)
+}
+
+func ratesForMode(p ModelPricing, mode string) (rIn, rCache, rOut float64) {
 	switch mode {
 	case "promo":
-		rIn, rCache, rOut = p.PromoIn, p.PromoCache, p.PromoOut
+		return p.PromoIn, p.PromoCache, p.PromoOut
 	case "nc_promo":
-		rIn, rCache, rOut = p.PromoIn, p.PromoIn, p.PromoOut
+		return p.PromoIn, p.PromoIn, p.PromoOut
 	case "nc_std":
-		rIn, rCache, rOut = p.StdIn, p.StdIn, p.StdOut
+		return p.StdIn, p.StdIn, p.StdOut
 	default: // "std"
-		rIn, rCache, rOut = p.StdIn, p.StdCache, p.StdOut
+		return p.StdIn, p.StdCache, p.StdOut
 	}
+}
+
+func computeCallCostWithPricing(p ModelPricing, inp, cache, out, think, resp int64, mode string) CostComponents {
+	rIn, rCache, rOut := ratesForMode(p, mode)
 
 	cIn := float64(inp) * rIn / 1_000_000.0
 	cCache := float64(cache) * rCache / 1_000_000.0
@@ -125,6 +136,21 @@ func ComputeCallCost(modelName, modelID string, inp, cache, out, think, resp int
 		ThinkingUSD: cThink,
 		TotalUSD:    cIn + cCache + cResp + cThink,
 	}
+}
+
+// computeCallCostAndSavings calculates both the call's CostComponents and the USD saved
+// by prompt caching in a single pass, eliminating redundant ComputeCallCost invocations.
+func computeCallCostAndSavings(p ModelPricing, inp, cache, out, think, resp int64, mode string) (CostComponents, float64) {
+	cc := computeCallCostWithPricing(p, inp, cache, out, think, resp, mode)
+	if cache <= 0 || mode == "nc_std" || mode == "nc_promo" {
+		return cc, 0
+	}
+	rIn, rCache, _ := ratesForMode(p, mode)
+	saved := float64(cache) * (rIn - rCache) / 1_000_000.0
+	if saved < 0 {
+		saved = 0
+	}
+	return cc, saved
 }
 
 // CallRecord represents one parsed LLM call from conversations/*.db.
@@ -272,6 +298,11 @@ func (d protoDict) firstString(fn uint64) string {
 }
 
 func resolveModelName(me uint64, mid, mn string, labelFn func(string) string) string {
+	enums, _ := loadActivePricingOverrides()
+	return resolveModelNameWithEnums(me, mid, mn, labelFn, enums)
+}
+
+func resolveModelNameWithEnums(me uint64, mid, mn string, labelFn func(string) string, enums map[uint64]string) string {
 	if mn != "" {
 		return mn
 	}
@@ -287,8 +318,10 @@ func resolveModelName(me uint64, mid, mn string, labelFn func(string) string) st
 			}
 		}
 	}
-	if n, ok := lookupEnumOverride(me); ok {
-		return n
+	if len(enums) > 0 {
+		if n, ok := enums[me]; ok {
+			return n
+		}
 	}
 	if n, ok := ModelEnumNames[me]; ok {
 		return n

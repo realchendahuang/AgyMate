@@ -127,7 +127,7 @@ func (c *Client) SendWebhook(ctx context.Context, webhookURL, format, secret, ti
 		req.Header.Set("X-AgyMate-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.client().Do(req)
 	if err != nil {
 		return err
 	}

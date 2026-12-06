@@ -105,7 +105,9 @@ type Server struct {
 	startedAt      int64
 
 	pollMu       sync.Mutex
+	cdpSyncMu    sync.Mutex
 	mu           sync.RWMutex
+	runCtx       context.Context
 	bootDone     chan struct{}
 	instList     []instances.Instance
 	snapshots    map[string]rpc.InstanceSnapshot
@@ -116,6 +118,8 @@ type Server struct {
 	lastPollMs   float64
 	lastStateSav int64
 	lastDocCheck int64
+
+	alertSem chan struct{}
 
 	sseMu sync.Mutex
 	subs  map[chan string]struct{}
@@ -145,8 +149,10 @@ func NewServer(cfg config.Config, frontendFS fs.FS) *Server {
 		frontendFS:     frontendFS,
 		authToken:      authTok,
 		startedAt:      time.Now().Unix(),
+		runCtx:         context.Background(),
 		snapshots:      make(map[string]rpc.InstanceSnapshot),
 		instToday:      make(map[string]telemetry.InstAggregate),
+		alertSem:       make(chan struct{}, 8),
 		subs:           make(map[chan string]struct{}),
 	}
 	s.tracker = hooks.NewTracker(s.Config)
@@ -175,8 +181,12 @@ func (s *Server) SetConfig(cfg config.Config) {
 
 // Start runs the initial poll and background telemetry + CDP loops until ctx is canceled.
 func (s *Server) Start(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	bootCh := make(chan struct{})
 	s.mu.Lock()
+	s.runCtx = ctx
 	s.bootDone = bootCh
 	s.mu.Unlock()
 
@@ -539,12 +549,32 @@ func (s *Server) broadcast(kind string) {
 	s.sseMu.Unlock()
 }
 
+func (s *Server) backgroundCtx() context.Context {
+	s.mu.RLock()
+	ctx := s.runCtx
+	s.mu.RUnlock()
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
 func (s *Server) sendAlertAsync(cfg config.Config, title, msg string) {
-	go func(c config.Config, t, m string) {
-		tctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-		defer cancel()
-		_ = s.notifier.Dispatch(tctx, c, t, m)
-	}(cfg, title, msg)
+	parent := s.backgroundCtx()
+	if parent.Err() != nil {
+		return
+	}
+	select {
+	case s.alertSem <- struct{}{}:
+		go func(c config.Config, t, m string) {
+			defer func() { <-s.alertSem }()
+			tctx, cancel := context.WithTimeout(parent, 6*time.Second)
+			defer cancel()
+			_ = s.notifier.Dispatch(tctx, c, t, m)
+		}(cfg, title, msg)
+	default:
+		// Alert dispatch queue saturated; drop overflow to prevent unbounded goroutine growth.
+	}
 }
 
 func firstNonEmpty(vals ...string) string {

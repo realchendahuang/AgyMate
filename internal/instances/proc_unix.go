@@ -3,6 +3,7 @@
 package instances
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os/exec"
@@ -14,10 +15,14 @@ import (
 
 func listProcesses() []procEntry {
 	// POSIX "-eo pid=,ppid=,args=" works consistently across macOS and Linux.
-	out, err := exec.Command("ps", "-eo", "pid=,ppid=,args=").Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ps", "-eo", "pid=,ppid=,args=").Output()
 	if err != nil {
 		// Fallback for older BSD/minimal environments.
-		out, err = exec.Command("ps", "-axo", "pid=,ppid=,command=").Output()
+		fctx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer fcancel()
+		out, err = exec.CommandContext(fctx, "ps", "-axo", "pid=,ppid=,command=").Output()
 		if err != nil {
 			return nil
 		}

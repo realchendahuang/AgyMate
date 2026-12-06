@@ -1538,8 +1538,12 @@
   let domObserver = null;
   let resizeObserver = null;
   let themeObserver = null;
+  let observedTitlebarEl = null;
+  let observedBodyEl = null;
   let relayoutRAF = 0;
+  let themeRAF = 0;
   let domRelayoutTimer = null;
+  let sidecarTimer = null;
 
   let latestData = null;
   let convCache = new Map(); // cascadeId -> { detail, context, fetchedAt }
@@ -1580,9 +1584,11 @@
     return { host, shadow };
   }
 
-  function applyThemeToAllHosts() {
+  function applyThemeToAllHosts(forceSync) {
     const next = detectHostTheme();
+    const changed = next !== currentTheme;
     currentTheme = next;
+    if (!changed && !forceSync) return;
     const composerHosts = typeof document.querySelectorAll === 'function'
       ? Array.from(document.querySelectorAll(`[${COMPOSER_ATTR}]`))
       : [];
@@ -1596,6 +1602,14 @@
     }
   }
 
+  function scheduleThemeSync() {
+    if (themeRAF) return;
+    themeRAF = requestAnimationFrame(() => {
+      themeRAF = 0;
+      applyThemeToAllHosts(false);
+    });
+  }
+
   // ---- Overlay Portal (Tooltip + 4-Tab Popover) ----
   function ensureOverlay() {
     let ov = document.getElementById(OVERLAY_ID);
@@ -1604,6 +1618,8 @@
 
     const { host, shadow } = createShadowHost('div', OVERLAY_ID, OVERLAY_CSS);
     host.dataset.v = '7';
+    host.setAttribute('translate', 'no');
+    host.classList.add('notranslate');
     const wrap = document.createElement('div');
     wrap.innerHTML = `
       <div class="tip" id="tip" role="tooltip">
@@ -1853,7 +1869,11 @@
           const toggleAux = document.querySelector('[data-testid="toggle-aux-sidebar"]');
           if (toggleAux) {
             toggleAux.click();
-            setTimeout(() => { document.querySelector('[data-tab-id*="agymate"]')?.click(); }, 180);
+            if (sidecarTimer) clearTimeout(sidecarTimer);
+            sidecarTimer = setTimeout(() => {
+              sidecarTimer = null;
+              document.querySelector('[data-tab-id*="agymate"]')?.click();
+            }, 180);
             return;
           }
         }
@@ -2623,14 +2643,20 @@
         host.style.right = '';
         host.style.bottom = '';
         updateTopbarResponsiveLayout(host, loc.titlebar, loc.container);
-        if (resizeObserver) {
+        if (resizeObserver && observedTitlebarEl !== loc.titlebar) {
           try {
             resizeObserver.disconnect();
             resizeObserver.observe(loc.titlebar);
+            observedTitlebarEl = loc.titlebar;
           } catch {}
         }
         return;
       } catch {}
+    }
+
+    if (resizeObserver && observedTitlebarEl) {
+      try { resizeObserver.disconnect(); } catch {}
+      observedTitlebarEl = null;
     }
 
     // Graceful fallback when header titlebar is absent (home/minimal view)
@@ -2669,16 +2695,25 @@
     if (typeof document.querySelectorAll !== 'function') return;
     const footers = Array.from(document.querySelectorAll('.agy-composer-footer, [class*="agy-composer-footer"]'));
     const activeSet = new Set();
+    const urlCid = getUrlCascadeId();
+    let onHomeEmptyScreenChecked = false;
+    let onHomeEmptyScreen = false;
+    const checkHomeEmptyScreen = () => {
+      if (urlCid) return false;
+      if (!onHomeEmptyScreenChecked) {
+        onHomeEmptyScreenChecked = true;
+        const hasRenderedTurns = typeof document.querySelector === 'function'
+          && Boolean(document.querySelector('[data-testid="user-input-step"], [data-testid="turn-cards-container"] [data-testid*="step"], [data-testid="turn-cards-container"] [data-testid*="turn"]'));
+        onHomeEmptyScreen = !hasRenderedTurns;
+      }
+      return onHomeEmptyScreen;
+    };
 
     for (const footer of footers) {
       const leftSlot = footer.querySelector(':scope > div.flex.min-w-0.flex-1') || footer.firstElementChild;
       if (!leftSlot) continue;
 
       let cid = resolveComposerPaneCascadeId(footer);
-      const urlCid = getUrlCascadeId();
-      const hasRenderedTurns = typeof document.querySelector === 'function'
-        && Boolean(document.querySelector('[data-testid="user-input-step"], [data-testid="turn-cards-container"] [data-testid*="step"], [data-testid="turn-cards-container"] [data-testid*="turn"]'));
-      const onHomeEmptyScreen = !urlCid && !hasRenderedTurns;
       let ctx = null;
       if (cid && cid !== '__draft__') {
         ctx = data.cascadeContexts?.[cid] || (cid === data.activeCascadeId ? {
@@ -2692,7 +2727,7 @@
           lastTtftMs: data.lastTtftMs,
           cacheHitRate: data.cacheHitRate,
         } : null);
-      } else if (!cid && !onHomeEmptyScreen && data.contextMax > 0) {
+      } else if (!cid && !checkHomeEmptyScreen() && data.contextMax > 0) {
         // Fallback when React Fiber cascadeId is unavailable inside an active conversation pane
         if (footers.length === 1) {
           cid = data.activeCascadeId || '';
@@ -2890,7 +2925,7 @@
     if (relayoutRAF) return;
     relayoutRAF = requestAnimationFrame(() => {
       relayoutRAF = 0;
-      applyThemeToAllHosts();
+      applyThemeToAllHosts(false);
       if (!latestData) return;
       const host = document.getElementById(HOST_ID);
       if (host) {
@@ -2905,8 +2940,20 @@
     });
   }
 
+  function ensureDomObserverAttached() {
+    if (!domObserver || !document.body || observedBodyEl === document.body) return;
+    try {
+      domObserver.disconnect();
+      domObserver.observe(document.body, { childList: true, subtree: true });
+      observedBodyEl = document.body;
+    } catch {}
+  }
+
   function ensureGlobalListeners() {
-    if (abortCtrl) return;
+    if (abortCtrl) {
+      ensureDomObserverAttached();
+      return;
+    }
     abortCtrl = new AbortController();
     const sig = abortCtrl.signal;
 
@@ -2914,15 +2961,16 @@
       resizeObserver = new ResizeObserver(() => scheduleRelayout());
     }
     if (typeof MutationObserver !== 'undefined') {
-      themeObserver = new MutationObserver(() => applyThemeToAllHosts());
+      themeObserver = new MutationObserver(() => scheduleThemeSync());
       themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });
 
       let lastDomRelayoutAt = 0;
       domObserver = new MutationObserver(() => {
+        // Strict O(1) guard BEFORE any heavy querySelector / findTitlebarAndToolbar():
+        // streaming LLM output fires dozens of childList mutations per second, so all
+        // titlebar/toolbar lookups are deferred into throttled rAF via scheduleRelayout().
         const host = document.getElementById(HOST_ID);
-        const loc = findTitlebarAndToolbar();
-        const needUrgentDock = !host || !host.isConnected || (loc && loc.container && host.parentElement !== loc.container);
-        if (needUrgentDock) {
+        if (!host || !host.isConnected) {
           if (domRelayoutTimer) {
             clearTimeout(domRelayoutTimer);
             domRelayoutTimer = null;
@@ -2931,16 +2979,13 @@
           scheduleRelayout();
           return;
         }
+        if (relayoutRAF || domRelayoutTimer) return;
         const now = Date.now();
         if (now - lastDomRelayoutAt >= 280) {
-          if (domRelayoutTimer) {
-            clearTimeout(domRelayoutTimer);
-            domRelayoutTimer = null;
-          }
           lastDomRelayoutAt = now;
           scheduleRelayout();
-        } else if (!domRelayoutTimer) {
-          // Ensure React remount bursts heal cleanly after throttling
+        } else {
+          // Trailing debounce ensures React remount bursts heal cleanly after throttling.
           domRelayoutTimer = setTimeout(() => {
             domRelayoutTimer = null;
             lastDomRelayoutAt = Date.now();
@@ -2948,9 +2993,7 @@
           }, 160);
         }
       });
-      if (document.body) {
-        domObserver.observe(document.body, { childList: true, subtree: true });
-      }
+      ensureDomObserverAttached();
     }
 
     window.addEventListener('resize', () => scheduleRelayout(), { signal: sig });
@@ -3108,7 +3151,7 @@
     latestData = data;
     const hudLang = resolveHudLang(data);
     ensureGlobalListeners();
-    applyThemeToAllHosts();
+    applyThemeToAllHosts(true);
     const topHost = ensureTopbarHost(data.position);
     renderTopbar(topHost, data);
     if (topHost && topHost.shadowRoot) localizeShadowTree(topHost.shadowRoot, hudLang);
@@ -3118,7 +3161,6 @@
         if (ch.shadowRoot) localizeShadowTree(ch.shadowRoot, hudLang);
       }
     }
-    applyThemeToAllHosts();
     if (popoverOpen) {
       rebindDetachedAnchor();
       renderPopover();
@@ -3136,13 +3178,23 @@
       clearTimeout(domRelayoutTimer);
       domRelayoutTimer = null;
     }
+    if (sidecarTimer) {
+      clearTimeout(sidecarTimer);
+      sidecarTimer = null;
+    }
     if (relayoutRAF) {
       cancelAnimationFrame(relayoutRAF);
       relayoutRAF = 0;
     }
+    if (themeRAF) {
+      cancelAnimationFrame(themeRAF);
+      themeRAF = 0;
+    }
     popoverOpen = false;
     latestData = null;
     lastPopBodyKey = '';
+    observedTitlebarEl = null;
+    observedBodyEl = null;
     try { domObserver?.disconnect(); } catch {}
     try { themeObserver?.disconnect(); } catch {}
     try { resizeObserver?.disconnect(); } catch {}

@@ -1,6 +1,12 @@
 
 // Antigravity 2.0 Chinese Localization Engine Enhanced
 (function() {
+  // Tear down any previous injection cleanly so observers, timers, listeners,
+  // attachShadow hooks, and history wrappers never stack across hot reloads.
+  if (typeof window !== 'undefined' && typeof window.__agyZhCleanup === 'function') {
+    try { window.__agyZhCleanup(); } catch (_) {}
+  }
+
   const dictionary = {
     // Top Bar & Menus
     "File": "文件",
@@ -6295,6 +6301,17 @@
   ]);
 
   const skipCache = new WeakMap();
+  const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'KBD', 'SAMP', 'VAR']);
+  const UI_ATTRS = ['placeholder', 'title', 'aria-label'];
+
+  function isExcludedHost(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    if (el.id === 'agymate-hud-host' || el.id === 'agymate-overlay-host') return true;
+    if (el.hasAttribute && el.hasAttribute('data-agymate-composer-host')) return true;
+    if (el.getAttribute && el.getAttribute('translate') === 'no') return true;
+    if (el.classList && el.classList.contains('notranslate')) return true;
+    return false;
+  }
 
   function shouldSkipNode(node) {
     if (!node) return true;
@@ -6308,9 +6325,14 @@
       return skipCache.get(element);
     }
 
+    // 1b. 绝对跳过 AgyMate HUD / translate="no" / .notranslate 容器
+    if (isExcludedHost(element)) {
+      skipCache.set(element, true);
+      return true;
+    }
+
     // 2. 绝对不能翻译的脚本/样式/按键标签
-    const skipTags = ['SCRIPT', 'STYLE', 'NOSCRIPT', 'KBD', 'SAMP', 'VAR'];
-    if (skipTags.includes(element.tagName)) {
+    if (SKIP_TAGS.has(element.tagName)) {
       skipCache.set(element, true);
       return true;
     }
@@ -6319,7 +6341,7 @@
     // 但针对提及菜单（@）中的分类标签（如 Rules -> 规则, Conversation -> 对话 等）放行汉化
     const isMenuOptionLabel = element.closest && element.closest('[data-testid="menu-option-label"]');
     if (isMenuOptionLabel) {
-      const labelText = (isMenuOptionLabel.innerText || isMenuOptionLabel.textContent || '').trim();
+      const labelText = (isMenuOptionLabel.textContent || '').trim();
       if (MENTION_CATEGORIES.has(labelText)) {
         skipCache.set(element, false);
         return false;
@@ -6337,7 +6359,8 @@
 
     // 3. 特殊特权放行：针对执行步骤的药丸标签（如 Ran, Explored, Edited, Viewed, Thought, Thinking, Working 等）
     // 无论其父级为 SPAN、CODE 还是 BUTTON，只要是系统执行药丸且不在用户提问气泡内，一律无条件放行汉化
-    const textContent = (element.innerText || element.textContent || '').trim();
+    // 使用 textContent 替代 innerText，消除遍历 DOM 时的强制同步布局回流（Forced Reflow）
+    const textContent = (element.textContent || '').trim();
         // 选中文本快捷引用气泡（Quote / Quote Ctrl+L / Quote Cmd+L）特权放行
     if (/^Quote(?:s+(?:Ctrl|Cmd)+[a-zA-Z0-9]+)?$/i.test(textContent)) {
       skipCache.set(element, false);
@@ -6413,6 +6436,10 @@
     while (cur && cur !== document.body) {
       if (skipCache.has(cur)) {
         shouldSkip = skipCache.get(cur);
+        break;
+      }
+      if (isExcludedHost(cur)) {
+        shouldSkip = true;
         break;
       }
 
@@ -6577,9 +6604,12 @@
     if (!node) return;
 
     // 优先翻译元素自身的静态 UI 属性（如 input 的 placeholder、按钮的 title 与 aria-label）
-    // 必须在 shouldSkipNode 之前处理，因为 shouldSkipNode 会跳过 INPUT/TEXTAREA 的文本子节点与 value
+    // 必须在 shouldSkipNode 之前处理，因为 shouldSkipNode 会跳过 INPUT/TEXTAREA 的文本子节点与 value；
+    // 但始终跳过 AgyMate 自身 HUD 与 translate="no" / .notranslate 宿主。
     if (node.nodeType === Node.ELEMENT_NODE) {
-      ['placeholder', 'title', 'aria-label'].forEach(attr => {
+      if (isExcludedHost(node)) return;
+      for (let i = 0; i < UI_ATTRS.length; i++) {
+        const attr = UI_ATTRS[i];
         if (node.hasAttribute && node.hasAttribute(attr)) {
           const original = node.getAttribute(attr);
           if (original) {
@@ -6589,7 +6619,7 @@
             }
           }
         }
-      });
+      }
     }
 
     if (shouldSkipNode(node)) return;
@@ -6606,25 +6636,22 @@
         translatedNodes.add(node);
       }
     } else if (node.nodeType === Node.ELEMENT_NODE) {
-      ['placeholder', 'title', 'aria-label', 'value'].forEach(attr => {
-        if (node.hasAttribute && node.hasAttribute(attr)) {
-          // 双重锁死：绝对不翻译任何输入框或编辑区的用户 value 属性
-          if (attr === 'value' && (node.tagName === 'INPUT' || node.tagName === 'TEXTAREA')) {
-            return;
-          }
-          const original = node.getAttribute(attr);
-          if (original && (node.tagName !== 'INPUT' || node.type === 'button' || node.type === 'submit' || attr !== 'value')) {
-            const translated = translateString(original);
-            if (original !== translated) {
-              node.setAttribute(attr, translated);
-            }
+      // UI_ATTRS 已在上方扫描一次，此处仅补充处理按钮类元素的 value 属性
+      if (node.hasAttribute && node.hasAttribute('value') &&
+          node.tagName !== 'TEXTAREA' &&
+          (node.tagName !== 'INPUT' || node.type === 'button' || node.type === 'submit')) {
+        const original = node.getAttribute('value');
+        if (original) {
+          const translated = translateString(original);
+          if (original !== translated) {
+            node.setAttribute('value', translated);
           }
         }
-      });
+      }
       // 组合句翻译兜底：React 片段化导致整句词典条目无法命中时启用
       tryCombinedSentenceTranslation(node);
 
-      if (node.shadowRoot) {
+      if (node.shadowRoot && !isExcludedHost(node)) {
         observeRoot(node.shadowRoot);
         translateNode(node.shadowRoot);
       }
@@ -6647,11 +6674,27 @@
   };
 
   const observedRoots = new WeakSet();
+  const activeObservers = [];
+  const pendingTimers = new Set();
+  const abortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+  let disposed = false;
   let isTranslating = false;
   let batchRafHandle = null;
+  let safeScanTimer = null;
+  let lastSafeScanAt = 0;
   const pendingAddedNodes = new Set();
   const pendingTextNodes = new Set();
   const pendingAttrNodes = new Map();
+
+  function trackTimeout(fn, delay) {
+    if (disposed) return null;
+    const id = setTimeout(() => {
+      pendingTimers.delete(id);
+      if (!disposed) fn();
+    }, delay);
+    pendingTimers.add(id);
+    return id;
+  }
 
   const scheduleBatchFrame = (fn) => {
     if (typeof queueMicrotask === 'function') {
@@ -6659,25 +6702,26 @@
     } else if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(fn);
     } else {
-      setTimeout(fn, 0);
+      trackTimeout(fn, 0);
     }
   };
 
   function scheduleBatchTranslation() {
-    if (batchRafHandle !== null) return;
+    if (disposed || batchRafHandle !== null) return;
     batchRafHandle = true;
     scheduleBatchFrame(processBatchTranslation);
   }
 
   function processBatchTranslation() {
     batchRafHandle = null;
-    if (isTranslating) return;
+    if (disposed || isTranslating) return;
     isTranslating = true;
 
     try {
       // 1. 批量处理属性变更
       if (pendingAttrNodes.size > 0) {
         for (const [target, attrs] of pendingAttrNodes) {
+          if (target.isConnected === false || isExcludedHost(target)) continue;
           for (const attrName of attrs) {
             if (attrName === 'value' && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
               continue;
@@ -6699,6 +6743,7 @@
       // 2. 批量处理文本变更 (characterData)
       if (pendingTextNodes.size > 0) {
         for (const node of pendingTextNodes) {
+          if (node.isConnected === false) continue;
           if (!shouldSkipNode(node)) {
             const original = node.nodeValue;
             if (original && original.trim()) {
@@ -6715,10 +6760,11 @@
         pendingTextNodes.clear();
       }
 
-      // 3. 批量处理新增节点（性能优化 6：祖先包含剪枝，彻底消灭 O(N^2) 嵌套递归）
+      // 3. 批量处理新增节点（性能优化 6：祖先包含剪枝 + 跳过已脱离 DOM 的临时节点）
       if (pendingAddedNodes.size > 0) {
         const rootNodes = [];
         for (const node of pendingAddedNodes) {
+          if (node.isConnected === false || isExcludedHost(node)) continue;
           let hasAncestor = false;
           let p = node.parentElement;
           while (p) {
@@ -6736,7 +6782,7 @@
 
         for (let i = 0; i < rootNodes.length; i++) {
           const node = rootNodes[i];
-          if (node.shadowRoot) {
+          if (node.shadowRoot && !isExcludedHost(node)) {
             observeRoot(node.shadowRoot);
           }
           if (!shouldSkipNode(node)) {
@@ -6752,10 +6798,12 @@
   }
 
   function observeRoot(root) {
-    if (!root || observedRoots.has(root)) return;
+    if (disposed || !root || observedRoots.has(root)) return;
+    if (root.host && isExcludedHost(root.host)) return;
     observedRoots.add(root);
 
     const observer = new MutationObserver((mutations) => {
+      if (disposed) return;
       let needsSchedule = false;
       for (let i = 0; i < mutations.length; i++) {
         const mutation = mutations[i];
@@ -6763,6 +6811,7 @@
           const added = mutation.addedNodes;
           for (let j = 0; j < added.length; j++) {
             const node = added[j];
+            if (isExcludedHost(node)) continue;
             if (node.shadowRoot) {
               observeRoot(node.shadowRoot);
             }
@@ -6775,6 +6824,7 @@
           needsSchedule = true;
         } else if (mutation.type === 'attributes') {
           const target = mutation.target;
+          if (isExcludedHost(target)) continue;
           let attrSet = pendingAttrNodes.get(target);
           if (!attrSet) {
             attrSet = new Set();
@@ -6791,66 +6841,127 @@
     });
 
     observer.observe(root, observerConfig);
+    activeObservers.push(typeof WeakRef === 'function' ? new WeakRef(observer) : observer);
   }
 
-  // Hook attachShadow
-  const originalAttachShadow = Element.prototype.attachShadow;
-  Element.prototype.attachShadow = function() {
-    const shadowRoot = originalAttachShadow.apply(this, arguments);
-    observeRoot(shadowRoot);
-    return shadowRoot;
+  // Save pristine native prototypes once so hot-reloads never nest wrappers.
+  const origAPIs = (typeof window !== 'undefined' && window.__agyZhOrigAPIs) || {
+    attachShadow: Element.prototype.attachShadow,
+    pushState: typeof history !== 'undefined' ? history.pushState : null,
+    replaceState: typeof history !== 'undefined' ? history.replaceState : null,
   };
+  if (typeof window !== 'undefined' && !window.__agyZhOrigAPIs) {
+    window.__agyZhOrigAPIs = origAPIs;
+  }
+
+  // Hook attachShadow (skip AgyMate HUD and notranslate shadow hosts)
+  if (typeof origAPIs.attachShadow === 'function') {
+    Element.prototype.attachShadow = function() {
+      const shadowRoot = origAPIs.attachShadow.apply(this, arguments);
+      if (!disposed && !isExcludedHost(this)) {
+        observeRoot(shadowRoot);
+      }
+      return shadowRoot;
+    };
+  }
 
   function safeScan() {
-    if (document.body) {
-      try {
-        translateNode(document.body);
-      } catch (e) {
-        console.error('Translation scan error:', e);
-      }
-      observeRoot(document.body);
+    if (disposed || !document.body) return;
+    lastSafeScanAt = Date.now();
+    try {
+      translateNode(document.body);
+    } catch (e) {
+      console.error('Translation scan error:', e);
     }
+    observeRoot(document.body);
+  }
+
+  function scheduleSafeScan(delay) {
+    if (disposed) return;
+    const wait = typeof delay === 'number' ? delay : 0;
+    const elapsed = Date.now() - lastSafeScanAt;
+    const effDelay = Math.max(wait, elapsed < 120 ? 120 - elapsed : 0);
+    if (safeScanTimer !== null) return;
+    safeScanTimer = trackTimeout(() => {
+      safeScanTimer = null;
+      safeScan();
+    }, effDelay);
   }
 
   function startObserver() {
+    if (disposed) return;
     safeScan();
 
     // 1. 渐进式多阶挂载兜底 (Progressive Mounting Backstop)
     // 应对托盘重开、温热加载下 React 异步挂载延迟与路由初次渲染
     [50, 150, 400, 1000, 2500].forEach(delay => {
-      setTimeout(safeScan, delay);
+      trackTimeout(safeScan, delay);
     });
 
-    // 2. 窗口激活 (Focus) 与可见性恢复 (VisibilityChange) 兜底
-    // 无论是窗口从最小化还原、托盘重新唤醒，还是失焦后重新聚焦，自动触发增量补丁
-    window.addEventListener('focus', safeScan);
+    const listenerOpts = abortCtrl ? { signal: abortCtrl.signal } : undefined;
+
+    // 2. 窗口激活 (Focus) 与可见性恢复 (VisibilityChange) 兜底（合并节流，避免连发全树扫描）
+    window.addEventListener('focus', () => scheduleSafeScan(40), listenerOpts);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
-        safeScan();
+        scheduleSafeScan(40);
       }
-    });
+    }, listenerOpts);
 
     // 3. 单页应用 (SPA) 路由切换监听 (History API Hook)
-    // 保证在不同会话、项目切换、从欢迎根路径跳转至具体任务视图时即时汉化
     try {
-      const origPushState = history.pushState;
-      history.pushState = function() {
-        const ret = origPushState.apply(this, arguments);
-        setTimeout(safeScan, 50);
-        return ret;
-      };
-      const origReplaceState = history.replaceState;
-      history.replaceState = function() {
-        const ret = origReplaceState.apply(this, arguments);
-        setTimeout(safeScan, 50);
-        return ret;
-      };
-      window.addEventListener('popstate', () => setTimeout(safeScan, 50));
+      if (typeof origAPIs.pushState === 'function') {
+        history.pushState = function() {
+          const ret = origAPIs.pushState.apply(this, arguments);
+          scheduleSafeScan(50);
+          return ret;
+        };
+      }
+      if (typeof origAPIs.replaceState === 'function') {
+        history.replaceState = function() {
+          const ret = origAPIs.replaceState.apply(this, arguments);
+          scheduleSafeScan(50);
+          return ret;
+        };
+      }
+      window.addEventListener('popstate', () => scheduleSafeScan(50), listenerOpts);
     } catch (_) {}
   }
 
+  if (typeof window !== 'undefined') {
+    window.__agyZhCleanup = function() {
+      disposed = true;
+      for (const id of pendingTimers) {
+        clearTimeout(id);
+      }
+      pendingTimers.clear();
+      safeScanTimer = null;
+      pendingAddedNodes.clear();
+      pendingTextNodes.clear();
+      pendingAttrNodes.clear();
+      for (let i = 0; i < activeObservers.length; i++) {
+        try {
+          const entry = activeObservers[i];
+          const obs = typeof WeakRef === 'function' && entry instanceof WeakRef ? entry.deref() : entry;
+          if (obs) obs.disconnect();
+        } catch (_) {}
+      }
+      activeObservers.length = 0;
+      try { if (abortCtrl) abortCtrl.abort(); } catch (_) {}
+      try {
+        if (typeof origAPIs.attachShadow === 'function') {
+          Element.prototype.attachShadow = origAPIs.attachShadow;
+        }
+        if (typeof history !== 'undefined') {
+          if (typeof origAPIs.pushState === 'function') history.pushState = origAPIs.pushState;
+          if (typeof origAPIs.replaceState === 'function') history.replaceState = origAPIs.replaceState;
+        }
+      } catch (_) {}
+    };
+  }
+
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', startObserver);
+    document.addEventListener('DOMContentLoaded', startObserver, abortCtrl ? { signal: abortCtrl.signal } : undefined);
   } else {
     startObserver();
   }

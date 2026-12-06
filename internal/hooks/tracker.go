@@ -62,8 +62,10 @@ func (t *Tracker) config() config.Config {
 // Ingest handles one incoming lifecycle hook payload and triggers notifications if needed.
 func (t *Tracker) Ingest(ev EventPayload) LiveSession {
 	now := time.Now().Unix()
+	// Snapshot config before acquiring t.mu to avoid lock-order inversion with caller mutexes.
+	cfg := t.config()
 	if ev.InstanceID == "" {
-		ev.InstanceID = InferInstanceID(ev)
+		ev.InstanceID = InferInstanceIDForDir(cfg.Paths.ProfilesDir, ev)
 	}
 	cid := ev.ConversationID
 	if cid == "" {
@@ -127,6 +129,9 @@ func (t *Tracker) Ingest(ev EventPayload) LiveSession {
 		sess.TerminationReason = ev.TerminationReason
 		sess.Error = ev.Error
 		dur := now - sess.StartedAt
+		if dur < 0 {
+			dur = 0
+		}
 		sess.DurationSec = dur
 		isErr := ev.Error != "" || (ev.TerminationReason != "" && ev.TerminationReason != "NO_TOOL_CALL" && ev.TerminationReason != "USER_CANCELED")
 		if isErr {
@@ -135,7 +140,6 @@ func (t *Tracker) Ingest(ev EventPayload) LiveSession {
 			sess.State = "idle"
 		}
 
-		cfg := t.config()
 		if cfg.HasAnyNotificationChannel() {
 			if isErr && cfg.Telegram.NotifyOnError {
 				sendMsg = notify.FormatSessionStop(sess.InstanceID, sess.Title, sess.Workspace, sess.Model, sess.TerminationReason, sess.Error, dur, true)
@@ -149,7 +153,6 @@ func (t *Tracker) Ingest(ev EventPayload) LiveSession {
 	t.mu.Unlock()
 
 	if sendMsg != "" {
-		cfg := t.config()
 		go func(c config.Config, msg string) {
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
@@ -217,7 +220,11 @@ func (t *Tracker) ReconcileRPC(inst instances.Instance, snap rpc.InstanceSnapsho
 		if snap.Context != nil && snap.Context.CascadeID == tr.CascadeID && snap.Context.Model != "" {
 			sess.Model = snap.Context.Model
 		}
-		sess.DurationSec = now - sess.StartedAt
+		if dur := now - sess.StartedAt; dur >= 0 {
+			sess.DurationSec = dur
+		} else {
+			sess.DurationSec = 0
+		}
 
 		idleFor := now - sess.UpdatedAt
 		if tr.Status == "CASCADE_RUN_STATUS_WAITING" {
@@ -285,7 +292,11 @@ func (t *Tracker) Snapshot() []LiveSession {
 	for _, s := range t.sessions {
 		cp := *s
 		if cp.State == "running" || cp.State == "waiting_approval" {
-			cp.DurationSec = now - cp.StartedAt
+			if dur := now - cp.StartedAt; dur >= 0 {
+				cp.DurationSec = dur
+			} else {
+				cp.DurationSec = 0
+			}
 		}
 		out = append(out, cp)
 	}

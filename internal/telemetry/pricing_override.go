@@ -28,11 +28,12 @@ type PricingOverrides struct {
 }
 
 type pricingCacheState struct {
-	mu      sync.Mutex
+	mu      sync.RWMutex
 	path    string
 	exists  bool
 	mtime   int64
 	size    int64
+	gen     uint64
 	enums   map[uint64]string
 	rules   []compiledPricingRule
 	checked bool
@@ -43,19 +44,55 @@ type compiledPricingRule struct {
 	pricing    ModelPricing
 }
 
+// pricingResolver snapshots active pricing override rules once per query and memoizes
+// per-(modelName, modelID) pricing lookups so hot loops avoid repeated os.Stat, lock,
+// and substring scans.
+type pricingResolver struct {
+	rules []compiledPricingRule
+	gen   uint64
+	cache map[string]ModelPricing
+}
+
+func newPricingResolver() *pricingResolver {
+	_, rules, gen := loadActivePricingOverridesWithGen()
+	return &pricingResolver{
+		rules: rules,
+		gen:   gen,
+		cache: make(map[string]ModelPricing, 16),
+	}
+}
+
+func (r *pricingResolver) PricingForModel(modelName, modelID string) ModelPricing {
+	key := modelName + "\x00" + modelID
+	if p, ok := r.cache[key]; ok {
+		return p
+	}
+	p := pricingForModelWithRules(modelName, modelID, r.rules)
+	r.cache[key] = p
+	return p
+}
+
 var pricingCache pricingCacheState
 
 func loadActivePricingOverrides() (map[uint64]string, []compiledPricingRule) {
+	enums, rules, _ := loadActivePricingOverridesWithGen()
+	return enums, rules
+}
+
+func loadActivePricingOverridesWithGen() (map[uint64]string, []compiledPricingRule, uint64) {
 	p := config.PricingPath()
 	info, err := os.Stat(p)
 
-	pricingCache.mu.Lock()
-	defer pricingCache.mu.Unlock()
-
 	if err != nil || info.IsDir() {
+		pricingCache.mu.RLock()
 		if pricingCache.path == p && !pricingCache.exists && pricingCache.checked {
-			return nil, nil
+			gen := pricingCache.gen
+			pricingCache.mu.RUnlock()
+			return nil, nil, gen
 		}
+		pricingCache.mu.RUnlock()
+
+		pricingCache.mu.Lock()
 		pricingCache.path = p
 		pricingCache.exists = false
 		pricingCache.mtime = 0
@@ -63,22 +100,36 @@ func loadActivePricingOverrides() (map[uint64]string, []compiledPricingRule) {
 		pricingCache.enums = nil
 		pricingCache.rules = nil
 		pricingCache.checked = true
-		return nil, nil
+		pricingCache.gen++
+		gen := pricingCache.gen
+		pricingCache.mu.Unlock()
+		return nil, nil, gen
 	}
 
 	mt := info.ModTime().UnixNano()
 	sz := info.Size()
+
+	pricingCache.mu.RLock()
 	if pricingCache.path == p && pricingCache.exists && pricingCache.mtime == mt && pricingCache.size == sz {
-		return pricingCache.enums, pricingCache.rules
+		enums, rules, gen := pricingCache.enums, pricingCache.rules, pricingCache.gen
+		pricingCache.mu.RUnlock()
+		return enums, rules, gen
 	}
+	pricingCache.mu.RUnlock()
 
 	raw, rerr := os.ReadFile(p)
 	if rerr != nil {
-		return pricingCache.enums, pricingCache.rules
+		pricingCache.mu.RLock()
+		enums, rules, gen := pricingCache.enums, pricingCache.rules, pricingCache.gen
+		pricingCache.mu.RUnlock()
+		return enums, rules, gen
 	}
 	var doc PricingOverrides
 	if jerr := json.Unmarshal(raw, &doc); jerr != nil {
-		return pricingCache.enums, pricingCache.rules
+		pricingCache.mu.RLock()
+		enums, rules, gen := pricingCache.enums, pricingCache.rules, pricingCache.gen
+		pricingCache.mu.RUnlock()
+		return enums, rules, gen
 	}
 
 	enums := make(map[uint64]string, len(doc.Enums))
@@ -118,6 +169,7 @@ func loadActivePricingOverrides() (map[uint64]string, []compiledPricingRule) {
 		rules = append(rules, compiledPricingRule{matchLower: m, pricing: mp})
 	}
 
+	pricingCache.mu.Lock()
 	pricingCache.path = p
 	pricingCache.exists = true
 	pricingCache.mtime = mt
@@ -125,17 +177,24 @@ func loadActivePricingOverrides() (map[uint64]string, []compiledPricingRule) {
 	pricingCache.enums = enums
 	pricingCache.rules = rules
 	pricingCache.checked = true
-	return enums, rules
+	pricingCache.gen++
+	gen := pricingCache.gen
+	pricingCache.mu.Unlock()
+	return enums, rules, gen
 }
 
-func lookupPricingOverride(low string) (ModelPricing, bool) {
-	_, rules := loadActivePricingOverrides()
+func matchPricingOverride(low string, rules []compiledPricingRule) (ModelPricing, bool) {
 	for _, r := range rules {
 		if strings.Contains(low, r.matchLower) {
 			return r.pricing, true
 		}
 	}
 	return ModelPricing{}, false
+}
+
+func lookupPricingOverride(low string) (ModelPricing, bool) {
+	_, rules := loadActivePricingOverrides()
+	return matchPricingOverride(low, rules)
 }
 
 func lookupEnumOverride(me uint64) (string, bool) {

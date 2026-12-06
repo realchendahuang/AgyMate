@@ -34,10 +34,22 @@ func (s *Server) handleInstanceFocus(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) schedulePostLaunchSync() {
 	go func() {
-		s.PollOnce(context.Background())
+		bgCtx := s.backgroundCtx()
+		if bgCtx.Err() != nil {
+			return
+		}
+		pctx, pcancel := context.WithTimeout(bgCtx, 15*time.Second)
+		s.PollOnce(pctx)
+		pcancel()
 		for _, delay := range []time.Duration{1500 * time.Millisecond, 3500 * time.Millisecond} {
-			time.Sleep(delay)
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			timer := time.NewTimer(delay)
+			select {
+			case <-bgCtx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			ctx, cancel := context.WithTimeout(bgCtx, 6*time.Second)
 			if s.Config().CDP.Enabled {
 				s.SyncCDPOnce(ctx, false)
 			}

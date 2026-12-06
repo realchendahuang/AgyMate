@@ -13,10 +13,19 @@ import (
 	"time"
 )
 
+var defaultNotifyHTTPClient = &http.Client{Timeout: 6 * time.Second}
+
 // Client sends HTML messages through a dedicated Telegram Bot API endpoint.
 type Client struct {
 	httpClient *http.Client
 	baseURL    string // empty uses https://api.telegram.org
+}
+
+func (c *Client) client() *http.Client {
+	if c != nil && c.httpClient != nil {
+		return c.httpClient
+	}
+	return defaultNotifyHTTPClient
 }
 
 // NewClient constructs a Telegram Bot notifier.
@@ -44,20 +53,24 @@ func (c *Client) SendHTML(ctx context.Context, botToken, chatID, messageHTML str
 	if err != nil {
 		return err
 	}
-	url := fmt.Sprintf("%s/bot%s/sendMessage", strings.TrimRight(c.baseURL, "/"), botToken)
+	base := strings.TrimRight(c.baseURL, "/")
+	if base == "" {
+		base = "https://api.telegram.org"
+	}
+	url := fmt.Sprintf("%s/bot%s/sendMessage", base, botToken)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.client().Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("Telegram 接口返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}

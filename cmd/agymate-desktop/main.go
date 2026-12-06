@@ -53,7 +53,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	if err := gui.Run(opts); err != nil {
+	if err := runDesktop(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "agymate-desktop: %v\n", err)
 		os.Exit(1)
 	}

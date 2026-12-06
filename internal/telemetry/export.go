@@ -243,6 +243,9 @@ func (s *Store) ExportConversation(
 }
 
 func (s *Store) readFullExportTurns(dbPath string, detail ConversationDetail, pricingMode string) ([]exportTurnRecord, []CheckpointDetail) {
+	enumOverrides, rules, pricingGen := loadActivePricingOverridesWithGen()
+	pr := &pricingResolver{rules: rules, gen: pricingGen, cache: make(map[string]ModelPricing, 8)}
+
 	con, err := openReadOnlySQLite(dbPath)
 	if err != nil {
 		return nil, nil
@@ -373,7 +376,7 @@ func (s *Store) readFullExportTurns(dbPath string, detail ConversationDetail, pr
 		}
 		mid := m1.firstString(19)
 		mn := m1.firstString(21)
-		modelName := resolveModelName(me, mid, mn, s.labelFn)
+		modelName := resolveModelNameWithEnums(me, mid, mn, s.labelFn, enumOverrides)
 
 		var ts int64
 		for _, f := range m1[20] {
@@ -396,7 +399,7 @@ func (s *Store) readFullExportTurns(dbPath string, detail ConversationDetail, pr
 		compacted := prevPrompt > 0 && prevPrompt-prompt > 5000 && float64(prompt) <= float64(prevPrompt)*0.75
 		prevPrompt = prompt
 		sm := computeSpeedMetrics(inp, cache, out, resp, 0, 0)
-		cc := ComputeCallCost(modelName, mid, inp, cache, out, think, resp, pricingMode)
+		cc := computeCallCostWithPricing(pr.PricingForModel(modelName, mid), inp, cache, out, think, resp, pricingMode)
 
 		timeStr := ""
 		if ts > 0 {

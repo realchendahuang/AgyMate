@@ -155,6 +155,13 @@ func (c *Collector) isHidden(email string) bool {
 	return fn(email)
 }
 
+func (c *Collector) hasHiddenChecker() bool {
+	c.mu.Lock()
+	has := c.isHiddenFn != nil
+	c.mu.Unlock()
+	return has
+}
+
 func (c *Collector) now() time.Time {
 	if c.nowFn != nil {
 		return c.nowFn()
@@ -370,7 +377,7 @@ func (c *Collector) probeCLIAccount(ctx context.Context, cliPath string, allowan
 		MonthlyAllowance: allowance,
 		HoursUntilEmpty:  -1,
 		Source:           "colab-safe",
-		Removable:        c.isHiddenFn != nil,
+		Removable:        c.hasHiddenChecker(),
 		CheckedAt:        nowUnix,
 		FetchMs:          elapsedMs(t0),
 	}

@@ -49,13 +49,68 @@ type summaryMeta struct {
 	ModifiedAt string
 }
 
+const maxDetailCacheEntries = 64
+
+// Snapshot holds an immutable point-in-time view of parsed telemetry records,
+// image events, and conversation summaries. Callers must treat all slices and maps
+// inside Snapshot as strictly read-only.
+type Snapshot struct {
+	instKey     string
+	sumGen      uint64
+	records     []CallRecord
+	images      []ImageEvent
+	summaryMeta map[string]summaryMeta
+}
+
+type cachedDetail struct {
+	sig        fileSig
+	mode       string
+	pricingGen uint64
+	title      string
+	workspace  string
+	detail     ConversationDetail
+	usedAt     int64
+}
+
+type inflightCollect struct {
+	done   chan struct{}
+	snap   *Snapshot
+	scanMs float64
+}
+
 // Store maintains an incremental read-only SQLite WAL cache across all instances.
+// All disk scanning and SQLite IO occur outside snapMu so concurrent readers are
+// never blocked behind slow I/O, and unchanged hot-path reads reuse immutable
+// Snapshot pointers without copying cached slices or maps.
 type Store struct {
-	mu          sync.Mutex
-	dbCache     map[string]cachedDB
-	summarySigs map[string]fileSig
-	summaryMeta map[string]summaryMeta // key: "<instID>:<cid>"
-	labelFn     func(string) string
+	// snapMu protects only atomic pointer swaps (nanosecond critical sections; never I/O).
+	snapMu       sync.RWMutex
+	latestSnap   *Snapshot
+	latestSumKey string
+	latestSumGen uint64
+	latestSumMap map[string]summaryMeta
+
+	// sumCollectMu serializes conversation_summaries.db refreshes independently of dbCache.
+	sumCollectMu sync.Mutex
+	summarySigs  map[string]fileSig
+	summaryByDB  map[string][]summaryMeta
+
+	// collectMu serializes conversations/*.db incremental cache updates (outside snapMu).
+	collectMu sync.Mutex
+	dbCache   map[string]cachedDB
+
+	// sfMu coalesces concurrent Snapshot/collect requests for the same instance set.
+	sfMu       sync.Mutex
+	sfInflight map[string]*inflightCollect
+
+	// detailMu guards the bounded LRU cache for QueryConversationDetail.
+	detailMu    sync.RWMutex
+	detailCache map[string]cachedDetail
+	detailSeq   int64
+
+	labelFn func(string) string
+	// parseDBHook allows tests to intercept/observe DB parses deterministically.
+	parseDBHook func(instID, dbPath string) ([]CallRecord, []ImageEvent)
 }
 
 // NewStore constructs a read-only SQLite telemetry store.
@@ -63,7 +118,9 @@ func NewStore(labelFn func(string) string) *Store {
 	return &Store{
 		dbCache:     make(map[string]cachedDB),
 		summarySigs: make(map[string]fileSig),
-		summaryMeta: make(map[string]summaryMeta),
+		summaryByDB: make(map[string][]summaryMeta),
+		sfInflight:  make(map[string]*inflightCollect),
+		detailCache: make(map[string]cachedDetail),
 		labelFn:     labelFn,
 	}
 }
@@ -81,50 +138,147 @@ func statSig(dbPath string) fileSig {
 	return s
 }
 
-func openReadOnlySQLite(dbPath string) (*sql.DB, error) {
-	dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(1500)", dbPath)
-	return sql.Open("sqlite", dsn)
+func escapeSQLiteURIPath(p string) string {
+	s := strings.ReplaceAll(p, "%", "%25")
+	s = strings.ReplaceAll(s, "?", "%3F")
+	s = strings.ReplaceAll(s, "#", "%23")
+	return s
 }
 
-func (s *Store) refreshSummaries(instList []instances.Instance) {
+func openReadOnlySQLite(dbPath string) (*sql.DB, error) {
+	dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(1500)", escapeSQLiteURIPath(dbPath))
+	con, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	con.SetMaxOpenConns(1)
+	con.SetMaxIdleConns(0)
+	return con, nil
+}
+
+func buildInstListKey(instList []instances.Instance) string {
+	var b strings.Builder
+	for i, inst := range instList {
+		if i > 0 {
+			b.WriteByte('\x1e')
+		}
+		b.WriteString(inst.ID)
+		b.WriteByte('=')
+		for j, d := range inst.GeminiDirs {
+			if j > 0 {
+				b.WriteByte('\x1f')
+			}
+			b.WriteString(d)
+		}
+	}
+	return b.String()
+}
+
+// getSummaries incrementally refreshes conversation_summaries.db files outside snapMu
+// and returns an immutable read-only map[instID:cascadeID]summaryMeta plus its generation.
+func (s *Store) getSummaries(instList []instances.Instance) (map[string]summaryMeta, uint64) {
+	type sumTarget struct {
+		instID string
+		dbPath string
+	}
+	var targets []sumTarget
+	activeDBs := make(map[string]bool)
+	var keyBuilder strings.Builder
 	for _, inst := range instList {
 		for _, gdir := range inst.GeminiDirs {
 			sumDB := filepath.Join(gdir, "conversation_summaries.db")
 			if _, err := os.Stat(sumDB); err != nil {
 				continue
 			}
-			sig := statSig(sumDB)
-			if prev, ok := s.summarySigs[sumDB]; ok && prev == sig {
-				continue
-			}
-			con, err := openReadOnlySQLite(sumDB)
-			if err != nil {
-				continue
-			}
-			rows, err := con.Query(`SELECT conversation_id, title, parent_conversation_id, workspace_uris, status, step_count, last_modified_time FROM conversation_summaries`)
-			if err == nil {
-				for rows.Next() {
-					var cid, title, pid, ws, status, mod string
-					var steps int
-					if rows.Scan(&cid, &title, &pid, &ws, &status, &steps, &mod) == nil {
-						s.summaryMeta[inst.ID+":"+cid] = summaryMeta{
-							InstanceID: inst.ID,
-							CascadeID:  cid,
-							Title:      title,
-							ParentID:   pid,
-							Workspace:  cleanWorkspaceURI(ws),
-							Status:     status,
-							StepCount:  steps,
-							ModifiedAt: mod,
-						}
-					}
-				}
-				rows.Close()
-				s.summarySigs[sumDB] = sig
-			}
-			con.Close()
+			targets = append(targets, sumTarget{instID: inst.ID, dbPath: sumDB})
+			activeDBs[sumDB] = true
+			keyBuilder.WriteString(inst.ID)
+			keyBuilder.WriteByte('=')
+			keyBuilder.WriteString(sumDB)
+			keyBuilder.WriteByte('\x1e')
 		}
 	}
+	sumKey := keyBuilder.String()
+
+	s.sumCollectMu.Lock()
+	defer s.sumCollectMu.Unlock()
+
+	changed := false
+	seenRefreshed := make(map[string]bool, len(activeDBs))
+	for _, tgt := range targets {
+		if seenRefreshed[tgt.dbPath] {
+			continue
+		}
+		seenRefreshed[tgt.dbPath] = true
+		sig := statSig(tgt.dbPath)
+		if prev, ok := s.summarySigs[tgt.dbPath]; ok && prev == sig {
+			continue
+		}
+		con, err := openReadOnlySQLite(tgt.dbPath)
+		if err != nil {
+			continue
+		}
+		rows, err := con.Query(`SELECT conversation_id, COALESCE(title, ''), COALESCE(parent_conversation_id, ''), COALESCE(workspace_uris, ''), COALESCE(status, ''), COALESCE(step_count, 0), COALESCE(last_modified_time, '') FROM conversation_summaries`)
+		if err == nil {
+			var parsed []summaryMeta
+			for rows.Next() {
+				var cid, title, pid, ws, status, mod string
+				var steps int
+				if rows.Scan(&cid, &title, &pid, &ws, &status, &steps, &mod) == nil {
+					parsed = append(parsed, summaryMeta{
+						CascadeID:  cid,
+						Title:      title,
+						ParentID:   pid,
+						Workspace:  cleanWorkspaceURI(ws),
+						Status:     status,
+						StepCount:  steps,
+						ModifiedAt: mod,
+					})
+				}
+			}
+			rows.Close()
+			s.summaryByDB[tgt.dbPath] = parsed
+			s.summarySigs[tgt.dbPath] = sig
+			changed = true
+		}
+		con.Close()
+	}
+
+	for staleDB := range s.summarySigs {
+		if !activeDBs[staleDB] {
+			delete(s.summarySigs, staleDB)
+			delete(s.summaryByDB, staleDB)
+			changed = true
+		}
+	}
+
+	s.snapMu.RLock()
+	if !changed && s.latestSumKey == sumKey && s.latestSumMap != nil {
+		resMap, resGen := s.latestSumMap, s.latestSumGen
+		s.snapMu.RUnlock()
+		return resMap, resGen
+	}
+	s.snapMu.RUnlock()
+
+	total := 0
+	for _, tgt := range targets {
+		total += len(s.summaryByDB[tgt.dbPath])
+	}
+	nextMap := make(map[string]summaryMeta, total)
+	for _, tgt := range targets {
+		for _, m := range s.summaryByDB[tgt.dbPath] {
+			m.InstanceID = tgt.instID
+			nextMap[tgt.instID+":"+m.CascadeID] = m
+		}
+	}
+
+	s.snapMu.Lock()
+	s.latestSumKey = sumKey
+	s.latestSumGen++
+	gen := s.latestSumGen
+	s.latestSumMap = nextMap
+	s.snapMu.Unlock()
+	return nextMap, gen
 }
 
 func cleanWorkspaceURI(raw string) string {
@@ -145,6 +299,7 @@ func cleanWorkspaceURI(raw string) string {
 func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent) {
 	base := filepath.Base(dbPath)
 	cid := strings.TrimSuffix(base, ".db")
+	enumOverrides, _ := loadActivePricingOverrides()
 
 	con, err := openReadOnlySQLite(dbPath)
 	if err != nil {
@@ -276,7 +431,7 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 				CascadeID:   cid,
 				ModelEnum:   me,
 				ModelID:     mid,
-				ModelName:   resolveModelName(me, mid, mn, s.labelFn),
+				ModelName:   resolveModelNameWithEnums(me, mid, mn, s.labelFn, enumOverrides),
 				Input:       inp,
 				CacheRead:   cache,
 				Output:      out,
@@ -307,7 +462,7 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 			InstanceID:  instID,
 			CascadeID:   cid,
 			ModelEnum:   me,
-			ModelName:   resolveModelName(me, "", "", s.labelFn),
+			ModelName:   resolveModelNameWithEnums(me, "", "", s.labelFn, enumOverrides),
 			Input:       inp,
 			CacheRead:   cache,
 			Output:      out,
@@ -319,16 +474,56 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 	return records, imgEvents
 }
 
-func (s *Store) collect(instList []instances.Instance) ([]CallRecord, []ImageEvent, map[string]summaryMeta, float64) {
-	t0 := time.Now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// LatestSnapshot returns the most recently published immutable snapshot without
+// blocking on ongoing disk or SQLite scans. It returns nil before the first collection.
+func (s *Store) LatestSnapshot() *Snapshot {
+	s.snapMu.RLock()
+	snap := s.latestSnap
+	s.snapMu.RUnlock()
+	return snap
+}
 
-	s.refreshSummaries(instList)
+// Snapshot returns an up-to-date immutable telemetry snapshot for instList,
+// coalescing concurrent callers for the same instance set via singleflight.
+func (s *Store) Snapshot(instList []instances.Instance) *Snapshot {
+	snap, _ := s.collectSnapshot(instList)
+	return snap
+}
+
+func (s *Store) collectSnapshot(instList []instances.Instance) (*Snapshot, float64) {
+	instKey := buildInstListKey(instList)
+
+	s.sfMu.Lock()
+	if in, ok := s.sfInflight[instKey]; ok {
+		s.sfMu.Unlock()
+		<-in.done
+		return in.snap, in.scanMs
+	}
+	call := &inflightCollect{done: make(chan struct{})}
+	s.sfInflight[instKey] = call
+	s.sfMu.Unlock()
+
+	defer func() {
+		s.sfMu.Lock()
+		delete(s.sfInflight, instKey)
+		s.sfMu.Unlock()
+		close(call.done)
+	}()
+
+	snap, elapsedMs := s.collectLocked(instList, instKey)
+	call.snap = snap
+	call.scanMs = elapsedMs
+	return snap, elapsedMs
+}
+
+func (s *Store) collectLocked(instList []instances.Instance, instKey string) (*Snapshot, float64) {
+	t0 := time.Now()
+	sumMeta, sumGen := s.getSummaries(instList)
 
 	type dbTarget struct {
 		instID string
 		path   string
+		sig    fileSig
 	}
 	var targets []dbTarget
 	seenPaths := make(map[string]bool)
@@ -348,38 +543,120 @@ func (s *Store) collect(instList []instances.Instance) ([]CallRecord, []ImageEve
 				}
 				seenPaths[p] = true
 				seenCIDs[dedupKey] = true
-				targets = append(targets, dbTarget{instID: inst.ID, path: p})
+				targets = append(targets, dbTarget{instID: inst.ID, path: p, sig: statSig(p)})
 			}
 		}
 	}
 
+	s.collectMu.Lock()
+	defer s.collectMu.Unlock()
+
+	staleRemoved := false
 	for stale := range s.dbCache {
 		if !seenPaths[stale] {
 			delete(s.dbCache, stale)
+			staleRemoved = true
 		}
 	}
 
-	var allRecords []CallRecord
-	var allImages []ImageEvent
+	var dirty []dbTarget
 	for _, tgt := range targets {
-		sig := statSig(tgt.path)
-		if c, ok := s.dbCache[tgt.path]; ok && c.sig == sig {
-			allRecords = append(allRecords, c.records...)
-			allImages = append(allImages, c.images...)
+		if c, ok := s.dbCache[tgt.path]; ok && c.sig == tgt.sig {
 			continue
 		}
-		recs, imgs := s.parseSingleDB(tgt.instID, tgt.path)
-		s.dbCache[tgt.path] = cachedDB{sig: sig, records: recs, images: imgs}
-		allRecords = append(allRecords, recs...)
-		allImages = append(allImages, imgs...)
+		dirty = append(dirty, tgt)
 	}
 
-	metaCopy := make(map[string]summaryMeta, len(s.summaryMeta))
-	for k, v := range s.summaryMeta {
-		metaCopy[k] = v
+	s.snapMu.RLock()
+	prev := s.latestSnap
+	s.snapMu.RUnlock()
+
+	// Fast unchanged path: zero slice/map allocations or deep copies!
+	if prev != nil && prev.instKey == instKey && prev.sumGen == sumGen && !staleRemoved && len(dirty) == 0 {
+		elapsedMs := float64(time.Since(t0).Microseconds()) / 1000.0
+		return prev, elapsedMs
 	}
+
+	if len(dirty) > 0 {
+		parseFn := s.parseSingleDB
+		if s.parseDBHook != nil {
+			parseFn = s.parseDBHook
+		}
+		if len(dirty) == 1 {
+			recs, imgs := parseFn(dirty[0].instID, dirty[0].path)
+			s.dbCache[dirty[0].path] = cachedDB{sig: dirty[0].sig, records: recs, images: imgs}
+		} else {
+			type parsedEntry struct {
+				path string
+				sig  fileSig
+				recs []CallRecord
+				imgs []ImageEvent
+			}
+			results := make([]parsedEntry, len(dirty))
+			workers := len(dirty)
+			if workers > 4 {
+				workers = 4
+			}
+			jobs := make(chan int, len(dirty))
+			for i := range dirty {
+				jobs <- i
+			}
+			close(jobs)
+			var wg sync.WaitGroup
+			for w := 0; w < workers; w++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					for idx := range jobs {
+						d := dirty[idx]
+						recs, imgs := parseFn(d.instID, d.path)
+						results[idx] = parsedEntry{path: d.path, sig: d.sig, recs: recs, imgs: imgs}
+					}
+				}()
+			}
+			wg.Wait()
+			for _, res := range results {
+				s.dbCache[res.path] = cachedDB{sig: res.sig, records: res.recs, images: res.imgs}
+			}
+		}
+	}
+
+	totalRecs := 0
+	totalImgs := 0
+	for _, tgt := range targets {
+		if c, ok := s.dbCache[tgt.path]; ok {
+			totalRecs += len(c.records)
+			totalImgs += len(c.images)
+		}
+	}
+	allRecords := make([]CallRecord, 0, totalRecs)
+	allImages := make([]ImageEvent, 0, totalImgs)
+	for _, tgt := range targets {
+		if c, ok := s.dbCache[tgt.path]; ok {
+			allRecords = append(allRecords, c.records...)
+			allImages = append(allImages, c.images...)
+		}
+	}
+
+	nextSnap := &Snapshot{
+		instKey:     instKey,
+		sumGen:      sumGen,
+		records:     allRecords,
+		images:      allImages,
+		summaryMeta: sumMeta,
+	}
+
+	s.snapMu.Lock()
+	s.latestSnap = nextSnap
+	s.snapMu.Unlock()
+
 	elapsedMs := float64(time.Since(t0).Microseconds()) / 1000.0
-	return allRecords, allImages, metaCopy, elapsedMs
+	return nextSnap, elapsedMs
+}
+
+func (s *Store) collect(instList []instances.Instance) ([]CallRecord, []ImageEvent, map[string]summaryMeta, float64) {
+	snap, elapsedMs := s.collectSnapshot(instList)
+	return snap.records, snap.images, snap.summaryMeta, elapsedMs
 }
 
 // TelemetryReport is the JSON/CLI payload returned by QueryTelemetry.
@@ -613,19 +890,57 @@ func matchesWorkspaceFilter(ws, filter string) bool {
 }
 
 func estimateCacheBustWasteUSD(modelName, modelID string, inp, cache int64, mode string) float64 {
+	return estimateCacheBustWasteUSDWithPricing(PricingForModel(modelName, modelID), inp, cache, mode)
+}
+
+func estimateCacheBustWasteUSDWithPricing(p ModelPricing, inp, cache int64, mode string) float64 {
 	prompt := inp + cache
 	if prompt <= 0 {
 		return 0
 	}
-	actual := ComputeCallCost(modelName, modelID, inp, cache, 0, 0, 0, mode)
+	actual := computeCallCostWithPricing(p, inp, cache, 0, 0, 0, mode)
 	targetCache := int64(float64(prompt) * 0.85)
 	targetInp := prompt - targetCache
-	baseline := ComputeCallCost(modelName, modelID, targetInp, targetCache, 0, 0, 0, mode)
+	baseline := computeCallCostWithPricing(p, targetInp, targetCache, 0, 0, 0, mode)
 	waste := (actual.InputUSD + actual.CacheUSD) - (baseline.InputUSD + baseline.CacheUSD)
 	if waste < 0 {
 		return 0
 	}
 	return waste
+}
+
+// TodaySavedByCacheUSD computes today's cache savings for instFilter directly from
+// an immutable Snapshot without building a full TelemetryReport.
+func (snap *Snapshot) TodaySavedByCacheUSD(instList []instances.Instance, mode, instFilter string, now time.Time) float64 {
+	if snap == nil || len(snap.records) == 0 {
+		return 0
+	}
+	if mode == "" {
+		mode = "std"
+	}
+	if mode == "nc_std" || mode == "nc_promo" {
+		return 0
+	}
+	startTS, endTS, _, _ := resolveBounds("today", now)
+	acctByInst, _ := buildAccountLookup(instList)
+	pr := newPricingResolver()
+
+	var totalSaved float64
+	for _, r := range snap.records {
+		if r.CacheRead <= 0 || r.Timestamp < startTS || r.Timestamp > endTS {
+			continue
+		}
+		if !matchesFilter(r.InstanceID, acctByInst[r.InstanceID], instFilter) {
+			continue
+		}
+		p := pr.PricingForModel(r.ModelName, r.ModelID)
+		rIn, rCache, _ := ratesForMode(p, mode)
+		saved := float64(r.CacheRead) * (rIn - rCache) / 1_000_000.0
+		if saved > 0 {
+			totalSaved += saved
+		}
+	}
+	return totalSaved
 }
 
 // QueryTelemetry computes aggregated token telemetry and API valuation.
@@ -650,15 +965,18 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 		ultraSubUSD = 0
 	}
 
-	records, imgs, metas, scanMs := s.collect(instList)
+	snap, scanMs := s.collectSnapshot(instList)
+	records, imgs, metas := snap.records, snap.images, snap.summaryMeta
+	pr := newPricingResolver()
 	now := time.Now()
+	nowUnix := now.Unix()
 	startTS, endTS, presetLabel, gran := resolveBounds(preset, now)
 
 	// Month ROI calculation across current calendar month
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()).Unix()
 	var mainMonthUSD, allMonthUSD float64
 	// 15m burn rate
-	cut15m := now.Unix() - 900
+	cut15m := nowUnix - 900
 	var tokens15m int64
 	var usd15m float64
 	var calls15m int
@@ -671,9 +989,15 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 		usd   float64
 	}
 	type wsBucket struct {
-		agg         WorkspaceAggregate
-		sessionSet  map[string]bool
-		modelCost   map[string]float64
+		agg        WorkspaceAggregate
+		sessionSet map[string]bool
+		modelCost  map[string]float64
+	}
+	type recentCandidate struct {
+		rec   CallRecord
+		acct  string
+		effWS string
+		usd   float64
 	}
 	modelMap := make(map[string]*modelBucket)
 	instMap := make(map[string]*InstAggregate)
@@ -684,47 +1008,57 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 	acctByInst, labelByInst := buildAccountLookup(instList)
 
 	var summary TelemetrySummary
-	var recent []RecentCall
+	var recentCands []recentCandidate
 	var windowFilteredRecords []CallRecord
 	var totalWorkspaceUSD float64
 
 	for _, r := range records {
 		acct := acctByInst[r.InstanceID]
-		if r.Timestamp >= monthStart && r.Timestamp <= now.Unix() {
-			mc := ComputeCallCost(r.ModelName, r.ModelID, r.Input, r.CacheRead, r.Output, r.Thinking, r.ResponseOut, mode)
-			allMonthUSD += mc.TotalUSD
-			if r.InstanceID == "main" {
-				mainMonthUSD += mc.TotalUSD
+		inMonth := r.Timestamp >= monthStart && r.Timestamp <= nowUnix
+		instMatch := matchesFilter(r.InstanceID, acct, instanceFilter)
+		if !inMonth && !instMatch {
+			continue
+		}
+
+		var effWS string
+		var isSubagent, wsMatch, in15m, inWindow bool
+		if instMatch {
+			inWindow = r.Timestamp >= startTS && r.Timestamp <= endTS
+			is15mTS := r.Timestamp >= cut15m && r.Timestamp <= nowUnix
+			if inWindow || is15mTS {
+				effWS, isSubagent = resolveEffectiveWorkspace(metas, r.InstanceID, r.CascadeID)
+				wsMatch = matchesWorkspaceFilter(effWS, workspaceFilter)
+				in15m = wsMatch && is15mTS
 			}
 		}
 
-		if !matchesFilter(r.InstanceID, acct, instanceFilter) {
+		if !inMonth && !in15m && !inWindow {
 			continue
 		}
 
-		effWS, isSubagent := resolveEffectiveWorkspace(metas, r.InstanceID, r.CascadeID)
-		wsMatch := matchesWorkspaceFilter(effWS, workspaceFilter)
+		// Compute cost and cache savings at most ONCE per record, using cached pricing lookup.
+		p := pr.PricingForModel(r.ModelName, r.ModelID)
+		cc, savedUSD := computeCallCostAndSavings(p, r.Input, r.CacheRead, r.Output, r.Thinking, r.ResponseOut, mode)
 
-		if wsMatch && r.Timestamp >= cut15m && r.Timestamp <= now.Unix() {
-			cc15 := ComputeCallCost(r.ModelName, r.ModelID, r.Input, r.CacheRead, r.Output, r.Thinking, r.ResponseOut, mode)
+		if inMonth {
+			allMonthUSD += cc.TotalUSD
+			if r.InstanceID == "main" {
+				mainMonthUSD += cc.TotalUSD
+			}
+		}
+
+		if !instMatch {
+			continue
+		}
+
+		if in15m {
 			tokens15m += r.Input + r.CacheRead + r.Output
-			usd15m += cc15.TotalUSD
+			usd15m += cc.TotalUSD
 			calls15m++
 		}
 
-		if r.Timestamp < startTS || r.Timestamp > endTS {
+		if !inWindow {
 			continue
-		}
-
-		cc := ComputeCallCost(r.ModelName, r.ModelID, r.Input, r.CacheRead, r.Output, r.Thinking, r.ResponseOut, mode)
-		ncMode := "nc_std"
-		if mode == "promo" || mode == "nc_promo" {
-			ncMode = "nc_promo"
-		}
-		ccNoCache := ComputeCallCost(r.ModelName, r.ModelID, r.Input, r.CacheRead, r.Output, r.Thinking, r.ResponseOut, ncMode)
-		savedUSD := ccNoCache.TotalUSD - cc.TotalUSD
-		if savedUSD < 0 {
-			savedUSD = 0
 		}
 
 		// Always aggregate ByWorkspace across the preset (after instanceFilter) so users
@@ -846,35 +1180,11 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 		tb.TotalUSD += cc.TotalUSD
 		tb.Calls++
 
-		title := metas[r.InstanceID+":"+r.CascadeID].Title
-		if title == "" {
-			title = r.CascadeID
-			if len(title) > 8 {
-				title = title[:8]
-			}
-		}
-		sm := computeSpeedMetrics(r.Input, r.CacheRead, r.Output, r.ResponseOut, r.TTFTMs, r.StreamMs)
-		recent = append(recent, RecentCall{
-			Timestamp:     r.Timestamp,
-			TimeStr:       time.Unix(r.Timestamp, 0).Format("01-02 15:04:05"),
-			InstanceID:    r.InstanceID,
-			Account:       acct,
-			CascadeID:     r.CascadeID,
-			Title:         title,
-			Workspace:     effWS,
-			WorkspaceName: workspaceDisplayName(effWS),
-			ModelName:     r.ModelName,
-			Input:         r.Input,
-			Cache:         r.CacheRead,
-			Output:        r.Output,
-			Thinking:      r.Thinking,
-			Response:      r.ResponseOut,
-			TTFTMs:        r.TTFTMs,
-			StreamMs:      r.StreamMs,
-			TotalMs:       sm.TotalMs,
-			TPS:           sm.TPS,
-			PrefillTPS:    sm.PrefillTPS,
-			USD:           cc.TotalUSD,
+		recentCands = append(recentCands, recentCandidate{
+			rec:   r,
+			acct:  acct,
+			effWS: effWS,
+			usd:   cc.TotalUSD,
 		})
 	}
 
@@ -915,7 +1225,7 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 			}
 			if !compacted && prevPrompt >= 15000 && prompt >= 15000 && cachePct < 40.0 && (prevCachePct >= 70.0 || (prevModel != "" && prevModel != r.ModelName)) {
 				summary.CacheBustCount++
-				summary.EstimatedWastedUSD += estimateCacheBustWasteUSD(r.ModelName, r.ModelID, r.Input, r.CacheRead, mode)
+				summary.EstimatedWastedUSD += estimateCacheBustWasteUSDWithPricing(pr.PricingForModel(r.ModelName, r.ModelID), r.Input, r.CacheRead, mode)
 			}
 			prevPrompt = prompt
 			prevCachePct = cachePct
@@ -1025,9 +1335,43 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 	}
 	sort.Slice(trend, func(i, j int) bool { return trend[i].Key < trend[j].Key })
 
-	sort.Slice(recent, func(i, j int) bool { return recent[i].Timestamp > recent[j].Timestamp })
-	if len(recent) > 30 {
-		recent = recent[:30]
+	sort.Slice(recentCands, func(i, j int) bool { return recentCands[i].rec.Timestamp > recentCands[j].rec.Timestamp })
+	if len(recentCands) > 30 {
+		recentCands = recentCands[:30]
+	}
+	recent := make([]RecentCall, 0, len(recentCands))
+	for _, cand := range recentCands {
+		r := cand.rec
+		title := metas[r.InstanceID+":"+r.CascadeID].Title
+		if title == "" {
+			title = r.CascadeID
+			if len(title) > 8 {
+				title = title[:8]
+			}
+		}
+		sm := computeSpeedMetrics(r.Input, r.CacheRead, r.Output, r.ResponseOut, r.TTFTMs, r.StreamMs)
+		recent = append(recent, RecentCall{
+			Timestamp:     r.Timestamp,
+			TimeStr:       time.Unix(r.Timestamp, 0).Format("01-02 15:04:05"),
+			InstanceID:    r.InstanceID,
+			Account:       cand.acct,
+			CascadeID:     r.CascadeID,
+			Title:         title,
+			Workspace:     cand.effWS,
+			WorkspaceName: workspaceDisplayName(cand.effWS),
+			ModelName:     r.ModelName,
+			Input:         r.Input,
+			Cache:         r.CacheRead,
+			Output:        r.Output,
+			Thinking:      r.Thinking,
+			Response:      r.ResponseOut,
+			TTFTMs:        r.TTFTMs,
+			StreamMs:      r.StreamMs,
+			TotalMs:       sm.TotalMs,
+			TPS:           sm.TPS,
+			PrefillTPS:    sm.PrefillTPS,
+			USD:           cand.usd,
+		})
 	}
 
 	wsOut := ""
@@ -1188,11 +1532,54 @@ func (s *Store) SearchConversations(ctx context.Context, instList []instances.In
 
 // SearchConversationsFiltered queries conversations with optional instance/account and project workspace filtering.
 func (s *Store) SearchConversationsFiltered(ctx context.Context, instList []instances.Instance, query, instFilter, workspaceFilter string, limit int) []SearchHit {
+	if ctx != nil && ctx.Err() != nil {
+		return nil
+	}
 	if limit <= 0 {
 		limit = 50
 	}
 	query = strings.TrimSpace(query)
 	workspaceFilter = strings.TrimSpace(workspaceFilter)
+
+	// Fast path for empty query: serve directly from mtime-cached immutable summaryMeta
+	// instead of reopening every instance's conversation_summaries.db on each request.
+	if query == "" {
+		metas, _ := s.getSummaries(instList)
+		acctByInst, _ := buildAccountLookup(instList)
+		allowedInst := make(map[string]bool, len(instList))
+		for _, inst := range instList {
+			if matchesFilter(inst.ID, acctByInst[inst.ID], instFilter) {
+				allowedInst[inst.ID] = true
+			}
+		}
+		var hits []SearchHit
+		for _, m := range metas {
+			if !allowedInst[m.InstanceID] || strings.TrimSpace(m.ParentID) != "" {
+				continue
+			}
+			if !matchesWorkspaceFilter(m.Workspace, workspaceFilter) {
+				continue
+			}
+			hits = append(hits, SearchHit{
+				InstanceID: m.InstanceID,
+				Account:    acctByInst[m.InstanceID],
+				CascadeID:  m.CascadeID,
+				Title:      m.Title,
+				Workspace:  m.Workspace,
+				Status:     m.Status,
+				StepCount:  m.StepCount,
+				ModifiedAt: m.ModifiedAt,
+			})
+		}
+		sort.Slice(hits, func(i, j int) bool {
+			return hits[i].ModifiedAt > hits[j].ModifiedAt
+		})
+		if len(hits) > limit {
+			hits = hits[:limit]
+		}
+		return hits
+	}
+
 	fetchLimit := limit
 	if workspaceFilter != "" && workspaceFilter != "all" {
 		fetchLimit = limit * 5
@@ -1215,38 +1602,6 @@ func (s *Store) SearchConversationsFiltered(ctx context.Context, instList []inst
 			}
 			con, err := openReadOnlySQLite(sumDB)
 			if err != nil {
-				continue
-			}
-
-			if query == "" {
-				rows, err := con.QueryContext(ctx,
-					`SELECT conversation_id, title, workspace_uris, status, step_count, last_modified_time
-					 FROM conversation_summaries
-					 WHERE parent_conversation_id = ''
-					 ORDER BY last_modified_time DESC LIMIT ?`, fetchLimit)
-				if err == nil {
-					for rows.Next() {
-						var h SearchHit
-						var ws string
-						if rows.Scan(&h.CascadeID, &h.Title, &ws, &h.Status, &h.StepCount, &h.ModifiedAt) == nil {
-							cleanWS := cleanWorkspaceURI(ws)
-							if !matchesWorkspaceFilter(cleanWS, workspaceFilter) {
-								continue
-							}
-							key := inst.ID + ":" + h.CascadeID
-							if seen[key] {
-								continue
-							}
-							seen[key] = true
-							h.InstanceID = inst.ID
-							h.Account = acct
-							h.Workspace = cleanWS
-							hits = append(hits, h)
-						}
-					}
-					rows.Close()
-				}
-				con.Close()
 				continue
 			}
 
@@ -1276,7 +1631,7 @@ func (s *Store) SearchConversationsFiltered(ctx context.Context, instList []inst
 			// Fallback LIKE search on title / workspace_uris
 			likePattern := "%" + query + "%"
 			lrows, err := con.QueryContext(ctx,
-				`SELECT conversation_id, title, workspace_uris, status, step_count, last_modified_time
+				`SELECT conversation_id, COALESCE(title, ''), COALESCE(workspace_uris, ''), COALESCE(status, ''), COALESCE(step_count, 0), COALESCE(last_modified_time, '')
 				 FROM conversation_summaries
 				 WHERE title LIKE ? OR workspace_uris LIKE ?
 				 ORDER BY last_modified_time DESC LIMIT ?`, likePattern, likePattern, fetchLimit)
@@ -1304,29 +1659,52 @@ func (s *Store) SearchConversationsFiltered(ctx context.Context, instList []inst
 				lrows.Close()
 			}
 
+			// Batch-fetch FTS-matched summaries via IN (...) instead of N+1 per-row queries.
+			unseenIDs := make([]string, 0, len(matchedIDs))
 			for _, cid := range matchedIDs {
-				key := inst.ID + ":" + cid
-				if seen[key] {
+				if !seen[inst.ID+":"+cid] {
+					unseenIDs = append(unseenIDs, cid)
+				}
+			}
+			const batchSize = 200
+			for start := 0; start < len(unseenIDs); start += batchSize {
+				end := start + batchSize
+				if end > len(unseenIDs) {
+					end = len(unseenIDs)
+				}
+				batch := unseenIDs[start:end]
+				placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+				args := make([]any, len(batch))
+				for i, cid := range batch {
+					args[i] = cid
+				}
+				brows, berr := con.QueryContext(ctx,
+					`SELECT conversation_id, COALESCE(title, ''), COALESCE(workspace_uris, ''), COALESCE(status, ''), COALESCE(step_count, 0), COALESCE(last_modified_time, ''), COALESCE(parent_conversation_id, '')
+					 FROM conversation_summaries WHERE conversation_id IN (`+placeholders+`)`, args...)
+				if berr != nil {
 					continue
 				}
-				var h SearchHit
-				var ws, pid string
-				err := con.QueryRowContext(ctx,
-					`SELECT conversation_id, title, workspace_uris, status, step_count, last_modified_time, parent_conversation_id
-					 FROM conversation_summaries WHERE conversation_id = ?`, cid).
-					Scan(&h.CascadeID, &h.Title, &ws, &h.Status, &h.StepCount, &h.ModifiedAt, &pid)
-				if err == nil && pid == "" {
-					cleanWS := cleanWorkspaceURI(ws)
-					if !matchesWorkspaceFilter(cleanWS, workspaceFilter) {
-						continue
+				for brows.Next() {
+					var h SearchHit
+					var ws, pid string
+					if brows.Scan(&h.CascadeID, &h.Title, &ws, &h.Status, &h.StepCount, &h.ModifiedAt, &pid) == nil && pid == "" {
+						cleanWS := cleanWorkspaceURI(ws)
+						if !matchesWorkspaceFilter(cleanWS, workspaceFilter) {
+							continue
+						}
+						key := inst.ID + ":" + h.CascadeID
+						if seen[key] {
+							continue
+						}
+						seen[key] = true
+						h.InstanceID = inst.ID
+						h.Account = acct
+						h.Workspace = cleanWS
+						h.Snippet = snipMap[h.CascadeID]
+						hits = append(hits, h)
 					}
-					seen[key] = true
-					h.InstanceID = inst.ID
-					h.Account = acct
-					h.Workspace = cleanWS
-					h.Snippet = snipMap[cid]
-					hits = append(hits, h)
 				}
+				brows.Close()
 			}
 			con.Close()
 		}
@@ -1423,13 +1801,7 @@ func (s *Store) ScanCache(instList []instances.Instance, keepCount int, activeID
 	if keepCount < 1 {
 		keepCount = 20
 	}
-	s.mu.Lock()
-	s.refreshSummaries(instList)
-	metas := make(map[string]summaryMeta, len(s.summaryMeta))
-	for k, v := range s.summaryMeta {
-		metas[k] = v
-	}
-	s.mu.Unlock()
+	metas, _ := s.getSummaries(instList)
 
 	summary := CacheSummary{
 		KeepCount:  keepCount,

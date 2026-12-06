@@ -799,13 +799,33 @@ func findProfilePID(profileDir, dataDir string, procs []procEntry) int {
 		}
 	}
 
-	reMarker := regexp.MustCompile(`--user-data-dir=(` + regexp.QuoteMeta(resolvedData) + `|` + regexp.QuoteMeta(filepath.Clean(dataDir)) + `)( |$)`)
 	for _, p := range procs {
-		if !strings.Contains(p.Command, "--type=") && reMarker.MatchString(p.Command) {
+		if strings.Contains(p.Command, "--type=") {
+			continue
+		}
+		if hasExactArgToken(p.Command, marker) || (markerRaw != marker && hasExactArgToken(p.Command, markerRaw)) {
 			return p.PID
 		}
 	}
 	return 0
+}
+
+func hasExactArgToken(cmd, token string) bool {
+	if token == "" {
+		return false
+	}
+	start := 0
+	for {
+		idx := strings.Index(cmd[start:], token)
+		if idx < 0 {
+			return false
+		}
+		end := start + idx + len(token)
+		if end == len(cmd) || cmd[end] == ' ' {
+			return true
+		}
+		start += idx + 1
+	}
 }
 
 // ReadDevToolsPort reads the ephemeral localhost CDP port written by Electron into

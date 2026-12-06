@@ -29,6 +29,9 @@ build: ensure-mcp-app
 	$(BUILD_ENV) go build -trimpath -ldflags "$(LDFLAGS)" -o bin/$(BINARY) ./cmd/agymate
 
 build-desktop: ensure-mcp-app
+	@if [ "$$(uname -s)" != "Darwin" ]; then \
+		echo "error: build-desktop requires macOS (Darwin) with CGO_ENABLED=1" >&2; exit 1; \
+	fi
 	@mkdir -p bin
 	MACOSX_DEPLOYMENT_TARGET=13.0 CGO_ENABLED=1 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/$(BINARY)-desktop ./cmd/agymate-desktop
 
@@ -72,12 +75,26 @@ build-app: build-desktop
 
 install-app: build build-app
 	@pkill -x AgyMate >/dev/null 2>&1 || true
-	@sleep 0.3
+	@i=0; while pgrep -x AgyMate >/dev/null 2>&1 && [ $$i -lt 30 ]; do sleep 0.1; i=$$((i + 1)); done; \
+		if pgrep -x AgyMate >/dev/null 2>&1; then \
+			pkill -9 -x AgyMate >/dev/null 2>&1 || true; \
+			j=0; while pgrep -x AgyMate >/dev/null 2>&1 && [ $$j -lt 10 ]; do sleep 0.1; j=$$((j + 1)); done; \
+		fi
 	@mkdir -p "$$HOME/.local/bin"
-	@cp bin/$(BINARY) "$$HOME/.local/bin/$(BINARY)"
-	@codesign --force --sign - "$$HOME/.local/bin/$(BINARY)" >/dev/null 2>&1 || true
-	@launchctl kickstart -k "gui/$$(id -u)/io.agymate.hub" >/dev/null 2>&1 || true
-	@for i in 1 2 3 4 5 6 7 8 9 10; do curl -fsS http://127.0.0.1:3778/api/health >/dev/null 2>&1 && break; sleep 0.3; done
+	@TMP_CLI="$$HOME/.local/bin/.$(BINARY).new.$$$$"; \
+		cp bin/$(BINARY) "$$TMP_CLI" && \
+		chmod 755 "$$TMP_CLI" && \
+		(codesign --force --sign - "$$TMP_CLI" >/dev/null 2>&1 || true) && \
+		mv -f "$$TMP_CLI" "$$HOME/.local/bin/$(BINARY)"
+	@SVC="gui/$$(id -u)/io.agymate.hub"; \
+		launchctl kickstart -k "$$SVC" >/dev/null 2>&1 || true; \
+		i=0; ready=0; \
+		while [ $$i -lt 28 ]; do \
+			if curl -fsS --noproxy '*' http://127.0.0.1:3778/api/health >/dev/null 2>&1; then ready=1; break; fi; \
+			if [ $$i -eq 10 ] || [ $$i -eq 22 ]; then launchctl kickstart -k "$$SVC" >/dev/null 2>&1 || true; fi; \
+			sleep 0.5; i=$$((i + 1)); \
+		done; \
+		if [ $$ready -ne 1 ]; then echo "warn: io.agymate.hub not ready on :3778 after 14s; launching AgyMate.app anyway" >&2; fi
 	@rm -rf /Applications/AgyMate.app
 	@cp -R bin/AgyMate.app /Applications/AgyMate.app
 	@xattr -cr /Applications/AgyMate.app
@@ -88,7 +105,10 @@ cross-check: ensure-mcp-app
 	CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o /dev/null ./cmd/agymate
 	CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -o /dev/null ./cmd/agymate
 	CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o /dev/null ./cmd/agymate
+	CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -o /dev/null ./cmd/agymate
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/agymate
+	CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go vet ./...
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go vet ./...
 
 serve: build
 	./bin/$(BINARY) serve

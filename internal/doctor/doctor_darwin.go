@@ -3,6 +3,7 @@
 package doctor
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -20,8 +21,10 @@ import (
 )
 
 const (
-	mainBundleID = "com.google.antigravity"
-	lsregister   = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Support/lsregister"
+	mainBundleID      = "com.google.antigravity"
+	lsregister        = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Support/lsregister"
+	doctorCmdTimeout  = 5 * time.Second
+	lsregisterTimeout = 10 * time.Second
 )
 
 var (
@@ -56,7 +59,9 @@ func envWithHome(base []string, home string) []string {
 // queryMainKeychainMetadata queries read-only macOS Keychain metadata for the
 // official Antigravity client under the real host home (NEVER passes -w).
 func queryMainKeychainMetadata(hostHome string) ([]byte, error) {
-	cmd := exec.Command("security", "find-generic-password", "-s", "gemini", "-a", "antigravity")
+	ctx, cancel := context.WithTimeout(context.Background(), doctorCmdTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "security", "find-generic-password", "-s", "gemini", "-a", "antigravity")
 	if hostHome != "" {
 		cmd.Env = envWithHome(os.Environ(), hostHome)
 	}
@@ -96,7 +101,10 @@ func getURLHandler(scheme string) string {
 	// Fast path: read user-level LaunchServices override via plutil (no CGO required).
 	if home := config.HostHomeDir(); home != "" {
 		plistPath := filepath.Join(home, "Library", "Preferences", "com.apple.LaunchServices", "com.apple.launchservices.secure.plist")
-		if out, err := exec.Command("/usr/bin/plutil", "-convert", "json", "-o", "-", plistPath).Output(); err == nil {
+		pctx, pcancel := context.WithTimeout(context.Background(), doctorCmdTimeout)
+		out, err := exec.CommandContext(pctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", plistPath).Output()
+		pcancel()
+		if err == nil {
 			if id := parseLaunchServicesHandlerJSON(out, scheme); id != "" {
 				return id
 			}
@@ -109,7 +117,9 @@ func getURLHandler(scheme string) string {
 		`ObjC.import("AppKit"); var u = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString(%s)); u ? $.NSBundle.bundleWithURL(u).bundleIdentifier.js : "";`,
 		string(schemeJSON),
 	)
-	if out, err := exec.Command("/usr/bin/osascript", "-l", "JavaScript", "-e", script).Output(); err == nil {
+	octx, ocancel := context.WithTimeout(context.Background(), doctorCmdTimeout)
+	defer ocancel()
+	if out, err := exec.CommandContext(octx, "/usr/bin/osascript", "-l", "JavaScript", "-e", script).Output(); err == nil {
 		return strings.TrimSpace(string(out))
 	}
 	return ""
@@ -128,7 +138,9 @@ func setURLHandler(scheme, bundleID string) error {
 		string(schemeJSON),
 		string(bundleJSON),
 	)
-	out, err := exec.Command("/usr/bin/osascript", "-l", "JavaScript", "-e", script).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), doctorCmdTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/usr/bin/osascript", "-l", "JavaScript", "-e", script).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("LSSetDefaultHandlerForURLScheme(%s -> %s) failed: %w (%s)", scheme, bundleID, err, strings.TrimSpace(string(out)))
 	}
@@ -434,7 +446,9 @@ func FixSafe(cfg config.Config, cliBin string) FixReport {
 		mainPath := config.ExpandPath(cfg.Paths.MainAppPath)
 		if mainPath != "" {
 			if _, err := os.Stat(mainPath); err == nil {
-				_ = exec.Command(lsregister, "-f", mainPath).Run()
+				lctx, lcancel := context.WithTimeout(context.Background(), lsregisterTimeout)
+				_ = exec.CommandContext(lctx, lsregister, "-f", mainPath).Run()
+				lcancel()
 			}
 		}
 	}
@@ -471,7 +485,7 @@ func FixSafe(cfg config.Config, cliBin string) FixReport {
 	}
 	if scPaths, err := EnsureSidecarForProfiles(cfg, cliBin); err != nil {
 		rep.Errors = append(rep.Errors, "注册 Sidecar 失败: "+err.Error())
-	} else {
+	} else if len(scPaths) > 0 {
 		rep.Fixed = append(rep.Fixed, fmt.Sprintf("已注册 Sidecar（%d 个目标）: %s", len(scPaths), scPaths[0]))
 	}
 	return rep

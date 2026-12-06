@@ -18,8 +18,43 @@ import (
 	"time"
 )
 
+type hudSyncCache struct {
+	instList       []instances.Instance
+	allSnaps       map[string]rpc.InstanceSnapshot
+	telSnapLoaded  bool
+	telSnap        *telemetry.Snapshot
+	speedLoaded    bool
+	speedByCID     map[string]telemetry.CascadeSpeedSummary
+	savedByFilter  map[string]float64
+	heatByFilter   map[string][]cdp.HUDHeatDay
+	detailByKey    map[string]telemetry.ConversationDetail
+	accountsLoaded bool
+	baseAccounts   []cdp.HUDAccountBrief
+	hudByInst      map[string]*cdp.HUDData
+}
+
+func newHUDSyncCache(instList []instances.Instance, allSnaps map[string]rpc.InstanceSnapshot) *hudSyncCache {
+	return &hudSyncCache{
+		instList:      instList,
+		allSnaps:      allSnaps,
+		savedByFilter: make(map[string]float64),
+		heatByFilter:  make(map[string][]cdp.HUDHeatDay),
+		detailByKey:   make(map[string]telemetry.ConversationDetail),
+		hudByInst:     make(map[string]*cdp.HUDData),
+	}
+}
+
 // SyncCDPOnce pushes Chinese localization & HUD state across reachable CDP targets.
+// Within a single sync cycle, telemetry snapshots, speed summaries, heatmaps,
+// conversation details, and multi-account summaries are shared across all windows,
+// and SSE "cdp" is broadcast strictly when target/port/injection state changes.
 func (s *Server) SyncCDPOnce(ctx context.Context, force bool) []cdp.TargetStatus {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.cdpSyncMu.Lock()
+	defer s.cdpSyncMu.Unlock()
+
 	cfg := s.Config()
 	s.mu.RLock()
 	instList := make([]instances.Instance, len(s.instList))
@@ -34,6 +69,7 @@ func (s *Server) SyncCDPOnce(ctx context.Context, force bool) []cdp.TargetStatus
 	}
 	s.mu.RUnlock()
 
+	portsDiscovered := false
 	if len(instList) == 0 {
 		instList = instances.DiscoverAll(cfg)
 	} else {
@@ -54,6 +90,7 @@ func (s *Server) SyncCDPOnce(ctx context.Context, force bool) []cdp.TargetStatus
 			}
 		}
 		if len(discoveredPorts) > 0 {
+			portsDiscovered = true
 			s.mu.Lock()
 			for i := range s.instList {
 				if p, ok := discoveredPorts[s.instList[i].ID]; ok && s.instList[i].CDPPort == 0 {
@@ -72,18 +109,26 @@ func (s *Server) SyncCDPOnce(ctx context.Context, force bool) []cdp.TargetStatus
 	}
 	colabSnap := s.colabCollector.Last()
 	now := time.Now()
+	syncCache := newHUDSyncCache(instList, snaps)
 
 	hudFn := func(instID string) *cdp.HUDData {
+		if cached, ok := syncCache.hudByInst[instID]; ok {
+			return cached
+		}
 		inst, ok := instByID[instID]
 		if !ok {
 			inst = instances.Instance{ID: instID, Running: true}
 		}
-		return s.buildHUDData(inst, snaps[inst.ID], instToday[inst.ID], instToday, liveSessions, colabSnap, cfg, now)
+		hd := s.buildHUDDataWithCache(ctx, inst, snaps[inst.ID], instToday[inst.ID], instToday, liveSessions, colabSnap, cfg, now, syncCache)
+		syncCache.hudByInst[instID] = hd
+		return hd
 	}
 
-	targets := s.cdpWatcher.SyncAll(ctx, instList, cfg, hudFn, force)
-	s.broadcast("cdp")
-	return targets
+	res := s.cdpWatcher.SyncAllDetailed(ctx, instList, cfg, hudFn, force)
+	if portsDiscovered || res.TargetsChanged {
+		s.broadcast("cdp")
+	}
+	return res.Targets
 }
 
 // buildHUDData assembles fully localized Simplified Chinese telemetry for an Antigravity window HUD.
@@ -96,6 +141,21 @@ func (s *Server) buildHUDData(
 	colabSnap colab.Snapshot,
 	cfg config.Config,
 	now time.Time,
+) *cdp.HUDData {
+	return s.buildHUDDataWithCache(context.Background(), inst, snap, today, allToday, liveSessions, colabSnap, cfg, now, nil)
+}
+
+func (s *Server) buildHUDDataWithCache(
+	ctx context.Context,
+	inst instances.Instance,
+	snap rpc.InstanceSnapshot,
+	today telemetry.InstAggregate,
+	allToday map[string]telemetry.InstAggregate,
+	liveSessions []hooks.LiveSession,
+	colabSnap colab.Snapshot,
+	cfg config.Config,
+	now time.Time,
+	cache *hudSyncCache,
 ) *cdp.HUDData {
 	badge := formatInstanceBadge(inst)
 	mismatched := inst.AccountMismatch != ""
@@ -282,7 +342,7 @@ func (s *Server) buildHUDData(
 		}
 	}
 
-	s.enrichHUDTelemetry(&hd, inst, snap, cfg, now)
+	s.enrichHUDTelemetryWithCache(ctx, &hd, inst, snap, cfg, now, cache)
 
 	return &hd
 }
@@ -331,17 +391,40 @@ func (s *Server) enrichHUDTelemetry(
 	cfg config.Config,
 	now time.Time,
 ) {
+	s.enrichHUDTelemetryWithCache(context.Background(), hd, inst, snap, cfg, now, nil)
+}
+
+func (s *Server) enrichHUDTelemetryWithCache(
+	ctx context.Context,
+	hd *cdp.HUDData,
+	inst instances.Instance,
+	snap rpc.InstanceSnapshot,
+	cfg config.Config,
+	now time.Time,
+	cache *hudSyncCache,
+) {
 	if hd == nil {
 		return
 	}
-	s.mu.RLock()
-	instList := make([]instances.Instance, len(s.instList))
-	copy(instList, s.instList)
-	allSnaps := make(map[string]rpc.InstanceSnapshot, len(s.snapshots))
-	for k, v := range s.snapshots {
-		allSnaps[k] = v
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	s.mu.RUnlock()
+
+	var instList []instances.Instance
+	var allSnaps map[string]rpc.InstanceSnapshot
+	if cache != nil {
+		instList = cache.instList
+		allSnaps = cache.allSnaps
+	} else {
+		s.mu.RLock()
+		instList = make([]instances.Instance, len(s.instList))
+		copy(instList, s.instList)
+		allSnaps = make(map[string]rpc.InstanceSnapshot, len(s.snapshots))
+		for k, v := range s.snapshots {
+			allSnaps[k] = v
+		}
+		s.mu.RUnlock()
+	}
 
 	if len(instList) == 0 {
 		instList = []instances.Instance{inst}
@@ -353,24 +436,79 @@ func (s *Server) enrichHUDTelemetry(
 		if hd.Account != "" {
 			filter = "acct:" + hd.Account
 		}
-		speedByCID = s.store.SummarizeLatestByCascade(instList, "all")
-		rep := s.store.QueryTelemetry(instList, "today", cfg.Pricing.Mode, filter, 0)
-		if rep.Summary.SavedByCacheUSD > 0 {
-			hd.CacheSavedLabel = formatMoney(rep.Summary.SavedByCacheUSD, cfg.Pricing)
-		}
-		// 12-week compact daily activity heatmap
-		hm := s.store.BuildHeatmap(instList, filter, cfg.Pricing.Mode, 12)
-		if len(hm) > 0 {
-			hd.Heatmap = make([]cdp.HUDHeatDay, 0, len(hm))
-			for _, d := range hm {
-				hd.Heatmap = append(hd.Heatmap, cdp.HUDHeatDay{
-					Date:   d.Date,
-					Tokens: d.Tokens,
-					Calls:  d.Calls,
-					USD:    d.CostUSD,
-					Level:  d.Level,
-				})
+
+		// Acquire ONE shared immutable telemetry snapshot per sync round instead of
+		// calling store.collect() 3x per window.
+		var telSnap *telemetry.Snapshot
+		if cache != nil {
+			if !cache.telSnapLoaded {
+				cache.telSnap = s.store.Snapshot(instList)
+				cache.telSnapLoaded = true
 			}
+			telSnap = cache.telSnap
+			if !cache.speedLoaded {
+				cache.speedByCID = telSnap.SummarizeLatestByCascade(instList, "all")
+				cache.speedLoaded = true
+			}
+			speedByCID = cache.speedByCID
+		} else {
+			telSnap = s.store.Snapshot(instList)
+			speedByCID = telSnap.SummarizeLatestByCascade(instList, "all")
+		}
+
+		var savedUSD float64
+		if cache != nil {
+			if cachedSaved, ok := cache.savedByFilter[filter]; ok {
+				savedUSD = cachedSaved
+			} else {
+				savedUSD = telSnap.TodaySavedByCacheUSD(instList, cfg.Pricing.Mode, filter, now)
+				cache.savedByFilter[filter] = savedUSD
+			}
+		} else {
+			savedUSD = telSnap.TodaySavedByCacheUSD(instList, cfg.Pricing.Mode, filter, now)
+		}
+		if savedUSD > 0 {
+			hd.CacheSavedLabel = formatMoney(savedUSD, cfg.Pricing)
+		}
+
+		// 12-week compact daily activity heatmap (memoized per account/instance filter per sync round).
+		var hudHeat []cdp.HUDHeatDay
+		if cache != nil {
+			if cachedHeat, ok := cache.heatByFilter[filter]; ok {
+				hudHeat = cachedHeat
+			} else {
+				hm := telSnap.BuildHeatmap(instList, filter, cfg.Pricing.Mode, 12)
+				if len(hm) > 0 {
+					hudHeat = make([]cdp.HUDHeatDay, 0, len(hm))
+					for _, d := range hm {
+						hudHeat = append(hudHeat, cdp.HUDHeatDay{
+							Date:   d.Date,
+							Tokens: d.Tokens,
+							Calls:  d.Calls,
+							USD:    d.CostUSD,
+							Level:  d.Level,
+						})
+					}
+				}
+				cache.heatByFilter[filter] = hudHeat
+			}
+		} else {
+			hm := telSnap.BuildHeatmap(instList, filter, cfg.Pricing.Mode, 12)
+			if len(hm) > 0 {
+				hudHeat = make([]cdp.HUDHeatDay, 0, len(hm))
+				for _, d := range hm {
+					hudHeat = append(hudHeat, cdp.HUDHeatDay{
+						Date:   d.Date,
+						Tokens: d.Tokens,
+						Calls:  d.Calls,
+						USD:    d.CostUSD,
+						Level:  d.Level,
+					})
+				}
+			}
+		}
+		if len(hudHeat) > 0 {
+			hd.Heatmap = hudHeat
 		}
 
 		// Populate active conversation speed metrics & recent turns
@@ -386,7 +524,18 @@ func (s *Server) enrichHUDTelemetry(
 					hd.Compacted = true
 				}
 			}
-			cd := s.store.QueryConversationDetail(context.Background(), instList, inst.ID, hd.ActiveCascadeID, cfg.Pricing.Mode)
+			detailKey := inst.ID + "|" + hd.ActiveCascadeID
+			var cd telemetry.ConversationDetail
+			if cache != nil {
+				if cachedCD, ok := cache.detailByKey[detailKey]; ok {
+					cd = cachedCD
+				} else {
+					cd = s.store.QueryConversationDetail(ctx, instList, inst.ID, hd.ActiveCascadeID, cfg.Pricing.Mode)
+					cache.detailByKey[detailKey] = cd
+				}
+			} else {
+				cd = s.store.QueryConversationDetail(ctx, instList, inst.ID, hd.ActiveCascadeID, cfg.Pricing.Mode)
+			}
 			if cd.Forensics != nil {
 				hd.ContextHealth = cd.Forensics.HealthGrade
 				hd.SpikeCount = cd.Forensics.SpikeCount
@@ -470,13 +619,44 @@ func (s *Server) enrichHUDTelemetry(
 		hd.CascadeContexts = ctxMap
 	}
 
-	// Build concise multi-account summary strip.
+	// Build concise multi-account summary strip (computed once per sync round and specialized per window).
+	var baseAccounts []cdp.HUDAccountBrief
+	if cache != nil && cache.accountsLoaded {
+		baseAccounts = cache.baseAccounts
+	} else {
+		baseAccounts = s.buildBaseHUDAccounts(instList, allSnaps, now)
+		if cache != nil {
+			cache.baseAccounts = baseAccounts
+			cache.accountsLoaded = true
+		}
+	}
+	if len(baseAccounts) > 0 {
+		hd.AccountCount = len(baseAccounts)
+		list := make([]cdp.HUDAccountBrief, len(baseAccounts))
+		copy(list, baseAccounts)
+		for i := range list {
+			list[i].Active = hd.Account != "" && strings.EqualFold(hd.Account, list[i].Email)
+		}
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].Active != list[j].Active {
+				return list[i].Active
+			}
+			return list[i].Email < list[j].Email
+		})
+		hd.Accounts = list
+	}
+}
+
+func (s *Server) buildBaseHUDAccounts(
+	instList []instances.Instance,
+	allSnaps map[string]rpc.InstanceSnapshot,
+	now time.Time,
+) []cdp.HUDAccountBrief {
 	type acctEntry struct {
 		email   string
 		plan    string
 		tight   float64
 		running int
-		active  bool
 	}
 	acctSeen := make(map[string]*acctEntry)
 	upsertAcct := func(email, plan string, tight float64, running int) {
@@ -488,10 +668,9 @@ func (s *Server) enrichHUDTelemetry(
 		ae := acctSeen[low]
 		if ae == nil {
 			ae = &acctEntry{
-				email:  em,
-				plan:   plan,
-				tight:  tight,
-				active: hd.Account != "" && strings.EqualFold(hd.Account, em),
+				email: em,
+				plan:  plan,
+				tight: tight,
 			}
 			acctSeen[low] = ae
 		} else {
@@ -550,26 +729,19 @@ func (s *Server) enrichHUDTelemetry(
 			upsertAcct(em, localizePlanName(cached.PlanName, cached.TierID), tight, 0)
 		}
 	}
-	if len(acctSeen) > 0 {
-		hd.AccountCount = len(acctSeen)
-		list := make([]cdp.HUDAccountBrief, 0, len(acctSeen))
-		for _, ae := range acctSeen {
-			list = append(list, cdp.HUDAccountBrief{
-				Email:        ae.email,
-				PlanName:     ae.plan,
-				TightestPct:  ae.tight,
-				Active:       ae.active,
-				RunningSlots: ae.running,
-			})
-		}
-		sort.Slice(list, func(i, j int) bool {
-			if list[i].Active != list[j].Active {
-				return list[i].Active
-			}
-			return list[i].Email < list[j].Email
-		})
-		hd.Accounts = list
+	if len(acctSeen) == 0 {
+		return nil
 	}
+	list := make([]cdp.HUDAccountBrief, 0, len(acctSeen))
+	for _, ae := range acctSeen {
+		list = append(list, cdp.HUDAccountBrief{
+			Email:        ae.email,
+			PlanName:     ae.plan,
+			TightestPct:  ae.tight,
+			RunningSlots: ae.running,
+		})
+	}
+	return list
 }
 
 func formatInstanceBadge(inst instances.Instance) string {

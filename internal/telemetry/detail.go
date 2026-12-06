@@ -212,7 +212,15 @@ type RestoredChunk struct {
 
 // SummarizeLatestByCascade computes fast speed/compaction summaries per conversation from cached telemetry.
 func (s *Store) SummarizeLatestByCascade(instList []instances.Instance, instFilter string) map[string]CascadeSpeedSummary {
-	records, _, _, _ := s.collect(instList)
+	return s.Snapshot(instList).SummarizeLatestByCascade(instList, instFilter)
+}
+
+// SummarizeLatestByCascade computes speed/compaction summaries per conversation from an immutable Snapshot.
+func (snap *Snapshot) SummarizeLatestByCascade(instList []instances.Instance, instFilter string) map[string]CascadeSpeedSummary {
+	if snap == nil || len(snap.records) == 0 {
+		return make(map[string]CascadeSpeedSummary)
+	}
+	records := snap.records
 	acctByInst, _ := buildAccountLookup(instList)
 
 	type accum struct {
@@ -294,6 +302,11 @@ func (s *Store) SummarizeLatestByCascade(instList []instances.Instance, instFilt
 
 // BuildHeatmap returns chronologically ordered daily token/cost activity over the trailing N weeks.
 func (s *Store) BuildHeatmap(instList []instances.Instance, instFilter, mode string, weeks int) []HeatmapDay {
+	return s.Snapshot(instList).BuildHeatmap(instList, instFilter, mode, weeks)
+}
+
+// BuildHeatmap computes daily token/cost heatmap cells directly from an immutable Snapshot.
+func (snap *Snapshot) BuildHeatmap(instList []instances.Instance, instFilter, mode string, weeks int) []HeatmapDay {
 	if weeks <= 0 {
 		weeks = 12
 	}
@@ -305,7 +318,13 @@ func (s *Store) BuildHeatmap(instList []instances.Instance, instFilter, mode str
 		mode = "std"
 	}
 
-	records, imgs, _, _ := s.collect(instList)
+	var records []CallRecord
+	var imgs []ImageEvent
+	if snap != nil {
+		records = snap.records
+		imgs = snap.images
+	}
+	pr := newPricingResolver()
 	acctByInst, _ := buildAccountLookup(instList)
 	loc := time.Now().Location()
 	now := time.Now().In(loc)
@@ -333,7 +352,7 @@ func (s *Store) BuildHeatmap(instList []instances.Instance, instFilter, mode str
 			d = &dayAgg{}
 			buckets[dateKey] = d
 		}
-		cc := ComputeCallCost(r.ModelName, r.ModelID, r.Input, r.CacheRead, r.Output, r.Thinking, r.ResponseOut, mode)
+		cc := computeCallCostWithPricing(pr.PricingForModel(r.ModelName, r.ModelID), r.Input, r.CacheRead, r.Output, r.Thinking, r.ResponseOut, mode)
 		d.calls++
 		d.tokens += r.Input + r.CacheRead + r.Output
 		d.usd += cc.TotalUSD
@@ -461,7 +480,10 @@ func (s *Store) restoreTranscriptFromFTS(instList []instances.Instance, instFilt
 	return nil
 }
 
-func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.Instance, instFilter, cascadeID, mode string) ConversationDetail {
+func (s *Store) QueryConversationDetail(ctx context.Context, instList []instances.Instance, instFilter, cascadeID, mode string) ConversationDetail {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	detail := ConversationDetail{
 		CascadeID: cascadeID,
 	}
@@ -472,14 +494,8 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 		mode = "std"
 	}
 
-	// Refresh summaries so title/workspace are available.
-	s.mu.Lock()
-	s.refreshSummaries(instList)
-	metas := make(map[string]summaryMeta, len(s.summaryMeta))
-	for k, v := range s.summaryMeta {
-		metas[k] = v
-	}
-	s.mu.Unlock()
+	// Refresh summaries via independent lock & immutable map (zero deep copy, never blocks on dbCache scans).
+	metas, _ := s.getSummaries(instList)
 
 	var dbPath string
 	var resolvedInst string
@@ -549,6 +565,24 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 		return detail
 	}
 
+	enumOverrides, rules, pricingGen := loadActivePricingOverridesWithGen()
+	pr := &pricingResolver{rules: rules, gen: pricingGen, cache: make(map[string]ModelPricing, 8)}
+
+	sig := statSig(dbPath)
+	cacheKey := dbPath + "\x00" + mode
+	s.detailMu.RLock()
+	if cached, ok := s.detailCache[cacheKey]; ok &&
+		cached.sig == sig &&
+		cached.pricingGen == pricingGen &&
+		cached.title == detail.Title &&
+		cached.workspace == detail.Workspace &&
+		cached.detail.InstanceID == resolvedInst {
+		out := cached.detail
+		s.detailMu.RUnlock()
+		return out
+	}
+	s.detailMu.RUnlock()
+
 	con, err := openReadOnlySQLite(dbPath)
 	if err != nil {
 		return detail
@@ -561,7 +595,7 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 	tsByStep := make(map[int]int64)
 	pendingUser := ""
 
-	stepRows, err := con.Query(`SELECT idx, step_type, metadata, step_payload FROM steps ORDER BY idx ASC`)
+	stepRows, err := con.QueryContext(ctx, `SELECT idx, step_type, metadata, step_payload FROM steps ORDER BY idx ASC`)
 	if err == nil {
 		for stepRows.Next() {
 			var idx, stype int
@@ -641,7 +675,7 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 		stepRows.Close()
 	}
 
-	grows, err := con.Query(`SELECT idx, data FROM gen_metadata ORDER BY idx ASC`)
+	grows, err := con.QueryContext(ctx, `SELECT idx, data FROM gen_metadata ORDER BY idx ASC`)
 	if err != nil {
 		return detail
 	}
@@ -687,7 +721,7 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 		}
 		mid := m1.firstString(19)
 		mn := m1.firstString(21)
-		modelName := resolveModelName(me, mid, mn, s.labelFn)
+		modelName := resolveModelNameWithEnums(me, mid, mn, s.labelFn, enumOverrides)
 
 		var ts int64
 		for _, f := range m1[20] {
@@ -723,7 +757,8 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 		ttftMs := parseProtoDurationMs(m1.firstBytes(11))
 		streamMs := parseProtoDurationMs(m1.firstBytes(12))
 		sm := computeSpeedMetrics(inp, cache, out, resp, ttftMs, streamMs)
-		cc := ComputeCallCost(modelName, mid, inp, cache, out, think, resp, mode)
+		p := pr.PricingForModel(modelName, mid)
+		cc := computeCallCostWithPricing(p, inp, cache, out, think, resp, mode)
 
 		isSpike := false
 		if len(turns) > 0 && !compacted && (delta >= 25_000 || (prevPrompt > 0 && delta >= 15_000 && float64(delta) >= float64(prevPrompt)*0.25)) {
@@ -747,7 +782,7 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 				default:
 					bustReason = "prefix_change"
 				}
-				wastedUSD = estimateCacheBustWasteUSD(modelName, mid, inp, cache, mode)
+				wastedUSD = estimateCacheBustWasteUSDWithPricing(p, inp, cache, mode)
 			}
 		}
 
@@ -835,6 +870,39 @@ func (s *Store) QueryConversationDetail(_ context.Context, instList []instances.
 		turns = turns[len(turns)-60:]
 	}
 	detail.Turns = turns
+
+	if ctx.Err() == nil {
+		s.detailMu.Lock()
+		s.detailSeq++
+		if len(s.detailCache) >= maxDetailCacheEntries {
+			if _, exists := s.detailCache[cacheKey]; !exists {
+				var oldestKey string
+				var oldestSeq int64
+				first := true
+				for k, v := range s.detailCache {
+					if first || v.usedAt < oldestSeq {
+						oldestKey = k
+						oldestSeq = v.usedAt
+						first = false
+					}
+				}
+				if oldestKey != "" {
+					delete(s.detailCache, oldestKey)
+				}
+			}
+		}
+		s.detailCache[cacheKey] = cachedDetail{
+			sig:        sig,
+			mode:       mode,
+			pricingGen: pricingGen,
+			title:      detail.Title,
+			workspace:  detail.Workspace,
+			detail:     detail,
+			usedAt:     s.detailSeq,
+		}
+		s.detailMu.Unlock()
+	}
+
 	return detail
 }
 
