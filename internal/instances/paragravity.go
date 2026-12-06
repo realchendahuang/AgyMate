@@ -398,13 +398,21 @@ func healHomeSymlinks(realHome, profileHome, policy string) (repaired []string, 
 			if err != nil || linfo.Mode()&os.ModeSymlink == 0 {
 				continue
 			}
+			if target, rerr := os.Readlink(dst); rerr == nil && isTCCProtectedSymlink(ent.Name(), target) {
+				continue
+			}
 			if _, err := os.Stat(dst); err == nil {
 				continue
 			}
 			// Broken symlink! Remove it, and recreate if realHome has the item.
 			_ = os.Remove(dst)
 			src := filepath.Join(realHome, ent.Name())
-			if _, err := os.Stat(src); err == nil {
+			if isTCCProtectedSymlink(ent.Name(), src) {
+				if createLink(src, dst) {
+					repaired = append(repaired, ent.Name())
+					continue
+				}
+			} else if _, err := os.Stat(src); err == nil {
 				if createLink(src, dst) {
 					repaired = append(repaired, ent.Name())
 					continue
@@ -425,6 +433,14 @@ func healHomeSymlinks(realHome, profileHome, policy string) (repaired []string, 
 	for _, item := range items {
 		src := filepath.Join(realHome, item)
 		dst := filepath.Join(profileHome, item)
+		if isTCCProtectedSymlink(item, src) {
+			if _, err := os.Lstat(dst); os.IsNotExist(err) {
+				if createLink(src, dst) {
+					repaired = append(repaired, item)
+				}
+			}
+			continue
+		}
 		if _, err := os.Stat(src); err == nil {
 			if _, err := os.Lstat(dst); os.IsNotExist(err) {
 				if createLink(src, dst) {
@@ -693,7 +709,9 @@ func DeleteProfile(cfg config.Config, name string, forceStop bool) error {
 		appsDir := filepath.Join(realHome, "Applications")
 		stubPath := filepath.Join(appsDir, fmt.Sprintf("Antigravity (%s).app", name))
 		if filepath.Dir(stubPath) == appsDir {
-			_ = os.RemoveAll(stubPath)
+			if _, lerr := os.Lstat(stubPath); lerr == nil {
+				_ = os.RemoveAll(stubPath)
+			}
 		}
 	}
 	return nil
@@ -750,7 +768,6 @@ func CreateProfile(cfg config.Config, opts CreateProfileOpts) (ProfileMeta, erro
 		return ProfileMeta{}, err
 	}
 	hardenProfilePerms(profileDir)
-	_ = createMacOSLauncherStub(name)
 	return meta, nil
 }
 
@@ -826,14 +843,17 @@ func EnsureMacOSLauncherStub(name string) error {
 }
 
 func resolveCLIBin(realHome string) string {
-	if exe, err := os.Executable(); err == nil && filepath.Base(exe) == "agymate" && fileExists(exe) {
+	if exe, err := os.Executable(); err == nil && config.IsCLIBinaryPath(exe) && fileExists(exe) {
+		if realPath, rerr := filepath.EvalSymlinks(exe); rerr == nil && config.IsCLIBinaryPath(realPath) {
+			return realPath
+		}
 		return exe
 	}
 	localBin := filepath.Join(realHome, ".local", "bin", "agymate")
 	if fileExists(localBin) {
 		return localBin
 	}
-	if p, err := exec.LookPath("agymate"); err == nil && p != "" {
+	if p, err := exec.LookPath("agymate"); err == nil && p != "" && !config.IsDesktopAppExecutable(p) {
 		return p
 	}
 	return localBin
@@ -939,7 +959,18 @@ func resolveAppBinary(cfg config.Config) string {
 }
 
 func buildProfileLaunchArgs(cfg config.Config, resolvedData, workspace string) ([]string, error) {
+	return buildProfileLaunchArgsForOS(cfg, resolvedData, workspace, runtime.GOOS)
+}
+
+func buildProfileLaunchArgsForOS(cfg config.Config, resolvedData, workspace, goos string) ([]string, error) {
 	args := []string{"--user-data-dir=" + resolvedData}
+	if goos == "darwin" {
+		// Isolated sandboxes intentionally omit ~/Library/Keychains so Antigravity >= 2.36
+		// falls back to jetski-standalone-oauth-token instead of reading the host keychain.
+		// Passing --use-mock-keychain keeps Chromium/Electron os_crypt off the missing
+		// sandbox keychain so macOS never pops up "找不到用于储存“Chrome”的钥匙串".
+		args = append(args, "--use-mock-keychain")
+	}
 	if cfg.CDP.Enabled && (cfg.CDP.WindowHUD || cfg.CDP.ZhInject) {
 		// Antigravity 2.33+ disables default DevToolsActivePort; port=0 binds an ephemeral localhost CDP port.
 		args = append(args, "--remote-debugging-port=0")

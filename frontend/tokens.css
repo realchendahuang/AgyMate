@@ -1,0 +1,1333 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap");
+
+/* ==========================================================================
+ * Tone UI (Tone UI) — TN-BRAND-111 (v10.0 Unified Liquid Glass Standard)
+ * - Pure #FFFFFF Light & #09090B Obsidian Dark neutral content planes
+ * - Zero-config Apple Liquid Glass optical layer on floating chrome & navigation
+ * - High-contrast monochrome primary controls, #0B7FFF/#4099FF functional accent
+ * - Neutral chart scale, CJK guardrails, mobile safe-area & desktop shell tokens
+ * ========================================================================== */
+
+:root {
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+
+  /* 1. 14-Step Pure Neutral Ladder (R=G=B, 0% Yellow Cast, 0% Blue Cast) */
+  --tone-neutral-0: #ffffff;
+  --tone-neutral-50: #f8f8f8;
+  --tone-neutral-100: #f2f2f2;
+  --tone-neutral-150: #ececec;
+  --tone-neutral-200: #e5e5e5;
+  --tone-neutral-300: #d4d4d4;
+  --tone-neutral-400: #a3a3a3;
+  --tone-neutral-500: #737373;
+  --tone-neutral-600: #595959;
+  --tone-neutral-700: #3f3f3f;
+  --tone-neutral-800: #262626;
+  --tone-neutral-850: #1e1e1e;
+  --tone-neutral-900: #161616;
+  --tone-neutral-950: #0a0a0a;
+
+  /* 2. Light Semantic Surfaces (Pure #FFFFFF Canvas, Cards & Sidebar) */
+  --tone-bg: #ffffff;
+  --tone-bg-surface: #ffffff;
+  --tone-bg-card: #ffffff;
+  --tone-bg-sidebar: #ffffff;
+  --tone-bg-recessed: #fafafa;
+  --tone-bg-subtle: #fafafa;
+  --tone-bg-muted: #f4f4f5;
+  --tone-bg-elevated: #ffffff;
+  --tone-bg-popover: #ffffff;
+  --tone-bg-input: #ffffff;
+  --tone-bg-hover: rgba(9, 9, 11, 0.04);
+  --tone-bg-selected: #f4f4f5;
+  --tone-bg-active: rgba(9, 9, 11, 0.07);
+  --tone-bg-bubble: #f4f4f5;
+  --tone-scrim: rgba(9, 9, 11, 0.28);
+
+  /* 3. Light Content Inks (Opaque Neutral HEX — Full WCAG 2.1 AA/AAA: 5.42:1 to 19.90:1) */
+  --tone-ink: #09090b;
+  --tone-ink-secondary: #3f3f46;
+  --tone-ink-muted: #52525b;
+  --tone-ink-faint: #63636b;
+
+  /* 4. Pure Monochrome Primary & Secondary Actions (19.90:1 AAA — Never Tinted by Accent) */
+  --tone-primary: #09090b;
+  --tone-primary-hover: #27272a;
+  --tone-primary-active: #000000;
+  --tone-ink-on-primary: #ffffff;
+
+  --tone-secondary: #f4f4f5;
+  --tone-secondary-hover: #e4e4e7;
+  --tone-ink-on-secondary: #09090b;
+
+  /* 5. Independent Functional Accent (Default: Functional Blue — Links, Focus, Dots, Charts) */
+  --tone-accent: #0b7fff;
+  --tone-accent-hover: #0066dd;
+  --tone-accent-ink: #0066dd;
+  --tone-accent-soft: #eff6ff;
+  --tone-accent-border: #bfdbfe;
+
+  /* 6. Crisp Neutral Hairlines, Focus Rings & Top Specular Edge */
+  --tone-border: #e4e4e7;
+  --tone-border-subtle: #f4f4f5;
+  --tone-border-strong: #d4d4d8;
+  --tone-border-hover: #a1a1aa;
+  --tone-ring: rgba(11, 127, 255, 0.28);
+  --tone-ring-neutral: rgba(9, 9, 11, 0.14);
+  --tone-specular-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.85);
+
+  /* 7. Five Refined Semantic Status Groups (Calm Dot/Icon Hues + Solid AA Destructive Fill) */
+  --tone-success: #16a34a;
+  --tone-success-ink: #15803d;
+  --tone-success-soft: #f2fbf5;
+  --tone-success-border: #dcfce7;
+
+  --tone-warning: #d97706;
+  --tone-warning-ink: #a16207;
+  --tone-warning-soft: #fefaf0;
+  --tone-warning-border: #fef3c7;
+
+  --tone-danger: #dc2626;
+  --tone-danger-solid: #dc2626;
+  --tone-danger-ink: #b91c1c;
+  --tone-danger-soft: #fef5f5;
+  --tone-danger-border: #fee2e2;
+  --tone-ink-on-danger: #ffffff;
+
+  --tone-info: #2563eb;
+  --tone-info-ink: #1d4ed8;
+  --tone-info-soft: #f0f6ff;
+  --tone-info-border: #dbeafe;
+
+  --tone-ai: #7c3aed;
+  --tone-ai-ink: #6d28d9;
+  --tone-ai-soft: #f7f4ff;
+  --tone-ai-border: #ede9fe;
+
+  /* 8. Pure Neutral Data Visualization Scale (3 Monochrome Steps + Functional Accent + Goal Green) */
+  --tone-chart-1: #09090b;
+  --tone-chart-2: #52525b;
+  --tone-chart-3: #a1a1aa;
+  --tone-chart-4: #0b7fff;
+  --tone-chart-5: #15803d;
+
+  /* 9. Typography Stacks (Zero-Serif Sans + CJK-Protected Monospace) */
+  --tone-font-sans:
+    "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC",
+    "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --tone-font-mono:
+    "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "PingFang SC",
+    "Microsoft YaHei UI", "Noto Sans SC", monospace;
+
+  /* Relative UI Font-Size Ladder (Never Scales Root rem Icons/Spacing) */
+  --tone-ui-font-size: 14px;
+  --tone-text-2xs: calc(var(--tone-ui-font-size) - 5px);
+  --tone-text-xs: calc(var(--tone-ui-font-size) - 3px);
+  --tone-text-sm: calc(var(--tone-ui-font-size) - 2px);
+  --tone-text-caption: calc(var(--tone-ui-font-size) - 1px);
+  --tone-text-base: var(--tone-ui-font-size);
+  --tone-text-lg: calc(var(--tone-ui-font-size) + 2px);
+  --tone-text-xl: calc(var(--tone-ui-font-size) + 4px);
+  --tone-text-2xl: calc(var(--tone-ui-font-size) + 10px);
+  --tone-text-3xl: calc(var(--tone-ui-font-size) + 16px);
+
+  /* 10. Nested Concentric Radius Ladder (Balanced Default; Outer >= Inner + Padding) */
+  --tone-radius-xs: 4px;
+  --tone-radius-sm: 6px;
+  --tone-radius-md: 8px;
+  --tone-radius-lg: 10px;
+  --tone-radius-xl: 12px;
+  --tone-radius-2xl: 16px;
+  --tone-radius-pill: 9999px;
+
+  /* 11. Whisper-Light Neutral Shadows & Focus Halo */
+  --tone-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --tone-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06), 0 1px 2px -1px rgba(0, 0, 0, 0.04);
+  --tone-shadow-md: 0 4px 16px -2px rgba(0, 0, 0, 0.08), 0 2px 6px -2px rgba(0, 0, 0, 0.04);
+  --tone-shadow-lg: 0 12px 32px -6px rgba(0, 0, 0, 0.14), 0 4px 10px -4px rgba(0, 0, 0, 0.06);
+  --tone-shadow-composer: 0 1px 3px rgba(0, 0, 0, 0.04), 0 6px 18px rgba(0, 0, 0, 0.04);
+  --tone-shadow-focus: 0 0 0 3px var(--tone-ring);
+
+  /* Backward-compatible semantic shadow aliases */
+  --tone-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(9, 9, 11, 0.08);
+  --tone-shadow-popover:
+    0 8px 24px -4px rgba(0, 0, 0, 0.1), 0 2px 6px -1px rgba(0, 0, 0, 0.04),
+    0 0 0 1px rgba(9, 9, 11, 0.08);
+  --tone-shadow-sheet: -12px 0 32px -8px rgba(0, 0, 0, 0.12);
+
+  /* 12. Motion Duration Ladder (Crisp Default; Conventional UI <= 250ms; Exit Faster Than Enter) */
+  --tone-dur-instant: 75ms;
+  --tone-dur-micro: 110ms;
+  --tone-dur-control: 160ms;
+  --tone-dur-surface: 220ms;
+  --tone-dur-sheet: 300ms;
+  --tone-dur-spring: 360ms;
+  --tone-dur-roll: 480ms;
+  --tone-dur-fast: 110ms;
+  --tone-dur-base: 160ms;
+  --tone-dur-panel: 220ms;
+
+  /* Cubic-Bezier Source of Truth (DTCG-Compatible & Fallback; Never ease-in) */
+  --tone-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --tone-ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --tone-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --tone-ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+  --tone-ease-spring-snappy: cubic-bezier(0.22, 1.06, 0.36, 1);
+  --tone-ease-spring-soft: cubic-bezier(0.19, 1, 0.22, 1);
+
+  /* 13. Multi-Density Rhythm Tokens (Comfortable Default) */
+  --tone-row-py: 10px;
+  --tone-card-p: 20px;
+  --tone-control-h: 36px;
+
+  /* 14. Multi-Platform Shell, Mobile Safe-Area & Bottom Sheet Handle Tokens */
+  --tone-titlebar-h: 38px;
+  --tone-traffic-lights-w: 78px;
+  --tone-safe-top: env(safe-area-inset-top, 0px);
+  --tone-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --tone-safe-left: env(safe-area-inset-left, 0px);
+  --tone-safe-right: env(safe-area-inset-right, 0px);
+  --tone-mobile-header-h: 52px;
+  --tone-mobile-tabbar-h: 56px;
+  --tone-sheet-handle-w: 36px;
+  --tone-sheet-handle-h: 4px;
+
+  /* 15. Apple Liquid Glass Optical Tokens (Floating Chrome Only — Never Content Cards) */
+  --tone-glass-bg: rgba(255, 255, 255, 0.72);
+  --tone-glass-bg-clear: rgba(255, 255, 255, 0.48);
+  --tone-glass-bg-elevated: rgba(255, 255, 255, 0.84);
+  --tone-glass-blur: 18px;
+  --tone-glass-blur-clear: 14px;
+  --tone-glass-saturate: 185%;
+  --tone-glass-brightness: 1.03;
+  --tone-glass-border: rgba(9, 9, 11, 0.085);
+  --tone-glass-specular: rgba(255, 255, 255, 0.96);
+  --tone-glass-specular-mid: rgba(255, 255, 255, 0.24);
+  --tone-glass-specular-bottom: rgba(255, 255, 255, 0.48);
+  --tone-glass-glint: rgba(255, 255, 255, 0.62);
+  --tone-glass-pill-bg: rgba(9, 9, 11, 0.08);
+  --tone-glass-pill-border: rgba(9, 9, 11, 0.06);
+  --tone-glass-shadow:
+    0 8px 28px -6px rgba(9, 9, 11, 0.11), 0 2px 8px -2px rgba(9, 9, 11, 0.05),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.96), inset 0 -1px 0.5px rgba(255, 255, 255, 0.45);
+  --tone-glass-shadow-sm:
+    0 4px 16px -4px rgba(9, 9, 11, 0.09), 0 1px 4px -1px rgba(9, 9, 11, 0.04),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.94);
+}
+
+/* Progressive Physics Spring Upgrade via CSS linear() (Chrome 113+ / Safari 17.2+ / FF 112+) */
+@supports (animation-timing-function: linear(0, 1)) {
+  :root {
+    /* 1. Critically Damped Spring: k=520, c=45.6, m=1, zeta=1.000 (Zero Bounce) */
+    --tone-ease-spring: linear(
+      0,
+      0.0644,
+      0.1988,
+      0.3487,
+      0.4885,
+      0.608,
+      0.705,
+      0.7812,
+      0.8395,
+      0.8833,
+      0.9159,
+      0.9397,
+      0.957,
+      0.9695,
+      0.9785,
+      0.9849,
+      0.9894,
+      0.9926,
+      0.9948,
+      0.9964,
+      1
+    );
+    /* 2. Micro-Tactile Detent Spring: k=580, c=37.5, m=1, zeta=0.779 (<= 2% Overshoot) */
+    --tone-ease-spring-snappy: linear(
+      0,
+      0.0537,
+      0.1773,
+      0.3286,
+      0.481,
+      0.6189,
+      0.735,
+      0.8274,
+      0.897,
+      0.9469,
+      0.9806,
+      1.0017,
+      1.0136,
+      1.019,
+      1.0203,
+      1.019,
+      1.0164,
+      1.0133,
+      1.0102,
+      1.0075,
+      1.0052,
+      1.0033,
+      1
+    );
+    /* 3. Soft Settling Spring: k=280, c=33.5, m=1, zeta=1.001 (Rolling Number / Toast Stack) */
+    --tone-ease-spring-soft: linear(
+      0,
+      0.055,
+      0.1733,
+      0.3099,
+      0.4419,
+      0.5587,
+      0.657,
+      0.7369,
+      0.8004,
+      0.8498,
+      0.8879,
+      0.9168,
+      0.9385,
+      0.9548,
+      0.9669,
+      0.9759,
+      0.9825,
+      0.9873,
+      0.9908,
+      0.9934,
+      0.9952,
+      0.9966,
+      1
+    );
+  }
+}
+
+/* ==========================================================================
+ * Dark Polarity (Deep Obsidian #09090B -> #111113 -> #18181B)
+ * ========================================================================== */
+
+.dark,
+[data-theme="dark"],
+[data-tn-mode="dark"] {
+  color-scheme: dark;
+
+  /* Dark Semantic Surfaces */
+  --tone-bg: #09090b;
+  --tone-bg-surface: #111113;
+  --tone-bg-card: #111113;
+  --tone-bg-sidebar: #09090b;
+  --tone-bg-recessed: #0c0c0e;
+  --tone-bg-subtle: #141416;
+  --tone-bg-muted: #27272a;
+  --tone-bg-elevated: #18181b;
+  --tone-bg-popover: #18181b;
+  --tone-bg-input: #09090b;
+  --tone-bg-hover: rgba(255, 255, 255, 0.055);
+  --tone-bg-selected: rgba(255, 255, 255, 0.09);
+  --tone-bg-active: rgba(255, 255, 255, 0.12);
+  --tone-bg-bubble: #18181b;
+  --tone-scrim: rgba(0, 0, 0, 0.58);
+
+  /* Dark Content Inks (Opaque Neutral HEX — Verified WCAG 2.1 AA/AAA across every surface) */
+  /* #8e8e96: 6.12:1 on #09090b, 5.80:1 on #111113, 5.45:1 on #18181b, 4.58:1 on #27272a */
+  --tone-ink: #fafafa;
+  --tone-ink-secondary: #d4d4d8;
+  --tone-ink-muted: #a1a1aa;
+  --tone-ink-faint: #8e8e96;
+
+  /* Inverted Pure White Primary CTA (19.06:1 AAA) */
+  --tone-primary: #fafafa;
+  --tone-primary-hover: #e4e4e7;
+  --tone-primary-active: #ffffff;
+  --tone-ink-on-primary: #09090b;
+
+  --tone-secondary: #27272a;
+  --tone-secondary-hover: #3f3f46;
+  --tone-ink-on-secondary: #fafafa;
+
+  /* Independent Functional Blue (Dark) */
+  --tone-accent: #4099ff;
+  --tone-accent-hover: #60aaff;
+  --tone-accent-ink: #7dc0ff;
+  --tone-accent-soft: rgba(64, 153, 255, 0.14);
+  --tone-accent-border: rgba(64, 153, 255, 0.3);
+
+  /* Dark Translucent Neutral Hairlines & Top Specular Catchlight */
+  --tone-border: rgba(255, 255, 255, 0.1);
+  --tone-border-subtle: rgba(255, 255, 255, 0.065);
+  --tone-border-strong: rgba(255, 255, 255, 0.18);
+  --tone-border-hover: rgba(255, 255, 255, 0.24);
+  --tone-ring: rgba(64, 153, 255, 0.35);
+  --tone-ring-neutral: rgba(255, 255, 255, 0.16);
+  --tone-specular-top: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+
+  /* Dark Refined Semantic Status Groups */
+  --tone-success: #34d399;
+  --tone-success-ink: #6ee7b7;
+  --tone-success-soft: rgba(52, 211, 153, 0.12);
+  --tone-success-border: rgba(52, 211, 153, 0.22);
+
+  --tone-warning: #fbbf24;
+  --tone-warning-ink: #fcd34d;
+  --tone-warning-soft: rgba(251, 191, 36, 0.12);
+  --tone-warning-border: rgba(251, 191, 36, 0.22);
+
+  /* --tone-danger (#f87171) for dots/icons/text (6.82:1); --tone-danger-solid (#dc2626) + #fff for CTA (4.83:1 AA) */
+  --tone-danger: #f87171;
+  --tone-danger-solid: #dc2626;
+  --tone-danger-ink: #fca5a5;
+  --tone-danger-soft: rgba(248, 113, 113, 0.12);
+  --tone-danger-border: rgba(248, 113, 113, 0.22);
+  --tone-ink-on-danger: #ffffff;
+
+  --tone-info: #60a5fa;
+  --tone-info-ink: #93c5fd;
+  --tone-info-soft: rgba(96, 165, 250, 0.12);
+  --tone-info-border: rgba(96, 165, 250, 0.22);
+
+  --tone-ai: #a78bfa;
+  --tone-ai-ink: #c4b5fd;
+  --tone-ai-soft: rgba(167, 139, 250, 0.12);
+  --tone-ai-border: rgba(196, 181, 253, 0.22);
+
+  /* Dark Pure Neutral Chart Scale */
+  --tone-chart-1: #fafafa;
+  --tone-chart-2: #a1a1aa;
+  --tone-chart-3: #52525b;
+  --tone-chart-4: #4099ff;
+  --tone-chart-5: #4ade80;
+
+  /* Dark Elevation & Focus Halo */
+  --tone-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --tone-shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.42);
+  --tone-shadow-md: 0 8px 24px -4px rgba(0, 0, 0, 0.56);
+  --tone-shadow-lg: 0 18px 42px -10px rgba(0, 0, 0, 0.72);
+  --tone-shadow-composer: 0 2px 8px rgba(0, 0, 0, 0.32), 0 8px 24px rgba(0, 0, 0, 0.28);
+  --tone-shadow-focus: 0 0 0 3px var(--tone-ring);
+
+  --tone-shadow-card:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 1px 3px rgba(0, 0, 0, 0.36),
+    0 0 0 1px rgba(255, 255, 255, 0.09);
+  --tone-shadow-popover:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 16px 38px -10px rgba(0, 0, 0, 0.68),
+    0 0 0 1px rgba(255, 255, 255, 0.11);
+  --tone-shadow-sheet: -14px 0 38px -10px rgba(0, 0, 0, 0.72);
+
+  /* Dark Liquid Glass Optical Tokens */
+  --tone-glass-bg: rgba(22, 22, 26, 0.68);
+  --tone-glass-bg-clear: rgba(22, 22, 26, 0.44);
+  --tone-glass-bg-elevated: rgba(20, 20, 24, 0.82);
+  --tone-glass-blur: 22px;
+  --tone-glass-blur-clear: 16px;
+  --tone-glass-saturate: 170%;
+  --tone-glass-brightness: 1.1;
+  --tone-glass-border: rgba(255, 255, 255, 0.14);
+  --tone-glass-specular: rgba(255, 255, 255, 0.3);
+  --tone-glass-specular-mid: rgba(255, 255, 255, 0.08);
+  --tone-glass-specular-bottom: rgba(255, 255, 255, 0.1);
+  --tone-glass-glint: rgba(255, 255, 255, 0.18);
+  --tone-glass-pill-bg: rgba(255, 255, 255, 0.14);
+  --tone-glass-pill-border: rgba(255, 255, 255, 0.12);
+  --tone-glass-shadow:
+    0 16px 40px -8px rgba(0, 0, 0, 0.65), 0 2px 10px -2px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.28), inset 0 -1px 0.5px rgba(255, 255, 255, 0.08);
+  --tone-glass-shadow-sm:
+    0 8px 22px -6px rgba(0, 0, 0, 0.56), 0 1px 4px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.24);
+}
+
+/* ==========================================================================
+ * Relative UI Font-Size Presets (Never Alters Root html font-size)
+ * ========================================================================== */
+
+[data-tone-font-size="13"] {
+  --tone-ui-font-size: 13px;
+}
+[data-tone-font-size="14"] {
+  --tone-ui-font-size: 14px;
+}
+[data-tone-font-size="15"] {
+  --tone-ui-font-size: 15px;
+}
+[data-tone-font-size="16"] {
+  --tone-ui-font-size: 16px;
+}
+
+/* Re-evaluate derived relative type ladder at scoped [data-tone-font-size] nodes */
+[data-tone-font-size] {
+  --tone-text-2xs: calc(var(--tone-ui-font-size) - 5px);
+  --tone-text-xs: calc(var(--tone-ui-font-size) - 3px);
+  --tone-text-sm: calc(var(--tone-ui-font-size) - 2px);
+  --tone-text-caption: calc(var(--tone-ui-font-size) - 1px);
+  --tone-text-base: var(--tone-ui-font-size);
+  --tone-text-lg: calc(var(--tone-ui-font-size) + 2px);
+  --tone-text-xl: calc(var(--tone-ui-font-size) + 4px);
+  --tone-text-2xl: calc(var(--tone-ui-font-size) + 10px);
+  --tone-text-3xl: calc(var(--tone-ui-font-size) + 16px);
+}
+
+/* ==========================================================================
+ * Ergonomic Density Override (Compact Table / High-Density Mode)
+ * ========================================================================== */
+
+[data-density="compact"],
+[data-tone-density="compact"] {
+  --tone-row-py: 6px;
+  --tone-card-p: 14px;
+  --tone-control-h: 30px;
+}
+
+/* ==========================================================================
+ * Core Surface, Typography, Touch & CJK Utilities
+ * ========================================================================== */
+
+.tone-surface {
+  background-color: var(--tone-bg-surface);
+  color: var(--tone-ink);
+  border: 1px solid var(--tone-border);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.tone-card {
+  background-color: var(--tone-bg-card);
+  color: var(--tone-ink);
+  border: 1px solid var(--tone-border);
+  border-radius: var(--tone-radius-xl);
+  box-shadow: var(--tone-shadow-xs);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.dark .tone-card,
+[data-theme="dark"] .tone-card,
+[data-tn-mode="dark"] .tone-card {
+  box-shadow: var(--tone-specular-top), var(--tone-shadow-xs);
+}
+
+.tone-hairline {
+  border-color: var(--tone-border);
+}
+
+.tone-display-heading {
+  font-family: var(--tone-font-sans);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.tone-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.tone-wrap-phrase {
+  overflow-wrap: break-word;
+  word-break: normal;
+  line-break: strict;
+  text-wrap: pretty;
+}
+
+@supports (word-break: auto-phrase) {
+  .tone-wrap-phrase {
+    word-break: auto-phrase;
+  }
+}
+
+.tone-focus:focus-visible {
+  outline: none;
+  box-shadow: var(--tone-shadow-focus);
+}
+
+/* Hide Native Scrollbar on Horizontal Tab Rails */
+.tone-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.tone-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Right-Edge Gradient Feather for Scrollable Horizontal Rails */
+.tone-scroll-fade-r {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000000 0%,
+    #000000 calc(100% - 28px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000000 0%,
+    #000000 calc(100% - 28px),
+    transparent 100%
+  );
+}
+
+/* Invisible Pseudo-Element Hit-Area Expansion (>= 44px Minimum Touch Target) */
+.tone-touch-target {
+  position: relative;
+}
+
+.tone-touch-target::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 44px);
+  height: max(100%, 44px);
+  transform: translate(-50%, -50%);
+}
+
+/* Mobile Safe-Area & Touch Utilities */
+.tone-pt-safe {
+  padding-top: var(--tone-safe-top);
+}
+
+.tone-pb-safe {
+  padding-bottom: var(--tone-safe-bottom);
+}
+
+.tone-overscroll-contain {
+  overscroll-behavior: contain;
+}
+
+.tone-tap-highlight-none {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ==========================================================================
+ * Zero-Reflow 60/120fps Component Micro-Interactions & Motion Primitives
+ * ========================================================================== */
+
+/* 1. Tactile Button Press & Subtle Card Border Hover */
+.tone-press,
+.tone-pressable {
+  transition:
+    transform var(--tone-dur-micro) var(--tone-ease-out),
+    background-color var(--tone-dur-micro) ease,
+    border-color var(--tone-dur-micro) ease,
+    color var(--tone-dur-micro) ease,
+    box-shadow var(--tone-dur-micro) ease,
+    opacity var(--tone-dur-micro) ease;
+}
+
+.tone-press:active:not(:disabled),
+.tone-pressable:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.tone-hover-card {
+  transition:
+    border-color var(--tone-dur-micro) var(--tone-ease-out),
+    background-color var(--tone-dur-micro) ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tone-hover-card:hover {
+    border-color: var(--tone-border-hover);
+  }
+}
+
+/* 2. Sliding Pill / Segmented Control Indicator (Clip-Path, Measured Width & Equal-Width) */
+.tone-seg-indicator {
+  --tone-seg-idx: 0;
+  --tone-pill-x: 0px;
+  --tone-pill-w: 0px;
+  --tone-pill-left: 0px;
+  --tone-pill-right: 0px;
+  pointer-events: none;
+  contain: layout style;
+  transform: translate3d(var(--tone-pill-x), 0, 0);
+  width: var(--tone-pill-w);
+  transition:
+    transform var(--tone-dur-spring) var(--tone-ease-spring-snappy),
+    width var(--tone-dur-spring) var(--tone-ease-spring-snappy);
+}
+
+.tone-seg-indicator[data-mode="equal"] {
+  width: calc(50% - 2px);
+  transform: translate3d(calc(var(--tone-seg-idx) * 100%), 0, 0);
+  transition: transform var(--tone-dur-spring) var(--tone-ease-spring-snappy);
+}
+
+.tone-seg-indicator[data-mode="clip"] {
+  width: auto;
+  transform: none;
+  clip-path: inset(2px var(--tone-pill-right) 2px var(--tone-pill-left) round var(--tone-radius-sm));
+  transition: clip-path var(--tone-dur-spring) var(--tone-ease-spring);
+}
+
+.tone-seg-indicator[data-ready="false"] {
+  transition: none !important;
+}
+
+/* 3. Switch Directional Stretch-on-Press (100% GPU scaleX, Zero Width Reflow) */
+.tone-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  padding: 3px;
+  border-radius: var(--tone-radius-pill);
+  transition:
+    background-color var(--tone-dur-control) var(--tone-ease-out),
+    border-color var(--tone-dur-control) var(--tone-ease-out);
+}
+
+.tone-switch-thumb {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--tone-radius-pill);
+  transform-origin: left center;
+  transform: translate3d(0, 0, 0);
+  transition: transform var(--tone-dur-spring) var(--tone-ease-spring-snappy);
+}
+
+.tone-switch[data-checked="true"] .tone-switch-thumb,
+.tone-switch[aria-checked="true"] .tone-switch-thumb {
+  transform-origin: right center;
+  transform: translate3d(16px, 0, 0);
+}
+
+.tone-switch:active:not(:disabled) .tone-switch-thumb {
+  transform: translate3d(0, 0, 0) scaleX(1.22);
+}
+
+.tone-switch[data-checked="true"]:active:not(:disabled) .tone-switch-thumb,
+.tone-switch[aria-checked="true"]:active:not(:disabled) .tone-switch-thumb {
+  transform: translate3d(16px, 0, 0) scaleX(1.22);
+}
+
+/* 4. Checkbox SVG Stroke-Dashoffset Draw (pathLength="1") */
+.tone-checkbox-path {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  opacity: 0;
+  transition:
+    stroke-dashoffset 90ms var(--tone-ease-out),
+    opacity 75ms ease;
+}
+
+.tone-checkbox-path[data-checked="true"] {
+  stroke-dashoffset: 0;
+  opacity: 1;
+  transition:
+    stroke-dashoffset var(--tone-dur-control) var(--tone-ease-out) 30ms,
+    opacity 80ms ease;
+}
+
+/* 5. Direction-Aware Popover & Tooltip Panels (Anchored Origin + Delay Group Instant) */
+.tone-popover-panel,
+.tone-tooltip-panel {
+  opacity: 0;
+  transform-origin: top center;
+  transform: translate3d(0, -4px, 0) scale(0.96);
+}
+
+.tone-popover-panel {
+  transition:
+    opacity 180ms var(--tone-ease-out),
+    transform 180ms var(--tone-ease-out);
+}
+
+.tone-tooltip-panel {
+  transition:
+    opacity 125ms var(--tone-ease-out),
+    transform 125ms var(--tone-ease-out);
+}
+
+.tone-popover-panel[data-side="top"],
+.tone-tooltip-panel[data-side="top"] {
+  transform-origin: bottom center;
+  transform: translate3d(0, 4px, 0) scale(0.96);
+}
+
+.tone-popover-panel[data-side="right"],
+.tone-tooltip-panel[data-side="right"] {
+  transform-origin: left center;
+  transform: translate3d(-4px, 0, 0) scale(0.96);
+}
+
+.tone-popover-panel[data-side="left"],
+.tone-tooltip-panel[data-side="left"] {
+  transform-origin: right center;
+  transform: translate3d(4px, 0, 0) scale(0.96);
+}
+
+.tone-popover-panel[data-state="open"],
+.tone-tooltip-panel[data-state="open"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.tone-popover-panel[data-state="exiting"] {
+  transition-duration: 120ms;
+}
+
+.tone-tooltip-panel[data-state="exiting"] {
+  transition-duration: 90ms;
+}
+
+.tone-tooltip-panel[data-instant="true"] {
+  transition-duration: 0ms !important;
+}
+
+/* 6. Sonner-Style Stacked Toast Physics (Interruptible Transition + Hover Gap Bridge) */
+.tone-toast-stack {
+  position: relative;
+}
+
+.tone-toast {
+  --tone-toast-index: 0;
+  --tone-toast-offset: 0px;
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  transform-origin: bottom center;
+  opacity: 0;
+  transform: translate3d(0, 100%, 0) scale(0.96);
+  transition:
+    transform var(--tone-dur-roll) var(--tone-ease-spring-soft),
+    opacity var(--tone-dur-surface) var(--tone-ease-out);
+}
+
+.tone-toast[data-mounted="true"] {
+  opacity: 1;
+  transform: translate3d(0, calc(var(--tone-toast-index) * -10px), 0)
+    scale(calc(1 - var(--tone-toast-index) * 0.05));
+}
+
+.tone-toast[data-mounted="true"][data-expanded="true"] {
+  transform: translate3d(0, calc(-1 * var(--tone-toast-offset)), 0) scale(1);
+}
+
+.tone-toast[data-expanded="true"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 12px;
+}
+
+.tone-toast[data-visible="false"] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.tone-toast[data-removing="true"] {
+  opacity: 0;
+  transform: translate3d(24px, calc(-1 * var(--tone-toast-offset)), 0) scale(0.96);
+  transition-duration: var(--tone-dur-control);
+}
+
+/* 7. Animated Rolling Number Cylinder (Pixel-Exact 1.12em Clipped Window) */
+.tone-digit-window {
+  display: inline-block;
+  box-sizing: content-box;
+  height: 1.12em;
+  line-height: 1.12;
+  overflow: clip;
+  vertical-align: -0.16em;
+  padding-block: 0;
+  margin-block: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.tone-digit-track {
+  --tone-digit: 0;
+  display: flex;
+  flex-direction: column;
+  width: 1ch;
+  line-height: 1.12;
+  transform: translate3d(0, calc(var(--tone-digit) * -10%), 0);
+  transition: transform var(--tone-dur-roll) var(--tone-ease-spring-soft);
+}
+
+.tone-digit-track > span {
+  display: block;
+  height: 1.12em;
+  line-height: 1.12em;
+  text-align: center;
+}
+
+/* 8. AI Thinking Shimmer, Streaming Caret, GPU Skeleton Sweep & Spinner */
+@keyframes tone-shimmer-text {
+  0% {
+    background-position: 110% 0;
+  }
+  100% {
+    background-position: -110% 0;
+  }
+}
+
+.tone-shimmer-text {
+  color: transparent;
+  background-image: linear-gradient(
+    105deg,
+    var(--tone-ink-muted) 38%,
+    var(--tone-ink) 50%,
+    var(--tone-ink-muted) 62%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: tone-shimmer-text 1.8s linear infinite;
+}
+
+@keyframes tone-stream-caret {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
+.tone-stream-caret {
+  display: inline-block;
+  width: 1.5px;
+  height: 1.05em;
+  border-radius: 1px;
+  vertical-align: -0.15em;
+  background-color: var(--tone-ink);
+  animation: tone-stream-caret 950ms ease-in-out infinite;
+}
+
+@keyframes tone-skeleton-sweep {
+  from {
+    transform: translate3d(-100%, 0, 0);
+  }
+  to {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+.tone-skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: var(--tone-bg-muted);
+}
+
+.tone-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.55) 50%,
+    transparent 100%
+  );
+  animation: tone-skeleton-sweep 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.dark .tone-skeleton::after,
+[data-theme="dark"] .tone-skeleton::after,
+[data-tn-mode="dark"] .tone-skeleton::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.06) 50%,
+    transparent 100%
+  );
+}
+
+@keyframes tone-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tone-spinner {
+  animation: tone-spin 0.65s linear infinite;
+}
+
+/* 9. Elevated Interactive Surfaces & Zero-Config Apple Liquid Glass Optical Engine */
+:where(
+    .tone-glass,
+    .tone-glass-clear,
+    .tone-glass-elevated,
+    .tone-glass-interactive,
+    .tone-chrome-glass,
+    .tone-chrome-glass-clear,
+    .tone-chrome-glass-elevated,
+    .tone-chrome-glass-bar,
+    .tone-floating-bar
+  ) {
+  position: relative;
+}
+
+.tone-glass,
+.tone-chrome-glass,
+.tone-floating-bar,
+.tone-toast {
+  background-color: var(--tone-glass-bg);
+  color: var(--tone-ink);
+  border-color: var(--tone-glass-border);
+  box-shadow: var(--tone-glass-shadow);
+  -webkit-backdrop-filter: blur(var(--tone-glass-blur)) saturate(var(--tone-glass-saturate))
+    brightness(var(--tone-glass-brightness));
+  backdrop-filter: blur(var(--tone-glass-blur)) saturate(var(--tone-glass-saturate))
+    brightness(var(--tone-glass-brightness));
+  -webkit-font-smoothing: antialiased;
+}
+
+.tone-glass-clear,
+.tone-chrome-glass-clear {
+  background-color: var(--tone-glass-bg-clear);
+  color: var(--tone-ink);
+  border-color: var(--tone-glass-border);
+  box-shadow: var(--tone-glass-shadow);
+  -webkit-backdrop-filter: blur(var(--tone-glass-blur-clear)) saturate(var(--tone-glass-saturate))
+    brightness(var(--tone-glass-brightness));
+  backdrop-filter: blur(var(--tone-glass-blur-clear)) saturate(var(--tone-glass-saturate))
+    brightness(var(--tone-glass-brightness));
+  -webkit-font-smoothing: antialiased;
+}
+
+.tone-glass-elevated,
+.tone-chrome-glass-elevated {
+  background-color: var(--tone-glass-bg-elevated);
+  color: var(--tone-ink);
+  border-color: var(--tone-glass-border);
+  box-shadow: var(--tone-glass-shadow);
+  -webkit-backdrop-filter: blur(var(--tone-glass-blur)) saturate(var(--tone-glass-saturate))
+    brightness(var(--tone-glass-brightness));
+  backdrop-filter: blur(var(--tone-glass-blur)) saturate(var(--tone-glass-saturate))
+    brightness(var(--tone-glass-brightness));
+  -webkit-font-smoothing: antialiased;
+}
+
+.tone-chrome-glass-bar {
+  background-color: var(--tone-glass-bg);
+  color: var(--tone-ink);
+  border-color: var(--tone-glass-border);
+  box-shadow: var(--tone-glass-shadow-sm);
+  -webkit-backdrop-filter: blur(var(--tone-glass-blur)) saturate(var(--tone-glass-saturate))
+    brightness(var(--tone-glass-brightness));
+  backdrop-filter: blur(var(--tone-glass-blur)) saturate(var(--tone-glass-saturate))
+    brightness(var(--tone-glass-brightness));
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Scroll-Aware Header: Flush & Invisible at Rest, Floats into Liquid Glass on Scroll */
+.tone-scroll-header {
+  background-color: transparent;
+  border-bottom: 1px solid transparent;
+  box-shadow: none;
+  transition:
+    background-color 220ms var(--tone-ease-out),
+    border-color 220ms var(--tone-ease-out),
+    box-shadow 240ms var(--tone-ease-out);
+  -webkit-font-smoothing: antialiased;
+}
+
+.tone-scroll-header[data-scrolled="true"] {
+  background-color: var(--tone-glass-bg);
+  border-bottom-color: var(--tone-glass-border);
+  box-shadow: var(--tone-glass-shadow-sm);
+  -webkit-backdrop-filter: blur(var(--tone-glass-blur)) saturate(var(--tone-glass-saturate))
+    brightness(var(--tone-glass-brightness));
+  backdrop-filter: blur(var(--tone-glass-blur)) saturate(var(--tone-glass-saturate))
+    brightness(var(--tone-glass-brightness));
+}
+
+/* 45-Degree Fresnel Specular Bevel Rim (Neutral Optical Catchlight) */
+.tone-glass::before,
+.tone-glass-clear::before,
+.tone-glass-elevated::before,
+.tone-chrome-glass::before,
+.tone-chrome-glass-clear::before,
+.tone-chrome-glass-elevated::before,
+.tone-floating-bar::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    135deg,
+    var(--tone-glass-specular) 0%,
+    var(--tone-glass-specular-mid) 34%,
+    transparent 62%,
+    var(--tone-glass-specular-bottom) 100%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+}
+
+/* Neutral Cursor Specular Glint + Elastic Liquid Press (Desktop Fine Pointer Only) */
+.tone-glass-interactive {
+  --tone-glint-x: 50%;
+  --tone-glint-y: 0%;
+  --tone-glint-o: 0;
+  transition:
+    transform var(--tone-dur-micro) var(--tone-ease-spring-snappy),
+    background-color var(--tone-dur-micro) ease,
+    border-color var(--tone-dur-micro) ease,
+    box-shadow var(--tone-dur-control) var(--tone-ease-out);
+}
+
+.tone-glass-interactive:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tone-glass-interactive::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    z-index: 1;
+    opacity: var(--tone-glint-o, 0);
+    transition: opacity 220ms var(--tone-ease-out);
+    background: radial-gradient(
+      140px circle at var(--tone-glint-x, 50%) var(--tone-glint-y, 0%),
+      var(--tone-glass-glint),
+      transparent 72%
+    );
+  }
+}
+
+/* Liquid Pill Indicator inside Glass Tab Bars & Docks */
+.tone-glass-pill-active {
+  background-color: var(--tone-glass-pill-bg);
+  border: 1px solid var(--tone-glass-pill-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.dark .tone-glass-pill-active,
+[data-theme="dark"] .tone-glass-pill-active,
+[data-tn-mode="dark"] .tone-glass-pill-active {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+/* Prevent Glass-on-Glass Muddy Double-Blur on Modal Scrims */
+.tone-modal-scrim {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Translucent Footer Well inside Glass Dialogs / Sheets / Command Palette */
+.tone-chrome-glass-footer {
+  background-color: var(--tone-bg-hover);
+  border-color: var(--tone-glass-border);
+}
+
+/* Liquid Glass Button Surface (ToneButton variant="glass") */
+.tone-glass-btn {
+  background-color: var(--tone-glass-bg);
+  color: var(--tone-ink);
+  border: 1px solid var(--tone-glass-border);
+  box-shadow: var(--tone-glass-shadow-sm);
+  -webkit-backdrop-filter: blur(var(--tone-glass-blur-clear)) saturate(var(--tone-glass-saturate))
+    brightness(var(--tone-glass-brightness));
+  backdrop-filter: blur(var(--tone-glass-blur-clear)) saturate(var(--tone-glass-saturate))
+    brightness(var(--tone-glass-brightness));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tone-glass-btn:hover:not(:disabled) {
+    background-color: var(--tone-glass-bg-elevated);
+    border-color: var(--tone-border-hover);
+  }
+}
+
+.tone-floating-bar {
+  border-width: 1px;
+  border-style: solid;
+  border-radius: var(--tone-radius-pill);
+}
+
+/* Explicit Opaque Opt-Out ([data-tone-surface="solid"] or legacy [data-tone-surface="crisp"]) */
+[data-tone-surface="solid"] .tone-chrome-glass,
+[data-tone-surface="solid"] .tone-chrome-glass-clear,
+[data-tone-surface="solid"] .tone-chrome-glass-elevated,
+[data-tone-surface="solid"] .tone-chrome-glass-bar,
+[data-tone-surface="solid"] .tone-scroll-header[data-scrolled="true"],
+[data-tone-surface="solid"] .tone-floating-bar,
+[data-tone-surface="solid"] .tone-toast,
+[data-tone-surface="crisp"] .tone-chrome-glass,
+[data-tone-surface="crisp"] .tone-chrome-glass-clear,
+[data-tone-surface="crisp"] .tone-chrome-glass-elevated,
+[data-tone-surface="crisp"] .tone-chrome-glass-bar,
+[data-tone-surface="crisp"] .tone-scroll-header[data-scrolled="true"],
+[data-tone-surface="crisp"] .tone-floating-bar,
+[data-tone-surface="crisp"] .tone-toast {
+  background-color: var(--tone-bg-popover);
+  border-color: var(--tone-border-strong);
+  box-shadow: var(--tone-shadow-popover);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-tone-surface="solid"] .tone-chrome-glass::before,
+[data-tone-surface="solid"] .tone-chrome-glass-clear::before,
+[data-tone-surface="solid"] .tone-chrome-glass-elevated::before,
+[data-tone-surface="solid"] .tone-floating-bar::before,
+[data-tone-surface="crisp"] .tone-chrome-glass::before,
+[data-tone-surface="crisp"] .tone-chrome-glass-clear::before,
+[data-tone-surface="crisp"] .tone-chrome-glass-elevated::before,
+[data-tone-surface="crisp"] .tone-floating-bar::before {
+  display: none;
+}
+
+/* Concentric Inner Radius Helper (Outer --tone-radius-xl minus 4px padding = 8px) */
+.tone-radius-inner {
+  border-radius: calc(var(--tone-radius-xl) - 4px);
+}
+
+.tone-code-surface {
+  background-color: var(--tone-bg-subtle);
+  color: var(--tone-ink);
+  border: 1px solid var(--tone-border);
+  border-radius: var(--tone-radius-xl);
+  font-family: var(--tone-font-mono);
+}
+
+.tone-drawer-handle {
+  width: var(--tone-sheet-handle-w);
+  height: var(--tone-sheet-handle-h);
+  border-radius: var(--tone-radius-pill);
+  background-color: var(--tone-border-strong);
+}
+
+.tone-dropzone {
+  background-color: var(--tone-bg-card);
+  border: 1.5px dashed var(--tone-border-strong);
+  border-radius: var(--tone-radius-xl);
+  transition:
+    border-color var(--tone-dur-control) var(--tone-ease-out),
+    background-color var(--tone-dur-control) var(--tone-ease-out);
+}
+
+.tone-dropzone[data-dragging="true"] {
+  border-color: var(--tone-primary);
+  background-color: var(--tone-bg-subtle);
+}
+
+/* ==========================================================================
+ * Graceful Accessibility Degradation (Keep Calm 120ms Opacity, Remove Motion)
+ * ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --tone-dur-micro: 1ms;
+    --tone-dur-control: 1ms;
+    --tone-dur-surface: 120ms;
+    --tone-dur-sheet: 120ms;
+    --tone-dur-spring: 1ms;
+    --tone-dur-roll: 1ms;
+    --tone-ease-spring: ease;
+    --tone-ease-spring-snappy: ease;
+    --tone-ease-spring-soft: ease;
+  }
+
+  .tone-press:active:not(:disabled),
+  .tone-pressable:active:not(:disabled),
+  .tone-switch:active:not(:disabled) .tone-switch-thumb {
+    transform: none !important;
+  }
+
+  .tone-popover-panel,
+  .tone-tooltip-panel,
+  .tone-toast {
+    transform: none !important;
+    transition: opacity 120ms ease !important;
+    animation: none !important;
+  }
+
+  .tone-shimmer-text,
+  .tone-skeleton::after,
+  .tone-stream-caret,
+  .tone-spinner {
+    animation: none !important;
+  }
+
+  .tone-shimmer-text {
+    color: var(--tone-ink-muted) !important;
+    -webkit-text-fill-color: currentColor !important;
+    background: none !important;
+  }
+
+  .tone-glass-interactive::after {
+    display: none !important;
+  }
+}
+
+/* Reduced Transparency Accessibility Fallback (Clean Opaque Surface) */
+@media (prefers-reduced-transparency: reduce) {
+  .tone-glass,
+  .tone-glass-clear,
+  .tone-glass-elevated,
+  .tone-glass-btn,
+  .tone-chrome-glass,
+  .tone-chrome-glass-clear,
+  .tone-chrome-glass-elevated,
+  .tone-chrome-glass-bar,
+  .tone-scroll-header[data-scrolled="true"],
+  .tone-floating-bar,
+  .tone-toast {
+    background-color: var(--tone-bg-popover) !important;
+    border-color: var(--tone-border-strong) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  .tone-glass::before,
+  .tone-glass-clear::before,
+  .tone-glass-elevated::before,
+  .tone-chrome-glass::before,
+  .tone-chrome-glass-clear::before,
+  .tone-chrome-glass-elevated::before,
+  .tone-floating-bar::before {
+    display: none !important;
+  }
+}
+
+/* =========================================================
+ * ToneNote CJK + Latin Mixed Typography Guardrails (?cjk=1)
+ * ========================================================= */
+:root {
+  --tn-cjk-sans-fallback: "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  --tn-cjk-serif-fallback: "Noto Serif SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", serif;
+}
+
+.tn-prose-cjk {
+  line-height: 1.72;
+  letter-spacing: 0.012em;
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+  overflow-wrap: break-word;
+  word-break: normal;
+  font-synthesis-weight: none;
+}
+
+.tn-prose-cjk :is(p, li, blockquote) {
+  line-height: 1.74;
+  letter-spacing: 0.012em;
+}
+
+.tn-prose-cjk :is(h1, h2, h3, h4) {
+  line-height: 1.3;
+  letter-spacing: -0.005em;
+  text-wrap: balance;
+}
+
+.tn-prose-cjk :is(code, kbd, pre, .tabular-nums) {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}

@@ -220,39 +220,65 @@ func TestBuildProfileLaunchArgs(t *testing.T) {
 	cfg.CDP.WindowHUD = true
 	cfg.CDP.ZhInject = true
 
-	args, err := buildProfileLaunchArgs(cfg, dataDir, ws)
+	// On darwin, isolated profiles must pass --use-mock-keychain so Chromium/Electron
+	// os_crypt never triggers macOS "找不到用于储存“Chrome”的钥匙串" prompts when
+	// ~/Library/Keychains is omitted for Antigravity >= 2.36 sandbox isolation.
+	darwinArgs, err := buildProfileLaunchArgsForOS(cfg, dataDir, ws, "darwin")
 	if err != nil {
-		t.Fatalf("buildProfileLaunchArgs failed: %v", err)
+		t.Fatalf("buildProfileLaunchArgsForOS(darwin) failed: %v", err)
 	}
-	want := []string{"--user-data-dir=" + dataDir, "--remote-debugging-port=0", ws}
-	if len(args) != len(want) {
-		t.Fatalf("expected %d args %v, got %v", len(want), want, args)
+	wantDarwin := []string{"--user-data-dir=" + dataDir, "--use-mock-keychain", "--remote-debugging-port=0", ws}
+	if len(darwinArgs) != len(wantDarwin) {
+		t.Fatalf("darwin: expected %d args %v, got %v", len(wantDarwin), wantDarwin, darwinArgs)
 	}
-	for i := range want {
-		if args[i] != want[i] {
-			t.Fatalf("arg[%d]: want %q, got %q", i, want[i], args[i])
+	for i := range wantDarwin {
+		if darwinArgs[i] != wantDarwin[i] {
+			t.Fatalf("darwin arg[%d]: want %q, got %q", i, wantDarwin[i], darwinArgs[i])
+		}
+	}
+
+	// Non-darwin platforms must not pass --use-mock-keychain
+	linuxArgs, err := buildProfileLaunchArgsForOS(cfg, dataDir, ws, "linux")
+	if err != nil {
+		t.Fatalf("buildProfileLaunchArgsForOS(linux) failed: %v", err)
+	}
+	wantLinux := []string{"--user-data-dir=" + dataDir, "--remote-debugging-port=0", ws}
+	if len(linuxArgs) != len(wantLinux) {
+		t.Fatalf("linux: expected %d args %v, got %v", len(wantLinux), wantLinux, linuxArgs)
+	}
+	for i := range wantLinux {
+		if linuxArgs[i] != wantLinux[i] {
+			t.Fatalf("linux arg[%d]: want %q, got %q", i, wantLinux[i], linuxArgs[i])
 		}
 	}
 
 	// Only ZhInject enabled should still append CDP ephemeral port
 	cfg.CDP.WindowHUD = false
 	cfg.CDP.ZhInject = true
-	args, err = buildProfileLaunchArgs(cfg, dataDir, "")
+	args, err := buildProfileLaunchArgs(cfg, dataDir, "")
 	if err != nil {
 		t.Fatalf("buildProfileLaunchArgs(zh-only) failed: %v", err)
 	}
-	if len(args) != 2 || args[1] != "--remote-debugging-port=0" {
-		t.Fatalf("expected --remote-debugging-port=0 when ZhInject=true, got %v", args)
+	wantZh := []string{"--user-data-dir=" + dataDir, "--remote-debugging-port=0"}
+	if runtime.GOOS == "darwin" {
+		wantZh = []string{"--user-data-dir=" + dataDir, "--use-mock-keychain", "--remote-debugging-port=0"}
+	}
+	if len(args) != len(wantZh) || args[len(args)-1] != "--remote-debugging-port=0" {
+		t.Fatalf("expected %v when ZhInject=true, got %v", wantZh, args)
 	}
 
-	// CDP disabled should omit --remote-debugging-port=0
+	// CDP disabled should omit --remote-debugging-port=0 (keeping --use-mock-keychain on darwin)
 	cfg.CDP.Enabled = false
 	args, err = buildProfileLaunchArgs(cfg, dataDir, "")
 	if err != nil {
 		t.Fatalf("buildProfileLaunchArgs(cdp-off) failed: %v", err)
 	}
-	if len(args) != 1 || args[0] != "--user-data-dir="+dataDir {
-		t.Fatalf("expected only --user-data-dir when CDP disabled, got %v", args)
+	wantOff := []string{"--user-data-dir=" + dataDir}
+	if runtime.GOOS == "darwin" {
+		wantOff = []string{"--user-data-dir=" + dataDir, "--use-mock-keychain"}
+	}
+	if len(args) != len(wantOff) || args[0] != "--user-data-dir="+dataDir {
+		t.Fatalf("expected %v when CDP disabled, got %v", wantOff, args)
 	}
 
 	// Non-existent workspace must return error

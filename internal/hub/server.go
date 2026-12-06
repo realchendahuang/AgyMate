@@ -334,15 +334,6 @@ func (s *Server) PollOnceWithForce(ctx context.Context, forceColab bool) {
 		instToday[a.InstanceID] = a
 	}
 
-	s.mu.RLock()
-	needDoctor := now.Unix()-s.lastDocCheck >= 60 || s.doctorRep.CheckedAt == 0
-	s.mu.RUnlock()
-
-	var docRep doctor.Report
-	if needDoctor {
-		docRep = doctor.RunChecks(cfg, instList, s.cdpWatcher.LastStatus())
-	}
-
 	s.mu.Lock()
 	shouldCompact := s.lastStateSav == 0
 	s.mu.Unlock()
@@ -355,10 +346,6 @@ func (s *Server) PollOnceWithForce(ctx context.Context, forceColab bool) {
 	s.snapshots = snaps
 	s.todayRep = todayRep
 	s.instToday = instToday
-	if needDoctor {
-		s.doctorRep = docRep
-		s.lastDocCheck = now.Unix()
-	}
 	s.lastPollAt = now.Unix()
 	s.lastPollMs = float64(time.Since(t0).Microseconds()) / 1000.0
 	shouldSave := s.state.IsDirty() && (s.lastStateSav == 0 || now.Unix()-s.lastStateSav >= 60)

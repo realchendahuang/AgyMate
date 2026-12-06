@@ -168,3 +168,38 @@ func TestIngestFromStdinSendsHubToken(t *testing.T) {
 		t.Fatalf("expected HookEventName=SessionStart, got %q", gotEvent)
 	}
 }
+
+func TestHooksRejectDesktopAppExecutable(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = filepath.Join(home, "profiles")
+
+	desktopExe := "/Applications/AgyMate.app/Contents/MacOS/AgyMate"
+	hooksPath := filepath.Join(home, ".gemini", "config", "hooks.json")
+
+	// Seed a contaminated hooks.json pointing at the macOS .app bundle.
+	if err := mergeHooksFile(hooksPath, buildHookSpec(desktopExe)); err != nil {
+		t.Fatal(err)
+	}
+	installed, total, missing := CheckInstalled(cfg)
+	if installed != 0 || total != 1 || len(missing) != 1 {
+		t.Fatalf("expected CheckInstalled to flag desktop app hooks as invalid, got installed=%d total=%d missing=%v", installed, total, missing)
+	}
+
+	// InstallHooks must never register the desktop .app executable even if passed explicitly.
+	if _, err := InstallHooks(cfg, desktopExe); err != nil {
+		t.Fatalf("InstallHooks error: %v", err)
+	}
+	raw, err := os.ReadFile(hooksPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "AgyMate.app") {
+		t.Fatalf("hooks.json must not contain AgyMate.app path:\n%s", string(raw))
+	}
+	installed, total, missing = CheckInstalled(cfg)
+	if installed != 1 || total != 1 || len(missing) != 0 {
+		t.Fatalf("expected CheckInstalled to succeed after repair, got installed=%d total=%d missing=%v", installed, total, missing)
+	}
+}

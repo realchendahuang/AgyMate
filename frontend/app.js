@@ -679,6 +679,40 @@
     const meta = document.querySelector('meta[name="color-scheme"]');
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
 
+    const syncSystemTheme = () => {
+      const root = document.documentElement;
+      if (!root.dataset.theme) {
+        root.classList.toggle('dark', mq.matches);
+      }
+    };
+    syncSystemTheme();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', syncSystemTheme);
+    }
+
+    // ToneScrollHeader: flush & borderless at top, floats into Apple Liquid Glass on scroll
+    const scrollEl = $('view-scroll');
+    const pageTop = $('page-top');
+    if (scrollEl && pageTop) {
+      const syncScrollHeader = () => {
+        pageTop.dataset.scrolled = scrollEl.scrollTop > 8 ? 'true' : 'false';
+      };
+      scrollEl.addEventListener('scroll', syncScrollHeader, { passive: true });
+      syncScrollHeader();
+    }
+
+    // Desktop Menu Bar Quick Panel -> expand to full standalone window
+    const expandBtn = $('btn-desktop-expand');
+    if (expandBtn) {
+      expandBtn.addEventListener('click', () => {
+        fetch('/_desktop/open-main', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ view: state.view || 'overview' }),
+        }).catch(() => {});
+      });
+    }
+
     const langBtn = $('btn-lang');
     if (langBtn && window.AgyI18n) {
       langBtn.addEventListener('click', () => {
@@ -700,7 +734,7 @@
         if ((target === 'dark') === mq.matches) {
           safeStorageRemove('agymate-color-scheme');
           delete root.dataset.theme;
-          root.classList.remove('dark');
+          root.classList.toggle('dark', mq.matches);
           if (meta) meta.content = 'light dark';
         } else {
           safeStorageSet('agymate-color-scheme', target);
@@ -3410,7 +3444,7 @@
           updateQuickFindFocus();
           return;
         }
-        if (e.key === 'Enter' && qfFocusIdx >= 0 && qfFocusIdx < qfItems.length) {
+        if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229 && qfFocusIdx >= 0 && qfFocusIdx < qfItems.length) {
           e.preventDefault();
           const picked = qfItems[qfFocusIdx];
           closeModal(qfModal, true);
@@ -3578,7 +3612,7 @@
       }
     });
 
-    // Claude 风格账单分享卡片模态框
+    // Tone UI (TN-BRAND-111, v10.0) 账单分享卡片模态框
     const buildRecapSVG = () => {
       const rep = state.telemetry?.report || {};
       const sum = rep.summary || {};
@@ -3587,18 +3621,18 @@
       const hideProj = !!state.recapRedact;
       const en = isEnglishUI();
 
-      const bg = dark ? '#262624' : '#faf9f5';
-      const cardBg = dark ? '#30302e' : '#ffffff';
-      const recessed = dark ? '#1f1e1d' : '#f5f4ed';
-      const border = dark ? '#3d3d3a' : '#e8e6dc';
-      const ink = dark ? '#faf9f5' : '#141413';
-      const inkSub = dark ? '#c2c0b6' : '#5e5d59';
-      const inkMuted = dark ? '#8c8a80' : '#87867f';
-      const clay = dark ? '#d97757' : '#c6613f';
-      const mineral = dark ? '#72ae99' : '#528876';
+      const bg = dark ? '#09090b' : '#ffffff';
+      const cardBg = dark ? '#111113' : '#ffffff';
+      const recessed = dark ? '#27272a' : '#f4f4f5';
+      const border = dark ? 'rgba(255,255,255,0.12)' : '#e4e4e7';
+      const ink = dark ? '#fafafa' : '#09090b';
+      const inkSub = dark ? '#d4d4d8' : '#3f3f46';
+      const inkMuted = dark ? '#a1a1aa' : '#52525b';
+      const accent = dark ? '#4099ff' : '#0b7fff';
+      const success = dark ? '#6ee7b7' : '#15803d';
       const heat = dark
-        ? ['#30302e', '#4c342b', '#754433', '#a6573d', '#d97757']
-        : ['#eeece2', '#f3d8cb', '#eaad95', '#e08968', '#d97757'];
+        ? ['#27272a', 'rgba(64,153,255,0.22)', 'rgba(64,153,255,0.46)', 'rgba(64,153,255,0.72)', '#4099ff']
+        : ['#f4f4f5', '#dbeafe', '#93c5fd', '#3b82f6', '#0b7fff'];
 
       const W = 800;
       const H = 460;
@@ -3616,18 +3650,18 @@
 
       const kpis = [
         { k: en ? 'Equivalent Value' : `${pLabel}等效费用`, v: fmtMoney(sum.totalUsd || 0), sub: `${(sum.calls || 0).toLocaleString()} ${en ? 'calls' : '次调用'}`, accent: ink },
-        { k: en ? 'Saved by Cache' : '缓存省下', v: fmtMoney(sum.savedByCacheUsd || 0), sub: `${(sum.cacheHitRate || 0).toFixed(1)}% ${en ? 'hit rate' : '命中率'}`, accent: mineral },
+        { k: en ? 'Saved by Cache' : '缓存省下', v: fmtMoney(sum.savedByCacheUsd || 0), sub: `${(sum.cacheHitRate || 0).toFixed(1)}% ${en ? 'hit rate' : '命中率'}`, accent: success },
         { k: en ? 'Total Tokens' : '总 Tokens', v: fmtTokens(sum.totalTokens || 0), sub: `${fmtTokens(sum.inputTokens || 0)} in · ${fmtTokens(sum.outputTokens || 0)} out`, accent: ink },
-        { k: roiLbl, v: roiTxt, sub: roi.subUsd > 0 ? `${fmtMoney(roi.allMonthUsd || 0)} / ${fmtMoney(roi.subUsd)}` : (en ? 'All accounts' : '月度汇总'), accent: clay },
+        { k: roiLbl, v: roiTxt, sub: roi.subUsd > 0 ? `${fmtMoney(roi.allMonthUsd || 0)} / ${fmtMoney(roi.subUsd)}` : (en ? 'All accounts' : '月度汇总'), accent },
       ];
 
       const kpiCards = kpis.map((item, idx) => {
         const x = 36 + idx * 184;
         return `
           <rect x="${x}" y="96" width="172" height="92" rx="12" fill="${cardBg}" stroke="${border}" stroke-width="1"/>
-          <text x="${x + 14}" y="118" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="${inkMuted}">${esc(item.k)}</text>
-          <text x="${x + 14}" y="152" font-family="Newsreader, Georgia, serif" font-size="24" font-weight="500" fill="${item.accent}">${esc(item.v)}</text>
-          <text x="${x + 14}" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif" font-size="11" fill="${inkSub}">${esc(item.sub)}</text>`;
+          <text x="${x + 14}" y="118" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="11" font-weight="500" fill="${inkMuted}">${esc(item.k)}</text>
+          <text x="${x + 14}" y="152" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="24" font-weight="600" letter-spacing="-0.025em" fill="${item.accent}">${esc(item.v)}</text>
+          <text x="${x + 14}" y="174" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="11" fill="${inkSub}">${esc(item.sub)}</text>`;
       }).join('');
 
       const days = (state.heatmap?.days || []).slice(-182);
@@ -3649,10 +3683,10 @@
         const pct = Math.max(4, Math.min(100, Math.round(m.sharePct || 0)));
         const name = (m.modelName || '--').slice(0, 26);
         return `
-          <text x="412" y="${y}" font-family="Inter, -apple-system, sans-serif" font-size="11.5" font-weight="500" fill="${ink}">${esc(name)}</text>
-          <text x="762" y="${y}" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="11.5" fill="${inkSub}">${esc(fmtMoney(m.totalUsd || 0))}</text>
+          <text x="412" y="${y}" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="11.5" font-weight="500" fill="${ink}">${esc(name)}</text>
+          <text x="762" y="${y}" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11.5" fill="${inkSub}">${esc(fmtMoney(m.totalUsd || 0))}</text>
           <rect x="412" y="${y + 7}" width="350" height="5" rx="2.5" fill="${recessed}"/>
-          <rect x="412" y="${y + 7}" width="${Math.round(350 * pct / 100)}" height="5" rx="2.5" fill="${clay}"/>`;
+          <rect x="412" y="${y + 7}" width="${Math.round(350 * pct / 100)}" height="5" rx="2.5" fill="${idx === 0 ? accent : ink}"/>`;
       }).join('');
 
       const topProj = (!hideProj ? (rep.byWorkspace || []).filter((w) => w.workspace).slice(0, 3) : []);
@@ -3661,27 +3695,28 @@
         : (en ? 'Privacy-safe summary · No account emails or local paths included' : '隐私脱敏摘要 · 不含账号邮箱与本机路径');
 
       return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-        <rect width="${W}" height="${H}" rx="18" fill="${bg}" stroke="${border}" stroke-width="1"/>
-        <g transform="translate(36, 30)" stroke="${clay}" stroke-width="2" stroke-linecap="round">
+        <rect width="${W}" height="${H}" rx="16" fill="${bg}" stroke="${border}" stroke-width="1"/>
+        <g transform="translate(36, 30)" stroke="${ink}" stroke-width="2" stroke-linecap="round">
           <line x1="12" y1="2.5" x2="12" y2="7.5"/>
           <line x1="12" y1="16.5" x2="12" y2="21.5"/>
           <line x1="3.8" y1="7.2" x2="8.1" y2="9.7"/>
           <line x1="15.9" y1="14.3" x2="20.2" y2="16.8"/>
           <line x1="20.2" y1="7.2" x2="15.9" y2="9.7"/>
           <line x1="8.1" y1="14.3" x2="3.8" y2="16.8"/>
+          <circle cx="12" cy="12" r="1.6" fill="${accent}" stroke="none"/>
         </g>
-        <text x="70" y="48" font-family="Newsreader, Georgia, serif" font-size="22" font-weight="500" fill="${ink}">${esc(titleTxt)}</text>
-        <text x="70" y="68" font-family="Inter, -apple-system, sans-serif" font-size="12" fill="${inkMuted}">${esc(subTxt)}</text>
-        <text x="764" y="48" text-anchor="end" font-family="Newsreader, Georgia, serif" font-size="15" font-weight="500" fill="${inkSub}">AgyMate</text>
-        <text x="764" y="66" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="11" fill="${inkMuted}">${esc(new Date().toISOString().slice(0, 10))}</text>
+        <text x="70" y="48" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="20" font-weight="600" letter-spacing="-0.025em" fill="${ink}">${esc(titleTxt)}</text>
+        <text x="70" y="68" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="12" fill="${inkMuted}">${esc(subTxt)}</text>
+        <text x="764" y="48" text-anchor="end" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="14" font-weight="600" letter-spacing="-0.015em" fill="${inkSub}">AgyMate</text>
+        <text x="764" y="66" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11" fill="${inkMuted}">${esc(new Date().toISOString().slice(0, 10))}</text>
         ${kpiCards}
-        <text x="36" y="216" font-family="Inter, -apple-system, sans-serif" font-size="11.5" font-weight="500" fill="${inkMuted}">${en ? '26-WEEK ACTIVITY' : '26 周活跃热力'}</text>
+        <text x="36" y="216" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="11.5" font-weight="600" fill="${inkMuted}">${en ? '26-WEEK ACTIVITY' : '26 周活跃热力'}</text>
         ${hmCells || `<text x="36" y="264" font-family="Inter, sans-serif" font-size="12" fill="${inkMuted}">${en ? 'No activity data yet' : '暂无热力数据'}</text>`}
-        <text x="412" y="216" font-family="Inter, -apple-system, sans-serif" font-size="11.5" font-weight="500" fill="${inkMuted}">${en ? 'TOP MODELS' : '主力模型'}</text>
+        <text x="412" y="216" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="11.5" font-weight="600" fill="${inkMuted}">${en ? 'TOP MODELS' : '主力模型'}</text>
         ${modelRows || `<text x="412" y="252" font-family="Inter, sans-serif" font-size="12" fill="${inkMuted}">${en ? 'No model usage in this period' : '当前区间暂无模型记录'}</text>`}
         <line x1="36" y1="398" x2="764" y2="398" stroke="${border}" stroke-width="1"/>
-        <text x="36" y="426" font-family="Inter, -apple-system, sans-serif" font-size="11.5" fill="${inkSub}">${esc(projLine.slice(0, 86))}</text>
-        <text x="764" y="426" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="11" fill="${inkMuted}">github.com/realchendahuang/AgyMate</text>
+        <text x="36" y="426" font-family="Inter, -apple-system, BlinkMacSystemFont, PingFang SC, Noto Sans SC, sans-serif" font-size="11.5" fill="${inkSub}">${esc(projLine.slice(0, 86))}</text>
+        <text x="764" y="426" text-anchor="end" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11" fill="${inkMuted}">github.com/realchendahuang/AgyMate</text>
       </svg>`;
     };
 

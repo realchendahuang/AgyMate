@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -70,23 +69,7 @@ func hasProfileDirLayout(pdir string) bool {
 }
 
 func resolveHookCLIBin(cliBin string) string {
-	if trimmed := strings.TrimSpace(cliBin); trimmed != "" {
-		return trimmed
-	}
-	if exe, err := os.Executable(); err == nil {
-		base := strings.ToLower(filepath.Base(exe))
-		if base == "agymate" || base == "agymate.exe" {
-			if realPath, rerr := filepath.EvalSymlinks(exe); rerr == nil {
-				return realPath
-			}
-			return exe
-		}
-	}
-	if found, err := exec.LookPath("agymate"); err == nil && found != "" {
-		return found
-	}
-	realHome, _ := os.UserHomeDir()
-	return filepath.Join(realHome, ".local", "bin", "agymate")
+	return config.ResolveCLIBinary("", cliBin)
 }
 
 // InstallHooks merges the "agymate" hook spec into global and profile hooks.json files
@@ -162,13 +145,35 @@ func CheckInstalled(cfg config.Config) (installed int, total int, missing []stri
 			missing = append(missing, p)
 			continue
 		}
-		if _, ok := doc["agymate"]; ok {
+		if val, ok := doc["agymate"]; ok && !hookSpecUsesDesktopApp(val) {
 			installed++
 		} else {
 			missing = append(missing, p)
 		}
 	}
 	return installed, total, missing
+}
+
+func hookSpecUsesDesktopApp(spec any) bool {
+	switch v := spec.(type) {
+	case string:
+		low := strings.ToLower(filepath.ToSlash(v))
+		return strings.Contains(low, ".app/contents/macos/") ||
+			strings.Contains(low, "agymate-desktop")
+	case []any:
+		for _, item := range v {
+			if hookSpecUsesDesktopApp(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, item := range v {
+			if hookSpecUsesDesktopApp(item) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func buildHookSpec(cliBin string) map[string]any {

@@ -219,3 +219,21 @@ func TestDiscoverProfileSandboxAccountIgnoresAppStorageFallback(t *testing.T) {
 			instWithTok.Account, instWithTok.SandboxAccount)
 	}
 }
+
+func TestCountBrokenSymlinksSkipsTCCFolders(t *testing.T) {
+	dir := t.TempDir()
+	// Symlinks to non-existent TCC-protected folder names must not be stat'd or counted as broken on darwin.
+	for _, name := range []string{"Desktop", "Documents", "Downloads"} {
+		if err := os.Symlink(filepath.Join(dir, "missing-"+name), filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A regular broken symlink should still be counted.
+	if err := os.Symlink(filepath.Join(dir, "missing-regular"), filepath.Join(dir, ".gitconfig")); err != nil {
+		t.Fatal(err)
+	}
+	got := countBrokenSymlinks(dir)
+	if got != 1 {
+		t.Fatalf("countBrokenSymlinks() = %d, want 1", got)
+	}
+}

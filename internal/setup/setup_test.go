@@ -158,3 +158,15 @@ func TestSetupInstallMigrateAndCleanUninstall(t *testing.T) {
 		t.Fatal("expected config file to be removed with --purge")
 	}
 }
+
+func TestResolveCLIBinRejectsDesktopApp(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", "")
+
+	got := ResolveCLIBin("/Applications/AgyMate.app/Contents/MacOS/AgyMate")
+	want := filepath.Join(home, ".local", "bin", "agymate")
+	if got != want {
+		t.Fatalf("expected ResolveCLIBin to reject desktop app and fall back to %q, got %q", want, got)
+	}
+}

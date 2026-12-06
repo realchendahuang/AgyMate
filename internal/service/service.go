@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/realchendahuang/AgyMate/internal/config"
 )
 
 const (
@@ -37,14 +39,19 @@ type StatusInfo struct {
 }
 
 // ResolveExecutable returns the canonical absolute path of binPath or the current executable.
+// Desktop GUI binaries (such as AgyMate.app/Contents/MacOS/AgyMate) are rejected in favor of the CLI.
 func ResolveExecutable(binPath string) (string, error) {
 	p := strings.TrimSpace(binPath)
-	if p == "" {
+	if p == "" || config.IsDesktopAppExecutable(p) {
 		exe, err := os.Executable()
 		if err != nil {
 			return "", fmt.Errorf("resolve current executable: %w", err)
 		}
-		p = exe
+		if config.IsDesktopAppExecutable(exe) {
+			p = config.ResolveCLIBinary("", "")
+		} else {
+			p = exe
+		}
 	}
 	if strings.HasPrefix(p, "~/") {
 		if home, err := os.UserHomeDir(); err == nil {
@@ -56,7 +63,13 @@ func ResolveExecutable(binPath string) (string, error) {
 		return "", err
 	}
 	if realPath, err := filepath.EvalSymlinks(abs); err == nil {
+		if config.IsDesktopAppExecutable(realPath) {
+			return config.ResolveCLIBinary("", ""), nil
+		}
 		return realPath, nil
+	}
+	if config.IsDesktopAppExecutable(abs) {
+		return config.ResolveCLIBinary("", ""), nil
 	}
 	return abs, nil
 }

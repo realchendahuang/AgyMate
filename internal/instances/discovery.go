@@ -809,6 +809,34 @@ func fileExists(p string) bool {
 	return err == nil && !info.IsDir()
 }
 
+// isTCCProtectedSymlink reports whether a symlink name or target points to a
+// macOS TCC-protected user folder (Desktop, Documents, Downloads, etc.).
+// Calling os.Stat on such a symlink follows it and triggers a macOS permission
+// prompt on every background poll, so discovery and healing must never stat it.
+func isTCCProtectedSymlink(name, target string) bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "desktop", "documents", "downloads", "movies", "music", "pictures", "library":
+		return true
+	}
+	cleanTarget := filepath.Clean(strings.TrimSpace(target))
+	if cleanTarget == "" {
+		return false
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		cleanHome := filepath.Clean(home)
+		for _, folder := range []string{"Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"} {
+			protected := filepath.Join(cleanHome, folder)
+			if cleanTarget == protected || strings.HasPrefix(cleanTarget, protected+string(filepath.Separator)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func countBrokenSymlinks(dir string) int {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -819,6 +847,14 @@ func countBrokenSymlinks(dir string) int {
 		full := filepath.Join(dir, ent.Name())
 		linfo, err := os.Lstat(full)
 		if err != nil || linfo.Mode()&os.ModeSymlink == 0 {
+			continue
+		}
+		target, rerr := os.Readlink(full)
+		if rerr != nil || strings.TrimSpace(target) == "" {
+			broken++
+			continue
+		}
+		if isTCCProtectedSymlink(ent.Name(), target) {
 			continue
 		}
 		if _, err := os.Stat(full); err != nil {

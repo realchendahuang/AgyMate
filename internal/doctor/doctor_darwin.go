@@ -135,7 +135,6 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	}
 
 	var checks []CheckResult
-	home, _ := os.UserHomeDir()
 	var profiles []instances.Instance
 	for _, inst := range instList {
 		if inst.Kind == instances.KindProfile {
@@ -216,18 +215,16 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	}
 	checks = append(checks, c3)
 
-	// 4. Isolated profile broken symlinks & macOS launcher bundles
+	// 4. Isolated profile broken symlinks & sandbox isolation checks
+	// (We intentionally do NOT check or rewrite ~/Applications/Antigravity (<name>).app
+	//  launcher stubs, since launching from AgyMate directly needs no .app wrapper and
+	//  writing into .app bundles triggers macOS App Management TCC blocks.)
 	var brokenProfiles []string
-	var missingApps []string
 	var leakedKeychains []string
 	var accountMismatches []string
 	for _, inst := range profiles {
 		if inst.BrokenSymlinks > 0 {
 			brokenProfiles = append(brokenProfiles, fmt.Sprintf("%s(%d)", inst.ID, inst.BrokenSymlinks))
-		}
-		appStub := filepath.Join(home, "Applications", fmt.Sprintf("Antigravity (%s).app", inst.ID))
-		if _, err := os.Stat(appStub); err != nil {
-			missingApps = append(missingApps, inst.ID)
 		}
 		if inst.HostKeychainLinked {
 			leakedKeychains = append(leakedKeychains, inst.ID)
@@ -238,26 +235,23 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	}
 	c4 := CheckResult{
 		ID:        "profile_symlinks",
-		Title:     "隔离实例符号链接与启动器",
+		Title:     "隔离实例符号链接与沙盒隔离",
 		FixAction: "heal_profiles",
 	}
 	switch {
 	case len(profiles) == 0:
 		c4.Status = "ok"
 		c4.Summary = "暂无隔离实例（单实例模式无需沙盒）"
-	case len(brokenProfiles) == 0 && len(missingApps) == 0 && len(leakedKeychains) == 0:
+	case len(brokenProfiles) == 0 && len(leakedKeychains) == 0:
 		c4.Status = "ok"
-		c4.Summary = fmt.Sprintf("已扫描 %d 个隔离实例，0 个损坏符号链接 / 缺失启动器 / 宿主钥匙串软链", len(profiles))
+		c4.Summary = fmt.Sprintf("已扫描 %d 个隔离实例，0 个损坏符号链接 / 宿主钥匙串软链", len(profiles))
 	default:
 		c4.Status = "warn"
 		c4.Fixable = true
-		c4.Summary = fmt.Sprintf("发现异常（损坏链接: %d，缺失启动器: %d，共享宿主钥匙串: %d）", len(brokenProfiles), len(missingApps), len(leakedKeychains))
+		c4.Summary = fmt.Sprintf("发现异常（损坏链接: %d，共享宿主钥匙串: %d）", len(brokenProfiles), len(leakedKeychains))
 		var detailParts []string
 		if len(brokenProfiles) > 0 {
 			detailParts = append(detailParts, fmt.Sprintf("损坏链接: [%s]", strings.Join(brokenProfiles, ", ")))
-		}
-		if len(missingApps) > 0 {
-			detailParts = append(detailParts, fmt.Sprintf("缺失启动器: [%s]", strings.Join(missingApps, ", ")))
 		}
 		if len(leakedKeychains) > 0 {
 			detailParts = append(detailParts, fmt.Sprintf("共享宿主钥匙串（Antigravity >= 2.36 会导致串号）: [%s]", strings.Join(leakedKeychains, ", ")))
@@ -445,12 +439,6 @@ func FixSafe(cfg config.Config, cliBin string) FixReport {
 				msg += fmt.Sprintf(" / 移除软链 %d 项(%s)", len(hrep.SymlinksRemoved), strings.Join(hrep.SymlinksRemoved, ","))
 			}
 			rep.Fixed = append(rep.Fixed, msg)
-		}
-		// Refresh ~/Applications/Antigravity (<name>).app launcher bundle cleanly
-		if err := instances.EnsureMacOSLauncherStub(inst.ID); err != nil {
-			rep.Errors = append(rep.Errors, fmt.Sprintf("刷新启动器 %s 失败: %v", inst.ID, err))
-		} else {
-			rep.Fixed = append(rep.Fixed, "刷新启动器: "+inst.ID)
 		}
 	}
 

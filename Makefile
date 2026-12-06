@@ -6,7 +6,7 @@ LDFLAGS    := -s -w -X github.com/realchendahuang/AgyMate/internal/version.Versi
 JS_FILES   := frontend/i18n.js frontend/app.js internal/cdp/hud.js internal/cdp/zh_inject.js magpie-plugin/page/boot.js magpie-plugin/index.mjs mcpapp-ui/src/main.js mcpapp-ui/build.mjs
 BUILD_ENV  := CGO_ENABLED=0
 
-.PHONY: all build build-mcp-app ensure-mcp-app cross-check run serve test test-race vet fmt tidy js-check check verify install install-dev clean
+.PHONY: all build build-desktop build-app install-app build-mcp-app ensure-mcp-app cross-check run serve test test-race vet fmt tidy js-check check verify install install-dev clean
 
 all: build
 
@@ -27,6 +27,62 @@ ensure-mcp-app:
 build: ensure-mcp-app
 	@mkdir -p bin
 	$(BUILD_ENV) go build -trimpath -ldflags "$(LDFLAGS)" -o bin/$(BINARY) ./cmd/agymate
+
+build-desktop: ensure-mcp-app
+	@mkdir -p bin
+	MACOSX_DEPLOYMENT_TARGET=13.0 CGO_ENABLED=1 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/$(BINARY)-desktop ./cmd/agymate-desktop
+
+build-app: build-desktop
+	@rm -rf bin/AgyMate.app bin/AppIcon.iconset
+	@mkdir -p bin/AgyMate.app/Contents/MacOS bin/AgyMate.app/Contents/Resources bin/AppIcon.iconset
+	@cp bin/$(BINARY)-desktop bin/AgyMate.app/Contents/MacOS/AgyMate
+	@if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then \
+		sips -z 16 16     internal/gui/icon-1024.png --out bin/AppIcon.iconset/icon_16x16.png      >/dev/null; \
+		sips -z 32 32     internal/gui/icon-1024.png --out bin/AppIcon.iconset/icon_16x16@2x.png   >/dev/null; \
+		sips -z 32 32     internal/gui/icon-1024.png --out bin/AppIcon.iconset/icon_32x32.png      >/dev/null; \
+		sips -z 64 64     internal/gui/icon-1024.png --out bin/AppIcon.iconset/icon_32x32@2x.png   >/dev/null; \
+		sips -z 128 128   internal/gui/icon-1024.png --out bin/AppIcon.iconset/icon_128x128.png    >/dev/null; \
+		sips -z 256 256   internal/gui/icon-1024.png --out bin/AppIcon.iconset/icon_128x128@2x.png >/dev/null; \
+		sips -z 256 256   internal/gui/icon-1024.png --out bin/AppIcon.iconset/icon_256x256.png    >/dev/null; \
+		sips -z 512 512   internal/gui/icon-1024.png --out bin/AppIcon.iconset/icon_256x256@2x.png >/dev/null; \
+		sips -z 512 512   internal/gui/icon-1024.png --out bin/AppIcon.iconset/icon_512x512.png    >/dev/null; \
+		cp internal/gui/icon-1024.png bin/AppIcon.iconset/icon_512x512@2x.png; \
+		iconutil -c icns bin/AppIcon.iconset -o bin/AgyMate.app/Contents/Resources/AppIcon.icns; \
+		rm -rf bin/AppIcon.iconset; \
+	fi
+	@printf '%s\n' \
+		'<?xml version="1.0" encoding="UTF-8"?>' \
+		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+		'<plist version="1.0"><dict>' \
+		'<key>CFBundleName</key><string>AgyMate</string>' \
+		'<key>CFBundleDisplayName</key><string>AgyMate</string>' \
+		'<key>CFBundleIdentifier</key><string>cc.agymate.desktop</string>' \
+		'<key>CFBundleVersion</key><string>$(VERSION)</string>' \
+		'<key>CFBundleShortVersionString</key><string>$(VERSION)</string>' \
+		'<key>CFBundleExecutable</key><string>AgyMate</string>' \
+		'<key>CFBundleIconFile</key><string>AppIcon</string>' \
+		'<key>CFBundlePackageType</key><string>APPL</string>' \
+		'<key>LSMinimumSystemVersion</key><string>13.0</string>' \
+		'<key>LSUIElement</key><true/>' \
+		'<key>NSHighResolutionCapable</key><true/>' \
+		'<key>NSPrincipalClass</key><string>NSApplication</string>' \
+		'</dict></plist>' > bin/AgyMate.app/Contents/Info.plist
+	@codesign --force --deep --sign - bin/AgyMate.app >/dev/null 2>&1 || true
+	@echo "Built bin/AgyMate.app"
+
+install-app: build build-app
+	@pkill -x AgyMate >/dev/null 2>&1 || true
+	@sleep 0.3
+	@mkdir -p "$$HOME/.local/bin"
+	@cp bin/$(BINARY) "$$HOME/.local/bin/$(BINARY)"
+	@codesign --force --sign - "$$HOME/.local/bin/$(BINARY)" >/dev/null 2>&1 || true
+	@launchctl kickstart -k "gui/$$(id -u)/io.agymate.hub" >/dev/null 2>&1 || true
+	@for i in 1 2 3 4 5 6 7 8 9 10; do curl -fsS http://127.0.0.1:3778/api/health >/dev/null 2>&1 && break; sleep 0.3; done
+	@rm -rf /Applications/AgyMate.app
+	@cp -R bin/AgyMate.app /Applications/AgyMate.app
+	@xattr -cr /Applications/AgyMate.app
+	@open -g /Applications/AgyMate.app
+	@echo "Installed /Applications/AgyMate.app and restarted io.agymate.hub"
 
 cross-check: ensure-mcp-app
 	CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o /dev/null ./cmd/agymate

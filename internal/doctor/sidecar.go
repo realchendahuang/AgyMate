@@ -12,7 +12,6 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -88,22 +87,7 @@ func CheckPluginIn(homeDir string) (bool, string) {
 }
 
 func defaultCLIBin(homeDir, cliBin string) string {
-	if strings.TrimSpace(cliBin) != "" {
-		return strings.TrimSpace(cliBin)
-	}
-	if exe, err := os.Executable(); err == nil {
-		base := strings.ToLower(filepath.Base(exe))
-		if base == "agymate" || base == "agymate.exe" {
-			if realPath, rerr := filepath.EvalSymlinks(exe); rerr == nil {
-				return realPath
-			}
-			return exe
-		}
-	}
-	if found, err := exec.LookPath("agymate"); err == nil && found != "" {
-		return found
-	}
-	return filepath.Join(homeDir, ".local", "bin", "agymate")
+	return config.ResolveCLIBinary(homeDir, cliBin)
 }
 
 // CheckSidecar verifies whether AgyMate is registered as an Antigravity native Sidecar.
@@ -135,6 +119,9 @@ func CheckSidecarIn(homeDir, cliBin string) (bool, string) {
 	}
 	if !doc.HasWebUI || doc.Command == "" {
 		return false, "sidecar.json 缺少 command 或 has_web_ui"
+	}
+	if config.IsDesktopAppExecutable(doc.Command) {
+		return false, fmt.Sprintf("command=%s 指向桌面端 App（应为 agymate CLI）", doc.Command)
 	}
 	if cliBin != "" && doc.Command != cliBin {
 		return false, fmt.Sprintf("command=%s (期望 %s)", doc.Command, cliBin)

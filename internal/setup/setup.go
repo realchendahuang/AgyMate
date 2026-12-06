@@ -77,33 +77,16 @@ func resolveHome(override string) (string, error) {
 // ResolveCLIBin determines the canonical path of the agymate binary to register
 // in background services, hooks, and Sidecar manifests.
 func ResolveCLIBin(explicit string) string {
-	if p := strings.TrimSpace(explicit); p != "" {
-		if resolved, err := service.ResolveExecutable(p); err == nil && resolved != "" {
+	if p := strings.TrimSpace(explicit); p != "" && !config.IsDesktopAppExecutable(p) {
+		if resolved, err := service.ResolveExecutable(p); err == nil && resolved != "" && !config.IsDesktopAppExecutable(resolved) {
 			return resolved
 		}
-		return config.ExpandPath(p)
-	}
-	if exe, err := os.Executable(); err == nil {
-		base := strings.ToLower(filepath.Base(exe))
-		if base == "agymate" || base == "agymate.exe" {
-			if realPath, rerr := filepath.EvalSymlinks(exe); rerr == nil {
-				return realPath
-			}
-			return exe
+		expanded := config.ExpandPath(p)
+		if !config.IsDesktopAppExecutable(expanded) {
+			return expanded
 		}
 	}
-	if found, err := exec.LookPath("agymate"); err == nil && found != "" {
-		if realPath, rerr := filepath.EvalSymlinks(found); rerr == nil {
-			return realPath
-		}
-		return found
-	}
-	home, _ := os.UserHomeDir()
-	name := "agymate"
-	if runtime.GOOS == "windows" {
-		name = "agymate.exe"
-	}
-	return filepath.Join(home, ".local", "bin", name)
+	return config.ResolveCLIBinary("", "")
 }
 
 // Run executes idempotent self-contained setup for AgyMate.

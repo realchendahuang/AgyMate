@@ -274,3 +274,39 @@ func TestRunChecksSurfacesAccountMismatch(t *testing.T) {
 		}
 	}
 }
+
+func TestSidecarRejectsDesktopAppExecutable(t *testing.T) {
+	home := t.TempDir()
+	desktopExe := "/Applications/AgyMate.app/Contents/MacOS/AgyMate"
+
+	// EnsureSidecarIn must never write the desktop .app bundle into sidecar.json.
+	p, err := EnsureSidecarIn(home, desktopExe)
+	if err != nil {
+		t.Fatalf("EnsureSidecarIn error: %v", err)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "AgyMate.app") {
+		t.Fatalf("sidecar.json must not contain AgyMate.app:\n%s", string(raw))
+	}
+
+	// CheckSidecarIn must flag an existing contaminated sidecar.json as invalid.
+	badManifest := `{
+  "command": "/Applications/AgyMate.app/Contents/MacOS/AgyMate",
+  "args": ["sidecar-proxy"],
+  "has_web_ui": true,
+  "ui_config": {"views": [{"path": "/?mode=sidecar", "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE"}]}
+}`
+	if err := os.WriteFile(p, []byte(badManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ok, detail := CheckSidecarIn(home, "")
+	if ok {
+		t.Fatalf("expected CheckSidecarIn=false for desktop .app command, got ok (%s)", detail)
+	}
+	if !strings.Contains(detail, "桌面端") {
+		t.Fatalf("expected detail to explain desktop app mismatch, got %q", detail)
+	}
+}
