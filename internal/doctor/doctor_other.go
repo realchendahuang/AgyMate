@@ -88,6 +88,7 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 			cLinks.Detail = strings.Join(broken, "，")
 		}
 		checks = append(checks, cLinks)
+		checks = append(checks, buildProfileDevSyncCheck(profiles))
 
 		cAuth := CheckResult{
 			ID:    "profile_oauth",
@@ -181,15 +182,16 @@ func FixSafe(cfg config.Config, cliBin string) FixReport {
 		if inst.Kind != instances.KindProfile {
 			continue
 		}
-		hrep, err := instances.HealProfile(cfg, inst.ID, false)
+		fixedMsg, skippedMsg, err := healProfileForFixSafe(cfg, inst)
 		if err != nil {
 			rep.Errors = append(rep.Errors, fmt.Sprintf("修复实例 %s 失败: %v", inst.ID, err))
-		} else if len(hrep.LocksCleaned) > 0 || len(hrep.SymlinksRepaired) > 0 || len(hrep.SymlinksRemoved) > 0 {
-			msg := fmt.Sprintf("%s: 清理锁 %d 项 / 修复链接 %d 项", inst.ID, len(hrep.LocksCleaned), len(hrep.SymlinksRepaired))
-			if len(hrep.SymlinksRemoved) > 0 {
-				msg += fmt.Sprintf(" / 移除软链 %d 项(%s)", len(hrep.SymlinksRemoved), strings.Join(hrep.SymlinksRemoved, ","))
-			}
-			rep.Fixed = append(rep.Fixed, msg)
+			continue
+		}
+		if fixedMsg != "" {
+			rep.Fixed = append(rep.Fixed, fixedMsg)
+		}
+		if skippedMsg != "" {
+			rep.Skipped = append(rep.Skipped, skippedMsg)
 		}
 	}
 	if updated, err := hooks.InstallHooks(cfg, cliBin); err != nil {

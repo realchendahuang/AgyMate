@@ -27,7 +27,41 @@ const (
 var (
 	mdatRe             = regexp.MustCompile(`"mdat"<timedate>=0x[0-9A-Fa-f]+\s+"([^"]+)"`)
 	safeSchemeOrBundle = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
+	mainKeychainQuery  = queryMainKeychainMetadata
 )
+
+func envWithHome(base []string, home string) []string {
+	home = strings.TrimSpace(home)
+	if home == "" {
+		return base
+	}
+	out := make([]string, 0, len(base)+1)
+	replaced := false
+	for _, kv := range base {
+		if strings.HasPrefix(kv, "HOME=") {
+			if !replaced {
+				out = append(out, "HOME="+home)
+				replaced = true
+			}
+			continue
+		}
+		out = append(out, kv)
+	}
+	if !replaced {
+		out = append(out, "HOME="+home)
+	}
+	return out
+}
+
+// queryMainKeychainMetadata queries read-only macOS Keychain metadata for the
+// official Antigravity client under the real host home (NEVER passes -w).
+func queryMainKeychainMetadata(hostHome string) ([]byte, error) {
+	cmd := exec.Command("security", "find-generic-password", "-s", "gemini", "-a", "antigravity")
+	if hostHome != "" {
+		cmd.Env = envWithHome(os.Environ(), hostHome)
+	}
+	return cmd.CombinedOutput()
+}
 
 func parseLaunchServicesHandlerJSON(raw []byte, scheme string) string {
 	var doc struct {
@@ -60,7 +94,7 @@ func getURLHandler(scheme string) string {
 	}
 
 	// Fast path: read user-level LaunchServices override via plutil (no CGO required).
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home := config.HostHomeDir(); home != "" {
 		plistPath := filepath.Join(home, "Library", "Preferences", "com.apple.LaunchServices", "com.apple.launchservices.secure.plist")
 		if out, err := exec.Command("/usr/bin/plutil", "-convert", "json", "-o", "-", plistPath).Output(); err == nil {
 			if id := parseLaunchServicesHandlerJSON(out, scheme); id != "" {
@@ -192,13 +226,14 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	checks = append(checks, c2)
 
 	// 3. Read-only macOS Keychain metadata check (NEVER passes -w!)
+	// Always query with the real host HOME so running inside an isolated sandbox
+	// terminal (HOME=~/.antigravity-profiles/<name>/home) does not produce a false warn.
 	c3 := CheckResult{
 		ID:      "keychain_main",
 		Title:   "默认客户端 Keychain 凭证（只读元数据）",
 		Fixable: false,
 	}
-	cmd := exec.Command("security", "find-generic-password", "-s", "gemini", "-a", "antigravity")
-	out, kerr := cmd.CombinedOutput()
+	out, kerr := mainKeychainQuery(config.HostHomeDir())
 	if kerr == nil {
 		mdat := parseKeychainMdat(string(out))
 		c3.Status = "ok"
@@ -259,6 +294,7 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		c4.Detail = strings.Join(detailParts, " · ")
 	}
 	checks = append(checks, c4)
+	checks = append(checks, buildProfileDevSyncCheck(profiles))
 
 	// 5. Isolated profile OAuth refresh_token health & sandbox identity isolation
 	var okAuth, badAuth []string
@@ -414,31 +450,16 @@ func FixSafe(cfg config.Config, cliBin string) FixReport {
 		if inst.Kind != instances.KindProfile {
 			continue
 		}
-		hrep, err := instances.HealProfile(cfg, inst.ID, false)
+		fixedMsg, skippedMsg, err := healProfileForFixSafe(cfg, inst)
 		if err != nil {
 			rep.Errors = append(rep.Errors, fmt.Sprintf("修复实例 %s 失败: %v", inst.ID, err))
 			continue
 		}
-		if hrep.SkippedRunning {
-			if len(hrep.SymlinksRemoved) > 0 || len(hrep.SymlinksRepaired) > 0 {
-				var parts []string
-				if len(hrep.SymlinksRemoved) > 0 {
-					parts = append(parts, fmt.Sprintf("移除软链 %d 项(%s)", len(hrep.SymlinksRemoved), strings.Join(hrep.SymlinksRemoved, ",")))
-				}
-				if len(hrep.SymlinksRepaired) > 0 {
-					parts = append(parts, fmt.Sprintf("修复断链 %d 项", len(hrep.SymlinksRepaired)))
-				}
-				rep.Fixed = append(rep.Fixed, fmt.Sprintf("%s: %s（运行中已跳过锁清理，若此前串号请重启该实例生效）", inst.ID, strings.Join(parts, " / ")))
-			} else {
-				rep.Skipped = append(rep.Skipped, inst.ID+"（运行中）")
-			}
-		} else if len(hrep.LocksCleaned) > 0 || len(hrep.SymlinksRepaired) > 0 || len(hrep.SymlinksRemoved) > 0 || len(hrep.CachesPurged) > 0 || hrep.UpdaterSuppressed {
-			msg := fmt.Sprintf("%s: 清理锁 %d 项 / 修复链接 %d 项 / 清理缓存 %d 项",
-				inst.ID, len(hrep.LocksCleaned), len(hrep.SymlinksRepaired), len(hrep.CachesPurged))
-			if len(hrep.SymlinksRemoved) > 0 {
-				msg += fmt.Sprintf(" / 移除软链 %d 项(%s)", len(hrep.SymlinksRemoved), strings.Join(hrep.SymlinksRemoved, ","))
-			}
-			rep.Fixed = append(rep.Fixed, msg)
+		if fixedMsg != "" {
+			rep.Fixed = append(rep.Fixed, fixedMsg)
+		}
+		if skippedMsg != "" {
+			rep.Skipped = append(rep.Skipped, skippedMsg)
 		}
 	}
 

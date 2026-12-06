@@ -156,10 +156,32 @@ func (s *Server) handleInstanceHeal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Force bool `json:"force"`
+		Force           bool   `json:"force"`
+		UpgradePolicy   string `json:"upgradePolicy"`
+		MigrateShadowed bool   `json:"migrateShadowed"`
+		SkipGeminiSync  bool   `json:"skipGeminiSync"`
+		UpgradeLinks    bool   `json:"upgradeLinks"`
+		SyncEnv         bool   `json:"syncEnv"`
 	}
 	_ = decodeOptionalJSON(r, &req)
-	rep, err := instances.HealProfile(s.Config(), id, req.Force)
+	policy := strings.ToLower(strings.TrimSpace(req.UpgradePolicy))
+	if policy != "" && policy != instances.SymlinkPolicyFull && policy != instances.SymlinkPolicyMinimal && policy != instances.SymlinkPolicyNone {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid upgradePolicy %q (want full|minimal|none)", req.UpgradePolicy))
+		return
+	}
+	opts := instances.HealOptions{
+		Force:           req.Force,
+		UpgradePolicy:   policy,
+		MigrateShadowed: req.MigrateShadowed,
+		SkipGeminiSync:  req.SkipGeminiSync,
+	}
+	if req.UpgradeLinks || req.SyncEnv {
+		if opts.UpgradePolicy == "" {
+			opts.UpgradePolicy = instances.SymlinkPolicyFull
+		}
+		opts.MigrateShadowed = true
+	}
+	rep, err := instances.HealProfileWithOptions(s.Config(), id, opts)
 	if err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, instances.ErrReadOnlyLifecycle) {

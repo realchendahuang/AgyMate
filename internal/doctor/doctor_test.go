@@ -310,3 +310,185 @@ func TestSidecarRejectsDesktopAppExecutable(t *testing.T) {
 		t.Fatalf("expected detail to explain desktop app mismatch, got %q", detail)
 	}
 }
+
+func TestHostHomeDirSandboxAndTestIsolation(t *testing.T) {
+	// 1. Standard t.Setenv("HOME", t.TempDir()) must stay isolated even if
+	// AGYMATE_HOST_HOME / REAL_HOME are present in the outer shell.
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("AGYMATE_HOST_HOME", "/outer/host/home")
+	t.Setenv("REAL_HOME", "/outer/real/home")
+	t.Setenv("AGYMATE_CONFIG", "")
+	t.Setenv("AGYMATE_STATE", "")
+
+	if got := config.HostHomeDir(); got != tmpHome {
+		t.Fatalf("HostHomeDir() in normal temp HOME = %q, want %q", got, tmpHome)
+	}
+	if got := config.ExpandPath("~/.antigravity-profiles"); got != filepath.Join(tmpHome, ".antigravity-profiles") {
+		t.Fatalf("ExpandPath() in normal temp HOME = %q", got)
+	}
+
+	// 2. Sandbox HOME under .../.antigravity-profiles/<name>/home uses AGYMATE_HOST_HOME.
+	fakeHost := t.TempDir()
+	altHost := t.TempDir()
+	sandboxHome := filepath.Join(fakeHost, ".antigravity-profiles", "bloyere", "home")
+	if err := os.MkdirAll(sandboxHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", sandboxHome)
+	t.Setenv("AGYMATE_HOST_HOME", altHost)
+	t.Setenv("REAL_HOME", "")
+
+	if got := config.HostHomeDir(); got != altHost {
+		t.Fatalf("HostHomeDir() with AGYMATE_HOST_HOME = %q, want %q", got, altHost)
+	}
+	if got := config.ConfigPath(); got != filepath.Join(altHost, ".config", "agymate", "config.json") {
+		t.Fatalf("ConfigPath() under sandbox = %q", got)
+	}
+	if got := config.StatePath(); got != filepath.Join(altHost, ".local", "share", "agymate", "state.json") {
+		t.Fatalf("StatePath() under sandbox = %q", got)
+	}
+
+	// 3. Sandbox HOME without env hints derives ancestor of .antigravity-profiles.
+	t.Setenv("AGYMATE_HOST_HOME", "")
+	t.Setenv("REAL_HOME", "")
+	if got := config.HostHomeDir(); got != fakeHost {
+		t.Fatalf("HostHomeDir() derived from .antigravity-profiles ancestor = %q, want %q", got, fakeHost)
+	}
+
+	// 4. Custom profilesDir layout (<root>/<name>/home + ../profile.json) with REAL_HOME.
+	customProfDir := filepath.Join(t.TempDir(), "custom-slot")
+	customHome := filepath.Join(customProfDir, "home")
+	if err := os.MkdirAll(customHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(customProfDir, "profile.json"), []byte(`{"name":"custom-slot"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", customHome)
+	t.Setenv("AGYMATE_HOST_HOME", "")
+	t.Setenv("REAL_HOME", altHost)
+	if got := config.HostHomeDir(); got != altHost {
+		t.Fatalf("HostHomeDir() for custom profile layout = %q, want %q", got, altHost)
+	}
+}
+
+func TestBuildProfileDevSyncCheck(t *testing.T) {
+	// Healthy full + explicit none => ok.
+	okCheck := buildProfileDevSyncCheck([]instances.Instance{
+		{ID: "p1", Kind: instances.KindProfile, SymlinkPolicy: instances.SymlinkPolicyFull},
+		{ID: "p2", Kind: instances.KindProfile, SymlinkPolicy: instances.SymlinkPolicyNone, MissingDevSymlinks: []string{".ssh"}},
+	})
+	if okCheck.Status != "ok" || okCheck.Fixable {
+		t.Fatalf("expected ok non-fixable check, got %+v", okCheck)
+	}
+
+	// Legacy minimal + missing symlinks + shadowed dirs => fixable warn.
+	warnCheck := buildProfileDevSyncCheck([]instances.Instance{
+		{
+			ID:                 "bloyere",
+			Kind:               instances.KindProfile,
+			SymlinkPolicy:      instances.SymlinkPolicyMinimal,
+			MissingDevSymlinks: []string{".ssh", ".bun", "Code", "Library/Android"},
+			ShadowedDevDirs:    []string{".config", ".local", ".cache"},
+			EnvDriftCount:      7,
+		},
+	})
+	if warnCheck.Status != "warn" || !warnCheck.Fixable || warnCheck.FixAction != "heal_profiles" {
+		t.Fatalf("expected fixable warn on profile_dev_sync, got %+v", warnCheck)
+	}
+	for _, want := range []string{"minimal", "bloyere", ".ssh", ".config", "upgrade-links"} {
+		if !strings.Contains(warnCheck.Summary+" "+warnCheck.Detail, want) {
+			t.Fatalf("expected %q in check output, got summary=%q detail=%q", want, warnCheck.Summary, warnCheck.Detail)
+		}
+	}
+}
+
+func TestHealProfileForFixSafeUpgradesMinimalAndMigratesShadowedDir(t *testing.T) {
+	hostHome := t.TempDir()
+	t.Setenv("HOME", hostHome)
+	t.Setenv("AGYMATE_HOST_HOME", "")
+	t.Setenv("REAL_HOME", "")
+
+	// Seed host dev directories that full policy should link.
+	if err := os.MkdirAll(filepath.Join(hostHome, ".config", "demo"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hostHome, ".config", "demo", "host.txt"), []byte("host"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(hostHome, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = filepath.Join(hostHome, ".antigravity-profiles")
+
+	// Create a legacy minimal profile and plant an orphaned real .config dir inside it.
+	if _, err := instances.CreateProfile(cfg, instances.CreateProfileOpts{
+		Name:        "legacy",
+		LinksPolicy: instances.SymlinkPolicyMinimal,
+	}); err != nil {
+		t.Fatalf("CreateProfile minimal failed: %v", err)
+	}
+	shadowedCfg := filepath.Join(cfg.Paths.ProfilesDir, "legacy", "home", ".config")
+	if err := os.MkdirAll(shadowedCfg, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(shadowedCfg, "local.txt"), []byte("keep-me"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Discover should report minimal policy + drift (missing .ssh + shadowed .config).
+	var found *instances.Instance
+	for _, inst := range instances.DiscoverAll(cfg) {
+		if inst.ID == "legacy" {
+			cp := inst
+			found = &cp
+			break
+		}
+	}
+	if found == nil {
+		t.Fatal("expected discovered legacy profile")
+	}
+	beforeCheck := buildProfileDevSyncCheck([]instances.Instance{*found})
+	if beforeCheck.Status != "warn" || !beforeCheck.Fixable {
+		t.Fatalf("expected warn+fixable before heal, got %+v", beforeCheck)
+	}
+
+	// Execute healProfileForFixSafe (the exact path used by FixSafe).
+	fixedMsg, skippedMsg, err := healProfileForFixSafe(cfg, *found)
+	if err != nil {
+		t.Fatalf("healProfileForFixSafe failed: %v", err)
+	}
+	if skippedMsg != "" || fixedMsg == "" {
+		t.Fatalf("expected non-empty fixedMsg and empty skippedMsg, got fixed=%q skipped=%q", fixedMsg, skippedMsg)
+	}
+	if !strings.Contains(fixedMsg, "策略升级") || !strings.Contains(fixedMsg, "迁移实目录") {
+		t.Fatalf("expected policy upgrade and migration details in fixedMsg, got %q", fixedMsg)
+	}
+
+	// Re-discover and confirm dev sync check is now green and Keychains is NOT linked.
+	var after *instances.Instance
+	for _, inst := range instances.DiscoverAll(cfg) {
+		if inst.ID == "legacy" {
+			cp := inst
+			after = &cp
+			break
+		}
+	}
+	if after == nil {
+		t.Fatal("expected legacy profile after heal")
+	}
+	if after.SymlinkPolicy != instances.SymlinkPolicyFull {
+		t.Fatalf("expected upgraded policy full, got %q", after.SymlinkPolicy)
+	}
+	if after.HostKeychainLinked {
+		t.Fatal("HostKeychainLinked must never become true after heal")
+	}
+	afterCheck := buildProfileDevSyncCheck([]instances.Instance{*after})
+	if afterCheck.Status != "ok" {
+		t.Fatalf("expected ok after heal, got %+v (drift=%d missing=%v shadowed=%v)",
+			afterCheck, after.EnvDriftCount, after.MissingDevSymlinks, after.ShadowedDevDirs)
+	}
+}

@@ -210,6 +210,7 @@ func cmdStatus() *cobra.Command {
 			}
 			_ = tw.Flush()
 			var leakWarns []string
+			var driftProfiles []string
 			for _, iv := range ov.Instances {
 				if iv.AccountMismatch != "" {
 					expected := iv.SandboxAccount
@@ -220,6 +221,10 @@ func cmdStatus() *cobra.Command {
 				} else if iv.HostKeychainLinked {
 					leakWarns = append(leakWarns, fmt.Sprintf("  - %s: 仍软链宿主机 Library/Keychains（Antigravity >= 2.36 启动后会串号）", iv.ID))
 				}
+				if iv.Kind == instances.KindProfile && iv.SymlinkPolicy != instances.SymlinkPolicyNone &&
+					(iv.SymlinkPolicy == instances.SymlinkPolicyMinimal || iv.EnvDriftCount > 0) {
+					driftProfiles = append(driftProfiles, iv.ID)
+				}
 			}
 			if len(leakWarns) > 0 {
 				fmt.Println()
@@ -228,6 +233,11 @@ func cmdStatus() *cobra.Command {
 					fmt.Println(line)
 				}
 				fmt.Println("修复建议: 先运行 `agymate doctor --fix` 移除宿主机钥匙串软链，再重启对应隔离实例。")
+			}
+			if len(driftProfiles) > 0 {
+				fmt.Println()
+				fmt.Printf("提示: %d 个隔离实例开发环境待同步 (%s)，可运行 `agymate profile heal --all --upgrade-links` 或 `agymate doctor --fix` 一键安全升级。\n",
+					len(driftProfiles), strings.Join(driftProfiles, ", "))
 			}
 			if ov.Colab.Enabled {
 				fmt.Println()
@@ -820,7 +830,7 @@ func cmdProfile() *cobra.Command {
 		Run: func(_ *cobra.Command, _ []string) {
 			cfg := loadCfg()
 			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "实例ID\t类型\t运行状态\tPID\t绑定账号\t凭证状态\t损坏链接\t隔离状态")
+			fmt.Fprintln(tw, "实例ID\t类型\t运行状态\tPID\t绑定账号\t凭证状态\t损坏链接\t隔离状态\t环境同步")
 			for _, inst := range instances.DiscoverAll(cfg) {
 				runTxt := "已停止"
 				if inst.Running {
@@ -831,15 +841,17 @@ func cmdProfile() *cobra.Command {
 					acct = "-"
 				}
 				isoTxt := "-"
+				syncTxt := "-"
 				if inst.Kind == instances.KindProfile {
 					if inst.HostKeychainLinked {
 						isoTxt = "共享宿主钥匙串!"
 					} else {
 						isoTxt = "正常"
 					}
+					syncTxt = cliProfileSyncStatus(inst)
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%d\t%s\n",
-					inst.ID, cliInstKind(inst.Kind), runTxt, inst.MainPID, acct, cliAuthState(inst.AuthState), inst.BrokenSymlinks, isoTxt)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%d\t%s\t%s\n",
+					inst.ID, cliInstKind(inst.Kind), runTxt, inst.MainPID, acct, cliAuthState(inst.AuthState), inst.BrokenSymlinks, isoTxt, syncTxt)
 			}
 			_ = tw.Flush()
 		},
@@ -878,36 +890,68 @@ func cmdProfile() *cobra.Command {
 	}
 	stopCmd.Flags().BoolVar(&forceStop, "force", false, "使用 SIGKILL 强制终止")
 
-	var healAll, healForce bool
+	var healAll, healForce, healUpgradeLinks, healSyncEnv, healMigrateShadowed, healSkipGemini, healJSON bool
+	var healPolicy string
 	healCmd := &cobra.Command{
 		Use:   "heal [profile]",
-		Short: "清理过期锁、修复损坏符号链接并重建版本缓存",
+		Short: "清理过期锁、修复/升级开发环境软链并安全迁移孤立实目录",
 		RunE: func(_ *cobra.Command, args []string) error {
+			opts, err := buildProfileHealOptions(healForce, healUpgradeLinks, healSyncEnv, healMigrateShadowed, healSkipGemini, healPolicy)
+			if err != nil {
+				return err
+			}
 			cfg := loadCfg()
 			if healAll || len(args) == 0 {
+				var reports []instances.HealReport
+				var errs []string
 				for _, inst := range instances.DiscoverAll(cfg) {
 					if inst.Kind != instances.KindProfile {
 						continue
 					}
-					rep, err := instances.HealProfile(cfg, inst.ID, healForce)
-					if err != nil {
-						fmt.Fprintf(os.Stderr, "%s: %v\n", inst.ID, err)
+					rep, herr := instances.HealProfileWithOptions(cfg, inst.ID, opts)
+					if herr != nil {
+						errs = append(errs, fmt.Sprintf("%s: %v", inst.ID, herr))
+						fmt.Fprintf(os.Stderr, "%s: %v\n", inst.ID, herr)
 						continue
 					}
-					printJSON(rep)
+					reports = append(reports, rep)
+					if !healJSON {
+						fmt.Print(formatHealReport(rep))
+					}
+				}
+				if healJSON {
+					if reports == nil {
+						reports = []instances.HealReport{}
+					}
+					printJSON(reports)
+				} else if len(reports) == 0 && len(errs) == 0 {
+					fmt.Println("暂无隔离实例。")
+				}
+				if len(errs) > 0 {
+					return fmt.Errorf("部分实例修复失败 (%d)", len(errs))
 				}
 				return nil
 			}
-			rep, err := instances.HealProfile(cfg, args[0], healForce)
+			rep, err := instances.HealProfileWithOptions(cfg, args[0], opts)
 			if err != nil {
 				return err
 			}
-			printJSON(rep)
+			if healJSON {
+				printJSON(rep)
+				return nil
+			}
+			fmt.Print(formatHealReport(rep))
 			return nil
 		},
 	}
 	healCmd.Flags().BoolVar(&healAll, "all", false, "修复全部隔离实例")
 	healCmd.Flags().BoolVar(&healForce, "force", false, "强制清理已停止实例的临时渲染缓存")
+	healCmd.Flags().BoolVar(&healUpgradeLinks, "upgrade-links", false, "将策略安全升级为 full 并原子备份迁移孤立实目录")
+	healCmd.Flags().BoolVar(&healSyncEnv, "sync-env", false, "同步开发工具链软链与 .gemini 共享配置（默认升级为 full 并迁移孤立实目录）")
+	healCmd.Flags().StringVar(&healPolicy, "policy", "", "显式指定目标符号链接策略: full|minimal|none")
+	healCmd.Flags().BoolVar(&healMigrateShadowed, "migrate-shadowed", false, "将阻塞软链的孤立实目录原子备份迁移后重建软链")
+	healCmd.Flags().BoolVar(&healSkipGemini, "skip-gemini-sync", false, "跳过 .gemini/config 共享配置同步")
+	healCmd.Flags().BoolVar(&healJSON, "json", false, "以 JSON 格式输出修复详情")
 
 	var opts instances.CreateProfileOpts
 	var noMCP bool
@@ -936,7 +980,7 @@ func cmdProfile() *cobra.Command {
 		},
 	}
 	createCmd.Flags().StringVar(&opts.Description, "desc", "", "实例备注描述")
-	createCmd.Flags().StringVar(&opts.LinksPolicy, "links", "minimal", "符号链接策略: minimal|full|none")
+	createCmd.Flags().StringVar(&opts.LinksPolicy, "links", instances.SymlinkPolicyFull, "符号链接策略: full|minimal|none")
 	createCmd.Flags().StringVar(&opts.InheritFrom, "inherit", "host", "配置继承源: host 或空")
 	createCmd.Flags().BoolVar(&noMCP, "no-mcp", false, "跳过脱敏继承 mcp_config.json")
 	createCmd.Flags().BoolVar(&opts.Launch, "launch", false, "创建后立即启动")
@@ -965,7 +1009,7 @@ func cmdDoctor() *cobra.Command {
 	var fix, asJSON, redact bool
 	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "执行健康体检 (客户端版本/URL Scheme/Keychain只读元数据/断链/OAuth/Hooks+Sidecar)",
+		Short: "执行健康体检 (客户端版本/URL Scheme/Keychain只读元数据/断链与隔离/开发环境同步/OAuth/Hooks+Sidecar)",
 		Run: func(_ *cobra.Command, _ []string) {
 			cfg := loadCfg()
 			instList := instances.DiscoverAll(cfg)
@@ -984,7 +1028,15 @@ func cmdDoctor() *cobra.Command {
 					printJSON(map[string]any{"fix": frep, "doctor": rep})
 					return
 				}
-				fmt.Printf("安全修复完成: %s\n\n", strings.Join(frep.Fixed, "; "))
+				if len(frep.Fixed) > 0 {
+					fmt.Printf("安全修复完成: %s\n", strings.Join(frep.Fixed, "; "))
+				} else {
+					fmt.Println("安全修复完成: 无需变更")
+				}
+				if len(frep.Skipped) > 0 {
+					fmt.Printf("已安全跳过: %s\n", strings.Join(frep.Skipped, ", "))
+				}
+				fmt.Println()
 				if len(frep.Errors) > 0 {
 					fmt.Fprintf(os.Stderr, "警告: %s\n", strings.Join(frep.Errors, "; "))
 				}
@@ -1448,4 +1500,96 @@ func cliMoney(usd float64, pricing config.PricingConfig) string {
 		return fmt.Sprintf("¥%.2f", usd*rate)
 	}
 	return fmt.Sprintf("$%.2f", usd)
+}
+
+func cliProfileSyncStatus(inst instances.Instance) string {
+	policy := strings.ToLower(strings.TrimSpace(inst.SymlinkPolicy))
+	if policy == "" {
+		policy = "-"
+	}
+	if policy == instances.SymlinkPolicyNone {
+		return "none"
+	}
+	if inst.EnvDriftCount > 0 {
+		return fmt.Sprintf("%s(待同步 %d 项)", policy, inst.EnvDriftCount)
+	}
+	if policy == instances.SymlinkPolicyMinimal {
+		return "minimal(建议升级)"
+	}
+	return policy + "(完好)"
+}
+
+func buildProfileHealOptions(force, upgradeLinks, syncEnv, migrateShadowed, skipGeminiSync bool, policy string) (instances.HealOptions, error) {
+	p := strings.ToLower(strings.TrimSpace(policy))
+	if p != "" && p != instances.SymlinkPolicyFull && p != instances.SymlinkPolicyMinimal && p != instances.SymlinkPolicyNone {
+		return instances.HealOptions{}, fmt.Errorf("无效的 --policy %q（可选: full|minimal|none）", policy)
+	}
+	opts := instances.HealOptions{
+		Force:           force,
+		UpgradePolicy:   p,
+		MigrateShadowed: migrateShadowed,
+		SkipGeminiSync:  skipGeminiSync,
+	}
+	if upgradeLinks || syncEnv {
+		if opts.UpgradePolicy == "" {
+			opts.UpgradePolicy = instances.SymlinkPolicyFull
+		}
+		opts.MigrateShadowed = true
+	}
+	return opts, nil
+}
+
+func formatHealReport(rep instances.HealReport) string {
+	var b strings.Builder
+	header := fmt.Sprintf("[%s]", rep.Profile)
+	if rep.SkippedRunning {
+		header += " (运行中：已跳过锁与缓存清理，仅执行安全软链/同步修复)"
+	}
+	b.WriteString(header + "\n")
+
+	changed := false
+	if rep.PolicyUpgraded {
+		changed = true
+		b.WriteString(fmt.Sprintf("  - 策略升级: %s -> %s\n", rep.PolicyBefore, rep.PolicyAfter))
+	}
+	if rep.VersionChanged {
+		changed = true
+		b.WriteString(fmt.Sprintf("  - 版本变更: %s -> %s\n", rep.OldVersion, rep.NewVersion))
+	}
+	if len(rep.SymlinksRemoved) > 0 {
+		changed = true
+		b.WriteString(fmt.Sprintf("  - 移除不安全软链 (%d): %s\n", len(rep.SymlinksRemoved), strings.Join(rep.SymlinksRemoved, ", ")))
+	}
+	if len(rep.SymlinksRepaired) > 0 {
+		changed = true
+		b.WriteString(fmt.Sprintf("  - 补齐/修复软链 (%d): %s\n", len(rep.SymlinksRepaired), strings.Join(rep.SymlinksRepaired, ", ")))
+	}
+	if len(rep.SymlinksMigrated) > 0 {
+		changed = true
+		b.WriteString(fmt.Sprintf("  - 迁移孤立实目录 (%d): %s\n", len(rep.SymlinksMigrated), strings.Join(rep.SymlinksMigrated, ", ")))
+	}
+	if rep.BackupDir != "" {
+		changed = true
+		b.WriteString(fmt.Sprintf("  - 原子备份目录: %s\n", rep.BackupDir))
+	}
+	if len(rep.GeminiSynced) > 0 {
+		changed = true
+		b.WriteString(fmt.Sprintf("  - 同步 .gemini 共享配置 (%d): %s\n", len(rep.GeminiSynced), strings.Join(rep.GeminiSynced, ", ")))
+	}
+	if len(rep.LocksCleaned) > 0 {
+		changed = true
+		b.WriteString(fmt.Sprintf("  - 清理过期锁 (%d): %s\n", len(rep.LocksCleaned), strings.Join(rep.LocksCleaned, ", ")))
+	}
+	if len(rep.CachesPurged) > 0 {
+		changed = true
+		b.WriteString(fmt.Sprintf("  - 清理临时缓存 (%d): %s\n", len(rep.CachesPurged), strings.Join(rep.CachesPurged, ", ")))
+	}
+	if rep.UpdaterSuppressed {
+		changed = true
+		b.WriteString("  - 已抑制自动更新器\n")
+	}
+	if !changed {
+		b.WriteString("  - 状态正常，无需变更\n")
+	}
+	return b.String()
 }

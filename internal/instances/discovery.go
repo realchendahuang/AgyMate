@@ -64,6 +64,14 @@ type Instance struct {
 	// HostKeychainLinked reports that the sandbox still symlinks the host Keychains dir,
 	// which makes Antigravity >= 2.36 ignore the sandbox token.
 	HostKeychainLinked bool `json:"hostKeychainLinked,omitempty"`
+	// SymlinkPolicy records profile.json's symlink_policy ("full" | "minimal" | "none") for profiles.
+	SymlinkPolicy string `json:"symlinkPolicy,omitempty"`
+	// MissingDevSymlinks lists host-existing full-policy dev/toolchain items missing from the profile home.
+	MissingDevSymlinks []string `json:"missingDevSymlinks,omitempty"`
+	// ShadowedDevDirs lists host-existing full-policy items blocked by an isolated real dir/file in profile home.
+	ShadowedDevDirs []string `json:"shadowedDevDirs,omitempty"`
+	// EnvDriftCount is len(MissingDevSymlinks) + len(ShadowedDevDirs) for quick health checks.
+	EnvDriftCount int `json:"envDriftCount,omitempty"`
 }
 
 type procEntry struct {
@@ -77,7 +85,7 @@ var processLister = listProcesses
 // DiscoverAll scans main, optional ide, isolated profiles on disk, and any running
 // ad-hoc Antigravity processes launched with --user-data-dir=.
 func DiscoverAll(cfg config.Config) []Instance {
-	realHome, _ := os.UserHomeDir()
+	realHome := ResolveHostHome()
 	procs := processLister()
 
 	mainAppPath := config.ExpandPath(cfg.Paths.MainAppPath)
@@ -259,6 +267,9 @@ func discoverProfile(profileDir, name, appPath string, procs []procEntry) Instan
 		cdpPort = readDevToolsPort(dataDir)
 	}
 
+	realHome := ResolveHostHome()
+	missingDev, shadowedDev := inspectProfileDevSync(realHome, homeDir, meta.SymlinkPolicy, runtime.GOOS)
+
 	return Instance{
 		ID:                 name,
 		Label:              label,
@@ -282,7 +293,53 @@ func discoverProfile(profileDir, name, appPath string, procs []procEntry) Instan
 		HasRefreshToken:    acc.HasRefreshToken,
 		BrokenSymlinks:     countBrokenSymlinks(homeDir),
 		HostKeychainLinked: hostKeychainLinked(homeDir),
+		SymlinkPolicy:      meta.SymlinkPolicy,
+		MissingDevSymlinks: missingDev,
+		ShadowedDevDirs:    shadowedDev,
+		EnvDriftCount:      len(missingDev) + len(shadowedDev),
 	}
+}
+
+// inspectProfileDevSync compares host-existing full-policy dev/toolchain items against
+// a profile's home directory without touching TCC-protected folders or forbidden roots.
+// Profiles explicitly configured with symlink_policy="none" report zero drift.
+func inspectProfileDevSync(realHome, profileHome, policy, goos string) (missing []string, shadowed []string) {
+	if policy == SymlinkPolicyNone || strings.TrimSpace(realHome) == "" || !dirExists(profileHome) {
+		return nil, nil
+	}
+	for _, item := range linkItemsForPolicy(SymlinkPolicyFull, goos) {
+		if isForbiddenSyncItem(item) {
+			continue
+		}
+		src := filepath.Join(realHome, filepath.FromSlash(item))
+		if isTCCProtectedSymlink(item, src) {
+			continue
+		}
+		srcInfo, err := os.Stat(src)
+		if err != nil {
+			continue
+		}
+		dst := filepath.Join(profileHome, filepath.FromSlash(item))
+		linfo, lerr := os.Lstat(dst)
+		if os.IsNotExist(lerr) {
+			missing = append(missing, item)
+			continue
+		}
+		if lerr != nil {
+			continue
+		}
+		if linfo.Mode()&os.ModeSymlink == 0 {
+			shadowed = append(shadowed, item)
+			continue
+		}
+		dstInfo, serr := os.Stat(dst)
+		if serr != nil || !os.SameFile(dstInfo, srcInfo) {
+			missing = append(missing, item)
+		}
+	}
+	sort.Strings(missing)
+	sort.Strings(shadowed)
+	return missing, shadowed
 }
 
 // hostKeychainLinked reports whether the sandbox home still symlinks the host Keychains
@@ -825,7 +882,7 @@ func isTCCProtectedSymlink(name, target string) bool {
 	if cleanTarget == "" {
 		return false
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home := ResolveHostHome(); home != "" {
 		cleanHome := filepath.Clean(home)
 		for _, folder := range []string{"Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures"} {
 			protected := filepath.Join(cleanHome, folder)
@@ -859,6 +916,34 @@ func countBrokenSymlinks(dir string) int {
 		}
 		if _, err := os.Stat(full); err != nil {
 			broken++
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		libDir := filepath.Join(dir, "Library")
+		if libInfo, err := os.Lstat(libDir); err == nil && libInfo.IsDir() && libInfo.Mode()&os.ModeSymlink == 0 {
+			if libEntries, rerr := os.ReadDir(libDir); rerr == nil {
+				for _, ent := range libEntries {
+					if strings.EqualFold(ent.Name(), "Keychains") {
+						continue
+					}
+					full := filepath.Join(libDir, ent.Name())
+					fi, ferr := os.Lstat(full)
+					if ferr != nil || fi.Mode()&os.ModeSymlink == 0 {
+						continue
+					}
+					target, rerr := os.Readlink(full)
+					if rerr != nil || strings.TrimSpace(target) == "" {
+						broken++
+						continue
+					}
+					if isTCCProtectedSymlink(filepath.Join("Library", ent.Name()), target) {
+						continue
+					}
+					if _, err := os.Stat(full); err != nil {
+						broken++
+					}
+				}
+			}
 		}
 	}
 	return broken

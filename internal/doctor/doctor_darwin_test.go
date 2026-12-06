@@ -3,6 +3,8 @@
 package doctor
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -76,5 +78,86 @@ func TestRunChecksDarwinFlagsHostKeychainLink(t *testing.T) {
 	}
 	if c5 == nil || c5.Status != "warn" || !c5.Fixable || !strings.Contains(c5.Detail, "owner@gmail.com") {
 		t.Fatalf("expected fixable warn on profile_oauth for mismatch + keychain link, got %+v", c5)
+	}
+}
+
+func TestRunChecksDarwinUsesHostHomeForKeychainInSandbox(t *testing.T) {
+	fakeHost := t.TempDir()
+	sandboxHome := filepath.Join(fakeHost, ".antigravity-profiles", "bloyere", "home")
+	if err := os.MkdirAll(sandboxHome, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", sandboxHome)
+	t.Setenv("AGYMATE_HOST_HOME", fakeHost)
+	t.Setenv("REAL_HOME", "")
+
+	var capturedHome string
+	orig := mainKeychainQuery
+	mainKeychainQuery = func(hostHome string) ([]byte, error) {
+		capturedHome = hostHome
+		return []byte(`"mdat"<timedate>=0x32303236313131343032343932335A00  "20261114024923Z\000"`), nil
+	}
+	t.Cleanup(func() { mainKeychainQuery = orig })
+
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+	rep := RunChecks(cfg, nil, nil)
+
+	if capturedHome != fakeHost {
+		t.Fatalf("expected mainKeychainQuery to receive host home %q, got %q", fakeHost, capturedHome)
+	}
+	var c3 *CheckResult
+	for i := range rep.Checks {
+		if rep.Checks[i].ID == "keychain_main" {
+			c3 = &rep.Checks[i]
+		}
+	}
+	if c3 == nil || c3.Status != "ok" {
+		t.Fatalf("expected keychain_main=ok under sandbox HOME, got %+v", c3)
+	}
+}
+
+func TestRunChecksDarwinRespectsTestHomeIsolation(t *testing.T) {
+	isolatedTmp := t.TempDir()
+	t.Setenv("HOME", isolatedTmp)
+	t.Setenv("AGYMATE_HOST_HOME", "/should/not/override/unit-test-home")
+	t.Setenv("REAL_HOME", "/should/not/override/unit-test-home")
+
+	var capturedHome string
+	orig := mainKeychainQuery
+	mainKeychainQuery = func(hostHome string) ([]byte, error) {
+		capturedHome = hostHome
+		return []byte(`"mdat"<timedate>=0x32303236313131343032343932335A00  "20261114024923Z\000"`), nil
+	}
+	t.Cleanup(func() { mainKeychainQuery = orig })
+
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+	_ = RunChecks(cfg, nil, nil)
+
+	if capturedHome != isolatedTmp {
+		t.Fatalf("expected unit-test HOME isolation %q, got %q", isolatedTmp, capturedHome)
+	}
+}
+
+func TestEnvWithHome(t *testing.T) {
+	base := []string{"PATH=/usr/bin", "HOME=/old/sandbox", "USER=alice", "HOME=/dup"}
+	got := envWithHome(base, "/Users/alice")
+	homeCount := 0
+	for _, kv := range got {
+		if strings.HasPrefix(kv, "HOME=") {
+			homeCount++
+			if kv != "HOME=/Users/alice" {
+				t.Fatalf("unexpected HOME entry %q", kv)
+			}
+		}
+	}
+	if homeCount != 1 {
+		t.Fatalf("expected exactly 1 HOME entry, got %d (%v)", homeCount, got)
+	}
+
+	appended := envWithHome([]string{"PATH=/usr/bin"}, "/Users/alice")
+	if len(appended) != 2 || appended[1] != "HOME=/Users/alice" {
+		t.Fatalf("expected appended HOME, got %v", appended)
 	}
 }

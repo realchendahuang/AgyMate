@@ -342,11 +342,18 @@ func redactText(s, home string) string {
 
 func redactDoctorReport(rep doctor.Report) doctor.Report {
 	home, _ := os.UserHomeDir()
+	hostHome := config.HostHomeDir()
 	out := rep
 	out.Checks = make([]doctor.CheckResult, len(rep.Checks))
 	for i, c := range rep.Checks {
-		c.Summary = redactText(c.Summary, home)
-		c.Detail = redactText(c.Detail, home)
+		if home != "" {
+			c.Summary = redactText(c.Summary, home)
+			c.Detail = redactText(c.Detail, home)
+		}
+		if hostHome != "" && hostHome != home {
+			c.Summary = redactText(c.Summary, hostHome)
+			c.Detail = redactText(c.Detail, hostHome)
+		}
 		out.Checks[i] = c
 	}
 	return out

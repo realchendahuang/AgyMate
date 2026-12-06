@@ -101,3 +101,177 @@ func describeMissingCDP(cfg config.Config, instList []instances.Instance, cdpTar
 	}
 	return nil, ""
 }
+
+func formatBriefList(items []string, limit int) string {
+	if len(items) == 0 {
+		return ""
+	}
+	if limit <= 0 || len(items) <= limit {
+		return strings.Join(items, ",")
+	}
+	return fmt.Sprintf("%s等%d项", strings.Join(items[:limit], ","), len(items))
+}
+
+func needsDevSyncUpgrade(inst instances.Instance) bool {
+	policy := strings.ToLower(strings.TrimSpace(inst.SymlinkPolicy))
+	if policy == instances.SymlinkPolicyNone {
+		return false
+	}
+	if policy == instances.SymlinkPolicyMinimal {
+		return true
+	}
+	return inst.EnvDriftCount > 0 || len(inst.MissingDevSymlinks) > 0 || len(inst.ShadowedDevDirs) > 0
+}
+
+func buildProfileDevSyncCheck(profiles []instances.Instance) CheckResult {
+	c := CheckResult{
+		ID:        "profile_dev_sync",
+		Title:     "隔离实例开发环境同步",
+		FixAction: "heal_profiles",
+	}
+	if len(profiles) == 0 {
+		c.Status = "ok"
+		c.Summary = "暂无隔离实例"
+		return c
+	}
+
+	var legacyMinimal []string
+	var missingProfiles []string
+	var shadowedProfiles []string
+	var genericDrift []string
+	affected := 0
+	totalMissing := 0
+	totalShadowed := 0
+
+	for _, inst := range profiles {
+		policy := strings.ToLower(strings.TrimSpace(inst.SymlinkPolicy))
+		if policy == instances.SymlinkPolicyNone {
+			continue
+		}
+		isAffected := false
+		if policy == instances.SymlinkPolicyMinimal {
+			legacyMinimal = append(legacyMinimal, inst.ID)
+			isAffected = true
+		}
+		if len(inst.MissingDevSymlinks) > 0 {
+			totalMissing += len(inst.MissingDevSymlinks)
+			missingProfiles = append(missingProfiles, fmt.Sprintf("%s(%d:%s)", inst.ID, len(inst.MissingDevSymlinks), formatBriefList(inst.MissingDevSymlinks, 3)))
+			isAffected = true
+		}
+		if len(inst.ShadowedDevDirs) > 0 {
+			totalShadowed += len(inst.ShadowedDevDirs)
+			shadowedProfiles = append(shadowedProfiles, fmt.Sprintf("%s(%d:%s)", inst.ID, len(inst.ShadowedDevDirs), formatBriefList(inst.ShadowedDevDirs, 3)))
+			isAffected = true
+		}
+		if !isAffected && inst.EnvDriftCount > 0 {
+			genericDrift = append(genericDrift, fmt.Sprintf("%s(%d)", inst.ID, inst.EnvDriftCount))
+			isAffected = true
+		}
+		if isAffected {
+			affected++
+		}
+	}
+
+	if affected == 0 {
+		c.Status = "ok"
+		c.Summary = fmt.Sprintf("全部 %d 个隔离实例开发工具链与环境变量同步完好", len(profiles))
+		c.Detail = "已核验开发目录软链、孤立实目录与同步策略（严守 Library/Keychains 与 .gemini 隔离边界）"
+		return c
+	}
+
+	c.Status = "warn"
+	c.Fixable = true
+	var summaryParts []string
+	if len(legacyMinimal) > 0 {
+		summaryParts = append(summaryParts, fmt.Sprintf("旧 minimal 策略 %d 个", len(legacyMinimal)))
+	}
+	if totalMissing > 0 {
+		summaryParts = append(summaryParts, fmt.Sprintf("缺失开发软链 %d 项", totalMissing))
+	}
+	if totalShadowed > 0 {
+		summaryParts = append(summaryParts, fmt.Sprintf("孤立实目录 %d 项", totalShadowed))
+	}
+	if len(summaryParts) == 0 && len(genericDrift) > 0 {
+		summaryParts = append(summaryParts, fmt.Sprintf("环境偏移 %d 个实例", len(genericDrift)))
+	}
+	c.Summary = fmt.Sprintf("%d/%d 个隔离实例开发环境待同步（%s）", affected, len(profiles), strings.Join(summaryParts, "，"))
+
+	var detailParts []string
+	if len(legacyMinimal) > 0 {
+		detailParts = append(detailParts, fmt.Sprintf("旧策略(minimal): [%s]", strings.Join(legacyMinimal, ", ")))
+	}
+	if len(missingProfiles) > 0 {
+		detailParts = append(detailParts, fmt.Sprintf("缺失软链: [%s]", strings.Join(missingProfiles, ", ")))
+	}
+	if len(shadowedProfiles) > 0 {
+		detailParts = append(detailParts, fmt.Sprintf("孤立实目录: [%s]", strings.Join(shadowedProfiles, ", ")))
+	}
+	if len(genericDrift) > 0 {
+		detailParts = append(detailParts, fmt.Sprintf("环境偏移: [%s]", strings.Join(genericDrift, ", ")))
+	}
+	detailParts = append(detailParts, "运行 `agymate doctor --fix` 或 `agymate profile heal --all --upgrade-links` 一键安全升级并原子备份迁移")
+	c.Detail = strings.Join(detailParts, " · ")
+	return c
+}
+
+func healProfileForFixSafe(cfg config.Config, inst instances.Instance) (fixedMsg string, skippedMsg string, err error) {
+	var hrep instances.HealReport
+	if needsDevSyncUpgrade(inst) {
+		hrep, err = instances.HealProfileWithOptions(cfg, inst.ID, instances.HealOptions{
+			Force:           false,
+			UpgradePolicy:   instances.SymlinkPolicyFull,
+			MigrateShadowed: true,
+		})
+	} else {
+		hrep, err = instances.HealProfile(cfg, inst.ID, false)
+	}
+	if err != nil {
+		return "", "", err
+	}
+
+	var parts []string
+	if hrep.PolicyUpgraded {
+		parts = append(parts, fmt.Sprintf("策略升级 %s→%s", hrep.PolicyBefore, hrep.PolicyAfter))
+	}
+	if len(hrep.LocksCleaned) > 0 {
+		parts = append(parts, fmt.Sprintf("清理锁 %d 项", len(hrep.LocksCleaned)))
+	}
+	if len(hrep.SymlinksRemoved) > 0 {
+		parts = append(parts, fmt.Sprintf("移除软链 %d 项(%s)", len(hrep.SymlinksRemoved), strings.Join(hrep.SymlinksRemoved, ",")))
+	}
+	if len(hrep.SymlinksRepaired) > 0 {
+		parts = append(parts, fmt.Sprintf("补齐/修复软链 %d 项", len(hrep.SymlinksRepaired)))
+	}
+	if len(hrep.SymlinksMigrated) > 0 {
+		m := fmt.Sprintf("迁移实目录 %d 项(%s)", len(hrep.SymlinksMigrated), formatBriefList(hrep.SymlinksMigrated, 4))
+		if hrep.BackupDir != "" {
+			m += fmt.Sprintf(" [备份:%s]", hrep.BackupDir)
+		}
+		parts = append(parts, m)
+	}
+	if len(hrep.GeminiSynced) > 0 {
+		parts = append(parts, fmt.Sprintf("同步 .gemini 共享配置 %d 项", len(hrep.GeminiSynced)))
+	}
+	if len(hrep.CachesPurged) > 0 {
+		parts = append(parts, fmt.Sprintf("清理缓存 %d 项", len(hrep.CachesPurged)))
+	}
+	if hrep.UpdaterSuppressed {
+		parts = append(parts, "抑制自动更新")
+	}
+
+	if hrep.SkippedRunning {
+		if len(parts) > 0 {
+			suffix := "（运行中已跳过锁与缓存清理"
+			if len(hrep.SymlinksRemoved) > 0 {
+				suffix += "，若此前串号请重启该实例生效"
+			}
+			suffix += "）"
+			return fmt.Sprintf("%s: %s%s", inst.ID, strings.Join(parts, " / "), suffix), "", nil
+		}
+		return "", inst.ID + "（运行中）", nil
+	}
+	if len(parts) > 0 {
+		return fmt.Sprintf("%s: %s", inst.ID, strings.Join(parts, " / ")), "", nil
+	}
+	return "", "", nil
+}

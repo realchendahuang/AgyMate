@@ -5,6 +5,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"testing"
 
 	_ "modernc.org/sqlite"
@@ -234,6 +236,104 @@ func TestCountBrokenSymlinksSkipsTCCFolders(t *testing.T) {
 	}
 	got := countBrokenSymlinks(dir)
 	if got != 1 {
+		t.Fatalf("countBrokenSymlinks() = %d, want 1", got)
+	}
+}
+
+func TestDiscoverProfileDevSyncDriftDiagnostics(t *testing.T) {
+	origLister := processLister
+	processLister = func() []procEntry { return nil }
+	t.Cleanup(func() { processLister = origLister })
+
+	hostHome := t.TempDir()
+	t.Setenv("HOME", hostHome)
+	for _, d := range []string{".ssh", ".config", "Code", "go"} {
+		if err := os.MkdirAll(filepath.Join(hostHome, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = filepath.Join(hostHome, ".antigravity-profiles")
+	cfg.Paths.IDEAppPath = filepath.Join(hostHome, "no-ide")
+
+	// Minimal profile with shadowed .config and missing .ssh / Code / go
+	if _, err := CreateProfile(cfg, CreateProfileOpts{
+		Name:        "minbox",
+		LinksPolicy: SymlinkPolicyMinimal,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.MkdirAll(filepath.Join(cfg.Paths.ProfilesDir, "minbox", "home", ".config"), 0o700)
+
+	// None profile must report zero drift
+	if _, err := CreateProfile(cfg, CreateProfileOpts{
+		Name:        "nonebox",
+		LinksPolicy: SymlinkPolicyNone,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	findInst := func(id string) Instance {
+		for _, iv := range DiscoverAll(cfg) {
+			if iv.ID == id {
+				return iv
+			}
+		}
+		t.Fatalf("instance %q not discovered", id)
+		return Instance{}
+	}
+
+	minInst := findInst("minbox")
+	if minInst.SymlinkPolicy != SymlinkPolicyMinimal {
+		t.Fatalf("expected SymlinkPolicy=minimal, got %q", minInst.SymlinkPolicy)
+	}
+	if !slices.Contains(minInst.ShadowedDevDirs, ".config") {
+		t.Fatalf("expected .config in ShadowedDevDirs, got %v", minInst.ShadowedDevDirs)
+	}
+	for _, wantMissing := range []string{".ssh", "Code", "go"} {
+		if !slices.Contains(minInst.MissingDevSymlinks, wantMissing) {
+			t.Fatalf("expected %s in MissingDevSymlinks, got %v", wantMissing, minInst.MissingDevSymlinks)
+		}
+	}
+	if minInst.EnvDriftCount != len(minInst.MissingDevSymlinks)+len(minInst.ShadowedDevDirs) || minInst.EnvDriftCount < 4 {
+		t.Fatalf("unexpected EnvDriftCount=%d (missing=%v shadowed=%v)", minInst.EnvDriftCount, minInst.MissingDevSymlinks, minInst.ShadowedDevDirs)
+	}
+
+	noneInst := findInst("nonebox")
+	if noneInst.SymlinkPolicy != SymlinkPolicyNone || noneInst.EnvDriftCount != 0 {
+		t.Fatalf("none-policy profile should report 0 drift, got policy=%q drift=%d", noneInst.SymlinkPolicy, noneInst.EnvDriftCount)
+	}
+
+	// Upgrading minbox must eliminate all drift
+	if _, err := UpgradeProfileLinks(cfg, "minbox"); err != nil {
+		t.Fatalf("UpgradeProfileLinks(minbox) failed: %v", err)
+	}
+	minAfter := findInst("minbox")
+	if minAfter.SymlinkPolicy != SymlinkPolicyFull || minAfter.EnvDriftCount != 0 || len(minAfter.MissingDevSymlinks) != 0 || len(minAfter.ShadowedDevDirs) != 0 {
+		t.Fatalf("expected zero drift after upgrade, got policy=%q drift=%d missing=%v shadowed=%v",
+			minAfter.SymlinkPolicy, minAfter.EnvDriftCount, minAfter.MissingDevSymlinks, minAfter.ShadowedDevDirs)
+	}
+}
+
+func TestCountBrokenSymlinksIncludesLibrarySubdirsAndSkipsKeychains(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("darwin-only Library subdirectory check")
+	}
+	dir := t.TempDir()
+	libDir := filepath.Join(dir, "Library")
+	if err := os.MkdirAll(libDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Broken Library/Android symlink should be counted.
+	if err := os.Symlink(filepath.Join(dir, "missing-android"), filepath.Join(libDir, "Android")); err != nil {
+		t.Fatal(err)
+	}
+	// Broken Library/Keychains symlink is tracked by HostKeychainLinked, not counted twice here.
+	if err := os.Symlink(filepath.Join(dir, "missing-keychains"), filepath.Join(libDir, "Keychains")); err != nil {
+		t.Fatal(err)
+	}
+	if got := countBrokenSymlinks(dir); got != 1 {
 		t.Fatalf("countBrokenSymlinks() = %d, want 1", got)
 	}
 }

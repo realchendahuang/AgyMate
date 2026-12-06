@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -212,18 +213,95 @@ func defaultPathsConfig(goos string) PathsConfig {
 	}
 }
 
+func isSandboxHomeDir(dir string) bool {
+	clean := filepath.Clean(strings.TrimSpace(dir))
+	if clean == "" || clean == "." || clean == string(filepath.Separator) {
+		return false
+	}
+	if !strings.EqualFold(filepath.Base(clean), "home") {
+		return false
+	}
+	profileDir := filepath.Dir(clean)
+	if profileDir == clean {
+		return false
+	}
+	profilesDir := filepath.Dir(profileDir)
+	if strings.EqualFold(filepath.Base(profilesDir), ".antigravity-profiles") {
+		return true
+	}
+	// Custom profilesDir layout: <profilesDir>/<name>/home alongside profile.json.
+	if st, err := os.Stat(filepath.Join(profileDir, "profile.json")); err == nil && !st.IsDir() {
+		if strings.TrimSpace(os.Getenv("AGYMATE_HOST_HOME")) != "" || strings.TrimSpace(os.Getenv("REAL_HOME")) != "" {
+			return true
+		}
+		if dst, derr := os.Stat(filepath.Join(profileDir, "data")); derr == nil && dst.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func validHostHomeCandidate(cand, sandboxHome string) string {
+	c := strings.TrimSpace(cand)
+	if c == "" {
+		return ""
+	}
+	c = filepath.Clean(c)
+	if !filepath.IsAbs(c) || c == sandboxHome || isSandboxHomeDir(c) {
+		return ""
+	}
+	return c
+}
+
+// HostHomeDir returns the host user's real home directory.
+// When AgyMate runs inside an isolated profile sandbox (where HOME points to
+// .../.antigravity-profiles/<name>/home or a profile's home/ directory), it
+// resolves the real host home via AGYMATE_HOST_HOME, REAL_HOME, the
+// .antigravity-profiles ancestor path, or os/user.Current().
+// Outside a sandbox (including unit tests using t.Setenv("HOME", t.TempDir())),
+// it returns os.UserHomeDir() directly to preserve test isolation.
+func HostHomeDir() string {
+	envHome, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(envHome) == "" {
+		if u, uerr := user.Current(); uerr == nil && strings.TrimSpace(u.HomeDir) != "" {
+			return filepath.Clean(u.HomeDir)
+		}
+		return ""
+	}
+	cleanEnv := filepath.Clean(envHome)
+	if !isSandboxHomeDir(cleanEnv) {
+		return cleanEnv
+	}
+	for _, key := range []string{"AGYMATE_HOST_HOME", "REAL_HOME"} {
+		if cand := validHostHomeCandidate(os.Getenv(key), cleanEnv); cand != "" {
+			return cand
+		}
+	}
+	profileDir := filepath.Dir(cleanEnv)
+	profilesDir := filepath.Dir(profileDir)
+	if strings.EqualFold(filepath.Base(profilesDir), ".antigravity-profiles") {
+		if cand := validHostHomeCandidate(filepath.Dir(profilesDir), cleanEnv); cand != "" {
+			return cand
+		}
+	}
+	if u, uerr := user.Current(); uerr == nil {
+		if cand := validHostHomeCandidate(u.HomeDir, cleanEnv); cand != "" {
+			return cand
+		}
+	}
+	return cleanEnv
+}
+
 // ExpandPath replaces a leading "~/" with the user's real home directory.
 func ExpandPath(p string) string {
 	if p == "" {
 		return ""
 	}
 	if p == "~" {
-		h, _ := os.UserHomeDir()
-		return h
+		return HostHomeDir()
 	}
 	if strings.HasPrefix(p, "~/") {
-		h, _ := os.UserHomeDir()
-		return filepath.Join(h, p[2:])
+		return filepath.Join(HostHomeDir(), p[2:])
 	}
 	return p
 }
@@ -233,8 +311,7 @@ func ConfigPath() string {
 	if env := os.Getenv("AGYMATE_CONFIG"); env != "" {
 		return env
 	}
-	h, _ := os.UserHomeDir()
-	return filepath.Join(h, ".config", "agymate", "config.json")
+	return filepath.Join(HostHomeDir(), ".config", "agymate", "config.json")
 }
 
 // StatePath returns ~/.local/share/agymate/state.json (or AGYMATE_STATE override).
@@ -242,8 +319,7 @@ func StatePath() string {
 	if env := os.Getenv("AGYMATE_STATE"); env != "" {
 		return env
 	}
-	h, _ := os.UserHomeDir()
-	return filepath.Join(h, ".local", "share", "agymate", "state.json")
+	return filepath.Join(HostHomeDir(), ".local", "share", "agymate", "state.json")
 }
 
 // ColabAccountsPath returns ~/.config/agymate/colab_accounts.json (or AGYMATE_COLAB_ACCOUNTS override).

@@ -22,8 +22,7 @@ import (
 
 // SidecarPath returns ~/.gemini/config/sidecars/agymate/sidecar.json.
 func SidecarPath() string {
-	home, _ := os.UserHomeDir()
-	return SidecarPathIn(home)
+	return SidecarPathIn(config.HostHomeDir())
 }
 
 // SidecarPathIn resolves the sidecar registration path inside a specified home directory.
@@ -33,8 +32,7 @@ func SidecarPathIn(homeDir string) string {
 
 // PluginPath returns ~/.gemini/config/plugins/agymate.
 func PluginPath() string {
-	home, _ := os.UserHomeDir()
-	return PluginPathIn(home)
+	return PluginPathIn(config.HostHomeDir())
 }
 
 // PluginPathIn resolves the Antigravity native plugin path inside a specified home directory.
@@ -44,8 +42,7 @@ func PluginPathIn(homeDir string) string {
 
 // CheckPlugin verifies whether the AgyMate Antigravity plugin and its MCP App config are installed.
 func CheckPlugin() (bool, string) {
-	home, _ := os.UserHomeDir()
-	return CheckPluginIn(home)
+	return CheckPluginIn(config.HostHomeDir())
 }
 
 // CheckPluginIn checks plugin + MCP App registration under a specific home directory.
@@ -92,8 +89,7 @@ func defaultCLIBin(homeDir, cliBin string) string {
 
 // CheckSidecar verifies whether AgyMate is registered as an Antigravity native Sidecar.
 func CheckSidecar(cliBin string) (bool, string) {
-	home, _ := os.UserHomeDir()
-	return CheckSidecarIn(home, cliBin)
+	return CheckSidecarIn(config.HostHomeDir(), cliBin)
 }
 
 // CheckSidecarIn checks sidecar registration under a specific home directory (test helper).
@@ -134,9 +130,13 @@ func CheckSidecarIn(homeDir, cliBin string) (bool, string) {
 
 // EnsureSidecar writes ~/.gemini/config/sidecars/agymate/sidecar.json atomically.
 func EnsureSidecar(cliBin string) (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
+	home := config.HostHomeDir()
+	if home == "" {
+		var err error
+		home, err = os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
 	}
 	return EnsureSidecarIn(home, cliBin)
 }
@@ -184,7 +184,7 @@ func RemoveSidecarForProfiles(cfg config.Config) ([]string, error) {
 		removed = append(removed, scDir)
 		return nil
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home := config.HostHomeDir(); home != "" {
 		if err := removeIn(home); err != nil {
 			return removed, err
 		}
@@ -274,6 +274,19 @@ func RunSidecarProxy(ctx context.Context, hubListenAddr string) error {
 	preloadPath := filepath.Join(home, ".gemini", "antigravity", "lib", "node_modules", "sidecar_sdk", "preload.js")
 	if _, err := os.Stat(preloadPath); err != nil {
 		preloadPath = filepath.Join(home, ".gemini", "config", "node_modules", "sidecar_sdk", "preload.js")
+	}
+	if _, err := os.Stat(preloadPath); err != nil {
+		if hostHome := config.HostHomeDir(); hostHome != "" && hostHome != home {
+			for _, cand := range []string{
+				filepath.Join(hostHome, ".gemini", "antigravity", "lib", "node_modules", "sidecar_sdk", "preload.js"),
+				filepath.Join(hostHome, ".gemini", "config", "node_modules", "sidecar_sdk", "preload.js"),
+			} {
+				if _, serr := os.Stat(cand); serr == nil {
+					preloadPath = cand
+					break
+				}
+			}
+		}
 	}
 
 	proxy := httputil.NewSingleHostReverseProxy(target)
