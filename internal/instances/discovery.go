@@ -72,6 +72,10 @@ type Instance struct {
 	ShadowedDevDirs []string `json:"shadowedDevDirs,omitempty"`
 	// EnvDriftCount is len(MissingDevSymlinks) + len(ShadowedDevDirs) for quick health checks.
 	EnvDriftCount int `json:"envDriftCount,omitempty"`
+	// ShellBridgeMissing reports that an isolated Unix profile lacks an up-to-date
+	// AgyMate shell HOME bridge (.zshenv/.bashrc/.bash_profile/.profile), leaving
+	// agent commands and terminals stuck on sandbox HOME without macOS Keychain access.
+	ShellBridgeMissing bool `json:"shellBridgeMissing,omitempty"`
 }
 
 type procEntry struct {
@@ -297,6 +301,7 @@ func discoverProfile(profileDir, name, appPath string, procs []procEntry) Instan
 		MissingDevSymlinks: missingDev,
 		ShadowedDevDirs:    shadowedDev,
 		EnvDriftCount:      len(missingDev) + len(shadowedDev),
+		ShellBridgeMissing: isShellBridgeMissing(realHome, homeDir, meta.SymlinkPolicy, runtime.GOOS),
 	}
 }
 

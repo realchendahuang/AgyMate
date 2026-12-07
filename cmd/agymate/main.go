@@ -222,7 +222,7 @@ func cmdStatus() *cobra.Command {
 					leakWarns = append(leakWarns, fmt.Sprintf("  - %s: 仍软链宿主机 Library/Keychains（Antigravity >= 2.36 启动后会串号）", iv.ID))
 				}
 				if iv.Kind == instances.KindProfile && iv.SymlinkPolicy != instances.SymlinkPolicyNone &&
-					(iv.SymlinkPolicy == instances.SymlinkPolicyMinimal || iv.EnvDriftCount > 0) {
+					(iv.SymlinkPolicy == instances.SymlinkPolicyMinimal || iv.EnvDriftCount > 0 || iv.ShellBridgeMissing) {
 					driftProfiles = append(driftProfiles, iv.ID)
 				}
 			}
@@ -1513,6 +1513,9 @@ func cliProfileSyncStatus(inst instances.Instance) string {
 	if inst.EnvDriftCount > 0 {
 		return fmt.Sprintf("%s(待同步 %d 项)", policy, inst.EnvDriftCount)
 	}
+	if inst.ShellBridgeMissing {
+		return policy + "(待补齐Shell桥接)"
+	}
 	if policy == instances.SymlinkPolicyMinimal {
 		return "minimal(建议升级)"
 	}
@@ -1567,6 +1570,10 @@ func formatHealReport(rep instances.HealReport) string {
 	if len(rep.SymlinksMigrated) > 0 {
 		changed = true
 		b.WriteString(fmt.Sprintf("  - 迁移孤立实目录 (%d): %s\n", len(rep.SymlinksMigrated), strings.Join(rep.SymlinksMigrated, ", ")))
+	}
+	if len(rep.ShellBridgeUpdated) > 0 {
+		changed = true
+		b.WriteString(fmt.Sprintf("  - 更新 Shell HOME 桥接 (%d): %s\n", len(rep.ShellBridgeUpdated), strings.Join(rep.ShellBridgeUpdated, ", ")))
 	}
 	if rep.BackupDir != "" {
 		changed = true

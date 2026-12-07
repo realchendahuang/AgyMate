@@ -811,26 +811,39 @@ func runCLICommand(ctx context.Context, binPath string, args []string, timeout t
 }
 
 func buildCommandEnv() []string {
-	home, _ := os.UserHomeDir()
+	home := config.HostHomeDir()
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
 	prefix := "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
 	if home != "" {
 		prefix += ":" + filepath.Join(home, ".local", "bin")
 	}
 
 	env := os.Environ()
-	out := make([]string, 0, len(env)+1)
+	out := make([]string, 0, len(env)+2)
 	pathSet := false
+	homeSet := false
 	for _, kv := range env {
-		if strings.HasPrefix(kv, "PATH=") {
+		switch {
+		case strings.HasPrefix(kv, "PATH="):
 			cur := strings.TrimPrefix(kv, "PATH=")
 			out = append(out, "PATH="+prefix+":"+cur)
 			pathSet = true
-		} else {
+		case home != "" && strings.HasPrefix(kv, "HOME="):
+			if !homeSet {
+				out = append(out, "HOME="+home)
+				homeSet = true
+			}
+		default:
 			out = append(out, kv)
 		}
 	}
 	if !pathSet {
 		out = append(out, "PATH="+prefix)
+	}
+	if home != "" && !homeSet {
+		out = append(out, "HOME="+home)
 	}
 	return out
 }

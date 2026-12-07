@@ -293,7 +293,12 @@ func InferInstanceIDForDir(profilesDir string, ev EventPayload) string {
 		}
 	}
 
-	paths := []string{ev.TranscriptPath, os.Getenv("HOME")}
+	paths := []string{
+		ev.TranscriptPath,
+		os.Getenv("AGYMATE_SANDBOX_HOME"),
+		os.Getenv("ANTIGRAVITY_GEMINI_DIR"),
+		os.Getenv("HOME"),
+	}
 	for _, rawPath := range paths {
 		p := filepath.ToSlash(strings.TrimSpace(rawPath))
 		if p == "" {

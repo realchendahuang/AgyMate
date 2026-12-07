@@ -120,7 +120,7 @@ func needsDevSyncUpgrade(inst instances.Instance) bool {
 	if policy == instances.SymlinkPolicyMinimal {
 		return true
 	}
-	return inst.EnvDriftCount > 0 || len(inst.MissingDevSymlinks) > 0 || len(inst.ShadowedDevDirs) > 0
+	return inst.EnvDriftCount > 0 || len(inst.MissingDevSymlinks) > 0 || len(inst.ShadowedDevDirs) > 0 || inst.ShellBridgeMissing
 }
 
 func buildProfileDevSyncCheck(profiles []instances.Instance) CheckResult {
@@ -138,6 +138,7 @@ func buildProfileDevSyncCheck(profiles []instances.Instance) CheckResult {
 	var legacyMinimal []string
 	var missingProfiles []string
 	var shadowedProfiles []string
+	var missingShellBridge []string
 	var genericDrift []string
 	affected := 0
 	totalMissing := 0
@@ -163,6 +164,10 @@ func buildProfileDevSyncCheck(profiles []instances.Instance) CheckResult {
 			shadowedProfiles = append(shadowedProfiles, fmt.Sprintf("%s(%d:%s)", inst.ID, len(inst.ShadowedDevDirs), formatBriefList(inst.ShadowedDevDirs, 3)))
 			isAffected = true
 		}
+		if inst.ShellBridgeMissing {
+			missingShellBridge = append(missingShellBridge, inst.ID)
+			isAffected = true
+		}
 		if !isAffected && inst.EnvDriftCount > 0 {
 			genericDrift = append(genericDrift, fmt.Sprintf("%s(%d)", inst.ID, inst.EnvDriftCount))
 			isAffected = true
@@ -174,8 +179,8 @@ func buildProfileDevSyncCheck(profiles []instances.Instance) CheckResult {
 
 	if affected == 0 {
 		c.Status = "ok"
-		c.Summary = fmt.Sprintf("全部 %d 个隔离实例开发工具链与环境变量同步完好", len(profiles))
-		c.Detail = "已核验开发目录软链、孤立实目录与同步策略（严守 Library/Keychains 与 .gemini 隔离边界）"
+		c.Summary = fmt.Sprintf("全部 %d 个隔离实例开发工具链、Shell HOME 桥接与环境变量同步完好", len(profiles))
+		c.Detail = "已核验开发目录软链、Shell HOME 宿主桥接与隔离边界（严守 Library/Keychains 与 .gemini 隔离）"
 		return c
 	}
 
@@ -191,6 +196,9 @@ func buildProfileDevSyncCheck(profiles []instances.Instance) CheckResult {
 	if totalShadowed > 0 {
 		summaryParts = append(summaryParts, fmt.Sprintf("孤立实目录 %d 项", totalShadowed))
 	}
+	if len(missingShellBridge) > 0 {
+		summaryParts = append(summaryParts, fmt.Sprintf("缺少 Shell HOME 桥接 %d 个", len(missingShellBridge)))
+	}
 	if len(summaryParts) == 0 && len(genericDrift) > 0 {
 		summaryParts = append(summaryParts, fmt.Sprintf("环境偏移 %d 个实例", len(genericDrift)))
 	}
@@ -205,6 +213,9 @@ func buildProfileDevSyncCheck(profiles []instances.Instance) CheckResult {
 	}
 	if len(shadowedProfiles) > 0 {
 		detailParts = append(detailParts, fmt.Sprintf("孤立实目录: [%s]", strings.Join(shadowedProfiles, ", ")))
+	}
+	if len(missingShellBridge) > 0 {
+		detailParts = append(detailParts, fmt.Sprintf("缺少 Shell HOME 桥接（终端与命令无法访问宿主钥匙串与 ~/Library）: [%s]", strings.Join(missingShellBridge, ", ")))
 	}
 	if len(genericDrift) > 0 {
 		detailParts = append(detailParts, fmt.Sprintf("环境偏移: [%s]", strings.Join(genericDrift, ", ")))
@@ -248,6 +259,9 @@ func healProfileForFixSafe(cfg config.Config, inst instances.Instance) (fixedMsg
 			m += fmt.Sprintf(" [备份:%s]", hrep.BackupDir)
 		}
 		parts = append(parts, m)
+	}
+	if len(hrep.ShellBridgeUpdated) > 0 {
+		parts = append(parts, fmt.Sprintf("更新 Shell HOME 桥接 %d 项(%s)", len(hrep.ShellBridgeUpdated), strings.Join(hrep.ShellBridgeUpdated, ",")))
 	}
 	if len(hrep.GeminiSynced) > 0 {
 		parts = append(parts, fmt.Sprintf("同步 .gemini 共享配置 %d 项", len(hrep.GeminiSynced)))

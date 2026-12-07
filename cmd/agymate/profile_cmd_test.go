@@ -39,16 +39,17 @@ func TestBuildProfileHealOptions(t *testing.T) {
 
 func TestFormatHealReport(t *testing.T) {
 	rep := instances.HealReport{
-		Profile:          "bloyere",
-		SkippedRunning:   true,
-		PolicyBefore:     instances.SymlinkPolicyMinimal,
-		PolicyAfter:      instances.SymlinkPolicyFull,
-		PolicyUpgraded:   true,
-		SymlinksRemoved:  []string{"Library/Keychains"},
-		SymlinksRepaired: []string{".ssh", "Code"},
-		SymlinksMigrated: []string{".config", ".local"},
-		BackupDir:        "/tmp/bloyere/migrated-backup/20261206",
-		GeminiSynced:     []string{"GEMINI.md", "skills"},
+		Profile:            "bloyere",
+		SkippedRunning:     true,
+		PolicyBefore:       instances.SymlinkPolicyMinimal,
+		PolicyAfter:        instances.SymlinkPolicyFull,
+		PolicyUpgraded:     true,
+		SymlinksRemoved:    []string{"Library/Keychains"},
+		SymlinksRepaired:   []string{".ssh", "Code"},
+		SymlinksMigrated:   []string{".config", ".local"},
+		ShellBridgeUpdated: []string{".zshenv", ".bashrc"},
+		BackupDir:          "/tmp/bloyere/migrated-backup/20261206",
+		GeminiSynced:       []string{"GEMINI.md", "skills"},
 	}
 	out := formatHealReport(rep)
 	for _, want := range []string{
@@ -58,6 +59,8 @@ func TestFormatHealReport(t *testing.T) {
 		"Library/Keychains",
 		".ssh, Code",
 		".config, .local",
+		"Shell HOME 桥接",
+		".zshenv, .bashrc",
 		"migrated-backup/20261206",
 		"GEMINI.md, skills",
 	} {
@@ -81,6 +84,7 @@ func TestCliProfileSyncStatus(t *testing.T) {
 		{instances.Instance{SymlinkPolicy: instances.SymlinkPolicyMinimal}, "minimal(建议升级)"},
 		{instances.Instance{SymlinkPolicy: instances.SymlinkPolicyMinimal, EnvDriftCount: 4}, "minimal(待同步 4 项)"},
 		{instances.Instance{SymlinkPolicy: instances.SymlinkPolicyFull, EnvDriftCount: 2}, "full(待同步 2 项)"},
+		{instances.Instance{SymlinkPolicy: instances.SymlinkPolicyFull, ShellBridgeMissing: true}, "full(待补齐Shell桥接)"},
 		{instances.Instance{SymlinkPolicy: instances.SymlinkPolicyFull}, "full(完好)"},
 	}
 	for _, tc := range cases {

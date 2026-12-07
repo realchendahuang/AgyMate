@@ -478,6 +478,19 @@ func TestBuildProfileDevSyncCheck(t *testing.T) {
 			t.Fatalf("expected %q in check output, got summary=%q detail=%q", want, warnCheck.Summary, warnCheck.Detail)
 		}
 	}
+
+	// Missing shell HOME bridge alone must also trigger a fixable warn.
+	bridgeWarn := buildProfileDevSyncCheck([]instances.Instance{
+		{
+			ID:                 "bloyere",
+			Kind:               instances.KindProfile,
+			SymlinkPolicy:      instances.SymlinkPolicyFull,
+			ShellBridgeMissing: true,
+		},
+	})
+	if bridgeWarn.Status != "warn" || !bridgeWarn.Fixable || !strings.Contains(bridgeWarn.Summary+" "+bridgeWarn.Detail, "Shell HOME 桥接") {
+		t.Fatalf("expected fixable warn when ShellBridgeMissing=true, got %+v", bridgeWarn)
+	}
 }
 
 func TestHealProfileForFixSafeUpgradesMinimalAndMigratesShadowedDir(t *testing.T) {

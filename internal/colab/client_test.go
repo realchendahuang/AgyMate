@@ -170,3 +170,33 @@ func TestCollectorMissingCLIAndDisabled(t *testing.T) {
 		t.Fatalf("expected missing_cli status, got %+v", sMissing)
 	}
 }
+
+func TestBuildCommandEnvRestoresHostHomeInSandbox(t *testing.T) {
+	fakeHost := t.TempDir()
+	sandboxHome := filepath.Join(fakeHost, ".antigravity-profiles", "bloyere", "home")
+	if err := os.MkdirAll(sandboxHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", sandboxHome)
+	t.Setenv("AGYMATE_HOST_HOME", fakeHost)
+	t.Setenv("REAL_HOME", "")
+
+	env := buildCommandEnv()
+	var gotHome, gotPath string
+	homeCount := 0
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "HOME=") {
+			homeCount++
+			gotHome = strings.TrimPrefix(kv, "HOME=")
+		}
+		if strings.HasPrefix(kv, "PATH=") {
+			gotPath = strings.TrimPrefix(kv, "PATH=")
+		}
+	}
+	if homeCount != 1 || gotHome != fakeHost {
+		t.Fatalf("expected single HOME=%q in colab subprocess env, got count=%d HOME=%q", fakeHost, homeCount, gotHome)
+	}
+	if !strings.Contains(gotPath, filepath.Join(fakeHost, ".local", "bin")) {
+		t.Fatalf("expected host .local/bin in PATH, got %q", gotPath)
+	}
+}

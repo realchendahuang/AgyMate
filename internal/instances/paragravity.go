@@ -83,10 +83,11 @@ type HealReport struct {
 	OldVersion        string   `json:"oldVersion,omitempty"`
 	NewVersion        string   `json:"newVersion,omitempty"`
 	CachesPurged      []string `json:"cachesPurged,omitempty"`
-	SymlinksRepaired  []string `json:"symlinksRepaired,omitempty"`
-	SymlinksRemoved   []string `json:"symlinksRemoved,omitempty"`
-	SymlinksMigrated  []string `json:"symlinksMigrated,omitempty"`
-	BackupDir         string   `json:"backupDir,omitempty"`
+	SymlinksRepaired   []string `json:"symlinksRepaired,omitempty"`
+	SymlinksRemoved    []string `json:"symlinksRemoved,omitempty"`
+	SymlinksMigrated   []string `json:"symlinksMigrated,omitempty"`
+	ShellBridgeUpdated []string `json:"shellBridgeUpdated,omitempty"`
+	BackupDir          string   `json:"backupDir,omitempty"`
 	PolicyBefore      string   `json:"policyBefore,omitempty"`
 	PolicyAfter       string   `json:"policyAfter,omitempty"`
 	PolicyUpgraded    bool     `json:"policyUpgraded,omitempty"`
@@ -107,15 +108,13 @@ type CreateProfileOpts struct {
 
 var (
 	linkItemsMinimal = []string{
-		".zshrc", ".zshenv", ".zprofile",
-		".bashrc", ".bash_profile", ".profile",
+		".zshrc", ".zprofile",
 		".gitconfig", ".gitignore_global",
 		"Desktop", "Documents", "Downloads", "Projects", "Developer",
 	}
 	linkItemsFull = []string{
-		// Shell & Git
-		".zshrc", ".zshenv", ".zprofile",
-		".bashrc", ".bash_profile", ".profile",
+		// Shell & Git (.zshenv/.bashrc/.bash_profile/.profile are managed as HOME-restoring bridges on Unix)
+		".zshrc", ".zprofile",
 		".gitconfig", ".gitignore_global",
 		// Common user folders & code workspaces
 		"Desktop", "Documents", "Downloads", "Projects", "Developer",
@@ -673,9 +672,16 @@ func HealProfileWithOptions(cfg config.Config, name string, opts HealOptions) (H
 	repaired, removed, migrated := healHomeSymlinksWithOptions(
 		realHome, homeDir, meta.SymlinkPolicy, runtime.GOOS, opts.MigrateShadowed, backup,
 	)
+	bridgeUpdated, bridgeMigrated := syncShellHomeBridge(
+		realHome, homeDir, meta.SymlinkPolicy, runtime.GOOS, opts.MigrateShadowed, backup,
+	)
+	if len(bridgeMigrated) > 0 {
+		migrated = append(migrated, bridgeMigrated...)
+	}
 	report.SymlinksRepaired = repaired
 	report.SymlinksRemoved = removed
 	report.SymlinksMigrated = migrated
+	report.ShellBridgeUpdated = bridgeUpdated
 
 	if !opts.SkipGeminiSync && meta.SymlinkPolicy != SymlinkPolicyNone {
 		report.GeminiSynced = syncSharedGeminiConfig(realHome, homeDir, opts.MigrateShadowed, backup)
@@ -739,11 +745,17 @@ func healHomeSymlinksWithOptions(realHome, profileHome, policy, goos string, mig
 	if realHome == "" || !dirExists(profileHome) {
 		return nil, nil, nil
 	}
+	desiredBridge := make(map[string]bool)
+	if policy != SymlinkPolicyNone {
+		for _, b := range shellBridgeItemsForHost(realHome, goos) {
+			desiredBridge[b] = true
+		}
+	}
 	// 1. Repair or remove broken symlinks in profileHome root.
 	entries, err := os.ReadDir(profileHome)
 	if err == nil {
 		for _, ent := range entries {
-			if isForbiddenSyncItem(ent.Name()) {
+			if isForbiddenSyncItem(ent.Name()) || desiredBridge[ent.Name()] {
 				continue
 			}
 			dst := filepath.Join(profileHome, ent.Name())
@@ -1401,6 +1413,7 @@ func CreateProfile(cfg config.Config, opts CreateProfileOpts) (ProfileMeta, erro
 
 	realHome := ResolveHostHome()
 	healHomeSymlinks(realHome, homeDir, policy)
+	_, _ = syncShellHomeBridge(realHome, homeDir, policy, runtime.GOOS, false, nil)
 
 	if opts.InheritFrom == "host" {
 		inheritSanitizedHostConfig(realHome, homeDir, dataDir, opts.InheritMCP)

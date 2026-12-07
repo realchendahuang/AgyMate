@@ -76,6 +76,18 @@ func TestInferInstanceID(t *testing.T) {
 	if got := InferInstanceIDForDir("/srv/agy-profiles", EventPayload{TranscriptPath: "/srv/agy-profiles/client-a/home/.gemini/antigravity/transcript.jsonl"}); got != "client-a" {
 		t.Fatalf("expected client-a for custom profilesDir, got %q", got)
 	}
+	// Restored host HOME + AGYMATE_SANDBOX_HOME / ANTIGRAVITY_GEMINI_DIR must still attribute sandbox profile.
+	t.Setenv("HOME", "/Users/host")
+	t.Setenv("AGYMATE_SANDBOX_HOME", "/Users/host/.antigravity-profiles/bloyere/home")
+	t.Setenv("ANTIGRAVITY_GEMINI_DIR", "")
+	if got := InferInstanceID(EventPayload{}); got != "bloyere" {
+		t.Fatalf("expected bloyere via AGYMATE_SANDBOX_HOME when HOME is restored, got %q", got)
+	}
+	t.Setenv("AGYMATE_SANDBOX_HOME", "")
+	t.Setenv("ANTIGRAVITY_GEMINI_DIR", "/Users/host/.antigravity-profiles/silvera/home/.gemini")
+	if got := InferInstanceID(EventPayload{}); got != "silvera" {
+		t.Fatalf("expected silvera via ANTIGRAVITY_GEMINI_DIR when HOME is restored, got %q", got)
+	}
 }
 
 func TestInstallTargetsCustomProfilesDirWithoutMeta(t *testing.T) {
