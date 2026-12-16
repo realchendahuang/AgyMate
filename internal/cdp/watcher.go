@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -332,7 +334,7 @@ func (w *Watcher) ScanTargets(ctx context.Context, instList []instances.Instance
 		}
 		var list []TargetStatus
 		for _, t := range targets {
-			if t.Type != "page" || !localPageURLRe.MatchString(t.URL) || t.WebSocketDebuggerURL == "" {
+			if !isAntigravityPageTarget(item.inst, t) {
 				continue
 			}
 			list = append(list, TargetStatus{
@@ -369,6 +371,40 @@ func (w *Watcher) ScanTargets(ctx context.Context, instList []instances.Instance
 		out = append(out, list...)
 	}
 	return out
+}
+
+// isAntigravityPageTarget reports whether a CDP target is an Antigravity UI window
+// rather than an unrelated loopback page opened inside the built-in browser pane
+// (such as a local dev server on localhost:3000) or a sidecar.
+func isAntigravityPageTarget(inst instances.Instance, t cdpTarget) bool {
+	if t.Type != "page" || t.WebSocketDebuggerURL == "" || !localPageURLRe.MatchString(t.URL) {
+		return false
+	}
+	if inst.Hub != nil && (inst.Hub.HTTPPort > 0 || inst.Hub.HTTPSPort > 0) {
+		parsed, err := url.Parse(t.URL)
+		if err != nil {
+			return false
+		}
+		port, err := strconv.Atoi(parsed.Port())
+		if err != nil || port <= 0 {
+			return false
+		}
+		return port == inst.Hub.HTTPPort || port == inst.Hub.HTTPSPort
+	}
+	// Before Hub ports are discovered (e.g. during the 3s CDP fast-path on launch),
+	// require an Antigravity window title so embedded browser pages are skipped.
+	return hasAntigravityTitle(t.Title)
+}
+
+func hasAntigravityTitle(title string) bool {
+	trimmed := strings.TrimSpace(title)
+	if trimmed == "" {
+		return false
+	}
+	return trimmed == "Antigravity" ||
+		strings.HasSuffix(trimmed, " - Antigravity") ||
+		strings.HasSuffix(trimmed, " — Antigravity") ||
+		strings.HasPrefix(trimmed, "Antigravity ")
 }
 
 func (w *Watcher) listJSON(ctx context.Context, port int) ([]cdpTarget, error) {
