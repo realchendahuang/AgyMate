@@ -829,6 +829,101 @@ func TestWatcherScanSyncAndProbe(t *testing.T) {
 	}
 }
 
+func TestIsAntigravityPageTargetFiltersEmbeddedBrowser(t *testing.T) {
+	ws := "ws://127.0.0.1:53139/devtools/page/abc"
+	instWithHub := instances.Instance{
+		ID:      "main",
+		CDPPort: 53139,
+		Running: true,
+		Hub:     &instances.HubInfo{PID: 123, HTTPPort: 53150, HTTPSPort: 53149},
+	}
+	instNoHub := instances.Instance{
+		ID:      "main",
+		CDPPort: 53139,
+		Running: true,
+	}
+
+	cases := []struct {
+		name   string
+		inst   instances.Instance
+		target cdpTarget
+		want   bool
+	}{
+		{
+			name:   "hub http page",
+			inst:   instWithHub,
+			target: cdpTarget{Type: "page", Title: "Task - Project - Antigravity", URL: "http://127.0.0.1:53150/c/123", WebSocketDebuggerURL: ws},
+			want:   true,
+		},
+		{
+			name:   "hub https page with empty title during load",
+			inst:   instWithHub,
+			target: cdpTarget{Type: "page", Title: "", URL: "https://127.0.0.1:53149/", WebSocketDebuggerURL: ws},
+			want:   true,
+		},
+		{
+			name:   "embedded browser local dev server",
+			inst:   instWithHub,
+			target: cdpTarget{Type: "page", Title: "My Local App", URL: "http://localhost:3000/", WebSocketDebuggerURL: ws},
+			want:   false,
+		},
+		{
+			name:   "embedded browser dev server mentioning Antigravity",
+			inst:   instWithHub,
+			target: cdpTarget{Type: "page", Title: "Docs - Antigravity", URL: "http://127.0.0.1:5173/", WebSocketDebuggerURL: ws},
+			want:   false,
+		},
+		{
+			name:   "embedded browser agymate web console",
+			inst:   instWithHub,
+			target: cdpTarget{Type: "page", Title: "AgyMate", URL: "http://127.0.0.1:3778/", WebSocketDebuggerURL: ws},
+			want:   false,
+		},
+		{
+			name:   "embedded browser external url",
+			inst:   instWithHub,
+			target: cdpTarget{Type: "page", Title: "Example", URL: "https://example.com/", WebSocketDebuggerURL: ws},
+			want:   false,
+		},
+		{
+			name:   "non-page target on hub port",
+			inst:   instWithHub,
+			target: cdpTarget{Type: "service_worker", Title: "sw", URL: "http://127.0.0.1:53150/sw.js", WebSocketDebuggerURL: ws},
+			want:   false,
+		},
+		{
+			name:   "no hub fallback accepts Antigravity window",
+			inst:   instNoHub,
+			target: cdpTarget{Type: "page", Title: "Antigravity — New Workspace", URL: "https://127.0.0.1:59100/", WebSocketDebuggerURL: ws},
+			want:   true,
+		},
+		{
+			name:   "no hub fallback accepts suffix title",
+			inst:   instNoHub,
+			target: cdpTarget{Type: "page", Title: "Chat - Antigravity", URL: "http://127.0.0.1:59100/", WebSocketDebuggerURL: ws},
+			want:   true,
+		},
+		{
+			name:   "no hub fallback skips embedded browser dev server",
+			inst:   instNoHub,
+			target: cdpTarget{Type: "page", Title: "My Local App", URL: "http://localhost:3000/", WebSocketDebuggerURL: ws},
+			want:   false,
+		},
+		{
+			name:   "no hub fallback skips blank title",
+			inst:   instNoHub,
+			target: cdpTarget{Type: "page", Title: "", URL: "http://127.0.0.1:3000/", WebSocketDebuggerURL: ws},
+			want:   false,
+		},
+	}
+
+	for _, tc := range cases {
+		if got := isAntigravityPageTarget(tc.inst, tc.target); got != tc.want {
+			t.Errorf("%s: isAntigravityPageTarget = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestBuiltinZhScriptFallbackAndExternalOverride(t *testing.T) {
 	if !HasBuiltinZhScript() {
 		t.Fatal("expected built-in zh_inject.js to be embedded")
