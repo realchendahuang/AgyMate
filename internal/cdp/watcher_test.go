@@ -93,6 +93,50 @@ func TestEmbeddedHUDScriptContract(t *testing.T) {
 	}
 }
 
+func TestHUDOverlayDoesNotBlockWindowDrag(t *testing.T) {
+	extractBlock := func(startMarker, endMarker string) string {
+		t.Helper()
+		start := strings.Index(hudScript, startMarker)
+		if start < 0 {
+			t.Fatalf("missing marker %q in hud.js", startMarker)
+		}
+		rest := hudScript[start+len(startMarker):]
+		end := strings.Index(rest, endMarker)
+		if end < 0 {
+			t.Fatalf("missing end marker %q after %q in hud.js", endMarker, startMarker)
+		}
+		return rest[:end]
+	}
+
+	themeVars := extractBlock("const THEME_VARS_CSS = `", "`;")
+	if strings.Contains(themeVars, "-webkit-app-region: no-drag") {
+		t.Errorf("THEME_VARS_CSS must not set -webkit-app-region: no-drag on shared :host")
+	}
+
+	topbarHost := extractBlock("const TOPBAR_CSS = THEME_VARS_CSS + `", "}")
+	if !strings.Contains(topbarHost, "-webkit-app-region: no-drag") {
+		t.Errorf("TOPBAR_CSS :host must keep -webkit-app-region: no-drag")
+	}
+
+	composerHost := extractBlock("const COMPOSER_CSS = THEME_VARS_CSS + `", "}")
+	if !strings.Contains(composerHost, "-webkit-app-region: no-drag") {
+		t.Errorf("COMPOSER_CSS :host must keep -webkit-app-region: no-drag")
+	}
+
+	overlayHost := extractBlock("const OVERLAY_CSS = THEME_VARS_CSS + `", "}")
+	if strings.Contains(overlayHost, "inset: 0") {
+		t.Errorf("OVERLAY_CSS :host must not span the full viewport with inset: 0")
+	}
+	if strings.Contains(overlayHost, "-webkit-app-region: no-drag") {
+		t.Errorf("OVERLAY_CSS :host must not set -webkit-app-region: no-drag")
+	}
+
+	popOpen := extractBlock(".pop.open {", "}")
+	if !strings.Contains(popOpen, "-webkit-app-region: no-drag") {
+		t.Errorf(".pop.open must set -webkit-app-region: no-drag so open popovers stay clickable")
+	}
+}
+
 func TestHUDScriptDOMBehaviorWithNode(t *testing.T) {
 	nodeBin, err := exec.LookPath("node")
 	if err != nil {
