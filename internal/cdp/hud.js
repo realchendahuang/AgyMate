@@ -34,7 +34,6 @@
     :host([data-theme="dark"]),
     :host([data-tone-mode="dark"]) {
       all: initial;
-      -webkit-app-region: no-drag;
       /* Tone UI v12 Dark (Radix Sand #111110 canvas + #141413 subtle + #191918 surface) */
       --tone-bg: #111110;
       --tone-bg-subtle: #141413;
@@ -448,6 +447,7 @@
       flex-shrink: 0;
       user-select: none;
       -webkit-user-select: none;
+      -webkit-app-region: no-drag;
     }
     .cap {
       all: unset;
@@ -527,7 +527,10 @@
   const OVERLAY_CSS = THEME_VARS_CSS + `
     :host {
       position: fixed;
-      inset: 0;
+      top: 0;
+      left: 0;
+      width: 0;
+      height: 0;
       z-index: var(--tone-z-tooltip);
       pointer-events: none;
       display: block;
@@ -622,6 +625,7 @@
     }
     .pop.open {
       pointer-events: auto;
+      -webkit-app-region: no-drag;
       opacity: 1;
       visibility: visible;
       transform: translateY(0) scale(1);
