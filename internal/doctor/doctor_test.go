@@ -581,3 +581,32 @@ func TestHealProfileForFixSafeUpgradesMinimalAndMigratesShadowedDir(t *testing.T
 			afterCheck, after.EnvDriftCount, after.MissingDevSymlinks, after.ShadowedDevDirs)
 	}
 }
+
+func TestBuildProfileVersionCheck(t *testing.T) {
+	profiles := []instances.Instance{
+		{ID: "stopped-stale", VersionStale: true, AppVersion: "2.41.1", RecordedAppVersion: "2.40.0"},
+		{ID: "running-stale", Running: true, RuntimeStale: true, AppVersion: "2.41.1", RuntimeVersion: "2.40.0"},
+		{ID: "aligned", AppVersion: "2.41.1", RecordedAppVersion: "2.41.1"},
+	}
+	c, ok := buildProfileVersionCheck(profiles, "2.41.1")
+	if !ok {
+		t.Fatal("expected version check to be supported when installed version is known")
+	}
+	if c.Status != "warn" || !c.Fixable {
+		t.Fatalf("expected fixable warn, got %+v", c)
+	}
+	if !strings.Contains(c.Summary, "2.41.1") ||
+		!strings.Contains(c.Detail, "stopped-stale") ||
+		!strings.Contains(c.Detail, "running-stale") {
+		t.Fatalf("unexpected version check detail: summary=%q detail=%q", c.Summary, c.Detail)
+	}
+
+	aligned, ok := buildProfileVersionCheck([]instances.Instance{profiles[2]}, "2.41.1")
+	if !ok || aligned.Status != "ok" {
+		t.Fatalf("expected aligned profiles to pass, got %+v", aligned)
+	}
+
+	if _, ok := buildProfileVersionCheck(profiles, ""); ok {
+		t.Fatal("expected version check to be skipped when the bundle version is unknown")
+	}
+}

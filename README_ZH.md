@@ -26,7 +26,9 @@
   - **Antigravity 原生插件 & MCP App（v2.34+）**：左侧栏 **Plugins > AgyMate**、右侧辅助栏与对话内联卡片（`agymate_hub`）；
   - **独立 Web 控制台**：`http://127.0.0.1:3778`（暖羊皮纸 / 炭灰深色双主题 + `⌘K` 快速跳转）；
   - **Shadow-DOM 悬浮窗（HUD）与可选内置客户端汉化**：中文系统环境首次安装自动开启内置动态汉化引擎（英文环境默认关闭，可随时通过 `agymate zh on|off` 切换），通过 `agymate launch`（或 macOS `agymate launch --install-app`）无损挂载；
-  - **可选多账号 Google Colab 云算力池**：内置 PKCE OAuth2 绑定（`agymate colab login`）、CCU 余额监控与一键孤儿 VM 清场（`agymate colab nuke`）。
+  - **多账号 Google Colab 云算力与模型部署工作台（`agymate colab`）**：内置 PKCE OAuth2 绑定与 CCU 监控，并吸收 [colab-playground](https://github.com/scarletkc/colab-playground)（MIT）升级选卡开 VM（含 A100 80GB 显存抽卡）、VM 端独立看门狗防偷跑、带 `proxy_guard` 防误开的 `127.0.0.1` SSH 端口挂载、一键将 Hugging Face GGUF 大模型部署成 OpenAI 本地 API、以及离线 Notebook 无头执行；
+  - **Google AI Ultra 全家桶权益宝库与 GCP/API 防反薅工作台（`agymate perks`）**：建立 $200 订阅 7 大独立不竞争权益池综合回本总账、每月 GCP/API 开发者赠金领券 4 步向导、`gcloud` 结算与 $95 预算护栏体检、`GEMINI_API_KEY` 本地 `0600` 安全验活与全工具导出、以及第三方编程代理试点池本地扫描；
+  - **纯 Go 原生 Gemini.app 后台子代理中枢（`agymate dock`）**：内嵌 macOS Swift 辅助功能助手（零 Python 依赖、仅 Apple Silicon macOS 15+），将 `/Applications/Gemini.app` 任务模式封装为零弹窗复用槽位池、两级公平锁、自动续跑、五段式质量门禁、草稿保护重启、原生 stdio MCP Server（`agymate dock mcp`），并在看板「子代理」视图与 Telegram/Webhook 通知中统一联动管理（致谢 [GeminiDock](https://github.com/hejingzhouai/geminidock)）。
 
 ---
 
@@ -137,12 +139,32 @@ agymate export [cascade-id|latest] [--mode digest|full|handoff] [--redact] [--ou
 agymate profile list
 agymate profile create <name> [--desc "工作账号"] [--launch]
 agymate profile launch | stop | heal | delete <name>
+agymate profile sync [name...] [--restart]        # 客户端更新后一键收敛实例（清理旧版本缓存/优雅重启）
 
 # Google Colab 多账号云算力池
 agymate colab [--json]
 agymate colab login [--hint user@gmail.com]
 agymate colab remove <email>
 agymate colab nuke [--account <email>]
+agymate colab check                                     # 体检 google-colab-cli (>=0.8.1) 与 SSH 密钥
+agymate colab up --gpu A100 --min-vram 60 --max-hours 4 # 选卡开 VM（支持 A100-80G 抽卡与看门狗）
+agymate colab deploy --repo unsloth/Qwen3-30B-A3B-GGUF --gpu L4  # 一键部署 GGUF 成 127.0.0.1 OpenAI API
+agymate colab deployments | extend <session> | forward --session <name> --remote-port 8000 | stop <session>
+agymate colab notebook --url https://github.com/.../demo.ipynb
+
+agymate perks [--json]                                  # Ultra 全家桶 7 大独立池综合回本总账
+agymate perks probe                                     # 本机 gcloud 预算防反薅体检 + Key 验活 + 代理扫描
+agymate perks claim [--tier ultra_20x|ultra_5x|pro]     # 打卡本月 GCP/API 开发者赠金
+agymate perks verify-key --key <KEY> --save             # 本地 0600 安全落盘并直连验活 GEMINI_API_KEY
+agymate perks budget-guard [--apply]                    # 生成或直接创建 95% 水位防反薅预算告警
+
+# Gemini.app 纯 Go 原生后台子代理中枢（零 Python 依赖，Apple Silicon macOS 15+）
+agymate dock check | status [--all] [--json] | pool-status
+agymate dock prepare-pool --dir <父目录> [--count 2]
+agymate dock run --dir <项目目录> --brief <任务书.md> [--timeout 15] [--quality-gate]
+agymate dock followup --conv-id <conv_id> --dir <项目目录> --text "补充单测"
+agymate dock stop --conv-id <conv_id> | resume | print-mcp-config
+agymate dock mcp                                      # 纯 Go 零依赖 stdio MCP Server
 
 # 客户端增强启动（悬浮窗 + 内置汉化）、健康体检与缓存回收
 agymate launch [workspace] [--ide] [--install-app]   # 以 CDP 增强模式启动官方客户端或生成 macOS 快捷启动器

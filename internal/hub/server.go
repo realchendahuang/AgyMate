@@ -11,10 +11,12 @@ import (
 	"github.com/realchendahuang/AgyMate/internal/cdp"
 	"github.com/realchendahuang/AgyMate/internal/colab"
 	"github.com/realchendahuang/AgyMate/internal/config"
+	"github.com/realchendahuang/AgyMate/internal/dock"
 	"github.com/realchendahuang/AgyMate/internal/doctor"
 	"github.com/realchendahuang/AgyMate/internal/hooks"
 	"github.com/realchendahuang/AgyMate/internal/instances"
 	"github.com/realchendahuang/AgyMate/internal/notify"
+	"github.com/realchendahuang/AgyMate/internal/perks"
 	"github.com/realchendahuang/AgyMate/internal/rpc"
 	"github.com/realchendahuang/AgyMate/internal/telemetry"
 	"io"
@@ -61,6 +63,18 @@ type AccountView struct {
 	Instances         []InstanceView     `json:"instances"`
 }
 
+// VersionUpdateView summarizes a detected official client auto-update and the outcome of
+// the automatic sandbox convergence pass.
+type VersionUpdateView struct {
+	From             string   `json:"from,omitempty"`
+	To               string   `json:"to,omitempty"`
+	DetectedAt       int64    `json:"detectedAt,omitempty"`
+	AutoSynced       int      `json:"autoSynced"`
+	AutoSyncFailed   int      `json:"autoSyncFailed"`
+	AutoSyncPending  bool     `json:"autoSyncPending,omitempty"`
+	ResumeCandidates []string `json:"resumeCandidates,omitempty"`
+}
+
 // OverviewPayload is served by GET /api/overview for both the dashboard and menu bar.
 type OverviewPayload struct {
 	Version       string                     `json:"version"`
@@ -79,6 +93,14 @@ type OverviewPayload struct {
 	CDPTargets    []cdp.TargetStatus         `json:"cdpTargets"`
 	Colab         colab.Snapshot             `json:"colab"`
 	ColabAccounts []colab.Snapshot           `json:"colabAccounts,omitempty"`
+	Dock          *dock.Snapshot             `json:"dock,omitempty"`
+
+	// AppVersion is the installed official Antigravity bundle version.
+	AppVersion string `json:"appVersion,omitempty"`
+	// PendingRestart lists running isolated windows still executing the pre-update binary.
+	PendingRestart []string `json:"pendingRestart,omitempty"`
+	// VersionUpdate is present when an auto-update was detected and not yet acknowledged.
+	VersionUpdate *VersionUpdateView `json:"versionUpdate,omitempty"`
 }
 
 // ContextEntry pairs one running instance ID with its active ContextWindow.
@@ -99,6 +121,9 @@ type Server struct {
 	tracker        *hooks.Tracker
 	cdpWatcher     *cdp.Watcher
 	colabCollector *colab.Collector
+	colabWB        *colab.Workbench
+	dockMgr        *dock.Manager
+	perksMgr       *perks.Manager
 	notifier       *notify.Client
 	frontendFS     fs.FS
 	authToken      string
@@ -118,6 +143,11 @@ type Server struct {
 	lastPollMs   float64
 	lastStateSav int64
 	lastDocCheck int64
+
+	versionSyncMu       sync.Mutex
+	versionSyncInFlight bool
+	lastVersionSync     *instances.SyncReport
+	lastVersionSyncAt   int64
 
 	alertSem chan struct{}
 
@@ -145,6 +175,7 @@ func NewServer(cfg config.Config, frontendFS fs.FS) *Server {
 		store:          telemetry.NewStore(rpcCli.ModelLabel),
 		cdpWatcher:     cdp.NewWatcher(),
 		colabCollector: colab.NewCollector(),
+		perksMgr:       perks.NewManager(),
 		notifier:       notify.NewClient(),
 		frontendFS:     frontendFS,
 		authToken:      authTok,
@@ -157,6 +188,9 @@ func NewServer(cfg config.Config, frontendFS fs.FS) *Server {
 	}
 	s.tracker = hooks.NewTracker(s.Config)
 	s.colabCollector.SetHiddenChecker(s.state.IsColabHidden)
+	s.colabWB = colab.NewWorkbench(s.colabCollector, "", s.handleColabWorkbenchEvent)
+	s.dockMgr = dock.NewManager(dockEngineConfigFromApp(cfg, s.handleDockEvent))
+	s.dockMgr.Configure(cfg.Dock.Enabled, dockEngineConfigFromApp(cfg, s.handleDockEvent))
 	return s
 }
 
@@ -196,6 +230,17 @@ func (s *Server) Start(ctx context.Context) {
 		if s.Config().CDP.Enabled {
 			s.SyncCDPOnce(ctx, false)
 		}
+		if s.dockMgr != nil {
+			go func() {
+				plat := dock.ProbePlatform("")
+				if plat.Supported && plat.AppInstalled && plat.HelperBuilt {
+					pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+					s.dockMgr.Snapshot(pctx, true)
+					cancel()
+					s.broadcast("dock")
+				}
+			}()
+		}
 
 		for {
 			sec := s.Config().PollIntervalSec
@@ -209,6 +254,9 @@ func (s *Server) Start(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				timer.Stop()
+				if s.colabWB != nil {
+					s.colabWB.Tunnels().CloseAll()
+				}
 				_ = s.state.SaveIfDirty()
 				return
 			case <-timer.C:
@@ -290,7 +338,10 @@ func (s *Server) PollOnceWithForce(ctx context.Context, forceColab bool) {
 	wg.Add(1)
 	go func(ccfg config.ColabConfig) {
 		defer wg.Done()
-		_ = s.colabCollector.Probe(ctx, ccfg, forceColab)
+		csnap := s.colabCollector.Probe(ctx, ccfg, forceColab)
+		if s.colabWB != nil {
+			s.colabWB.EvaluateCostGuards(ctx, csnap)
+		}
 	}(cfg.Colab)
 
 	wg.Wait()
@@ -364,8 +415,80 @@ func (s *Server) PollOnceWithForce(ctx context.Context, forceColab bool) {
 	}
 	s.mu.Unlock()
 
+	// Detect official client auto-updates and converge stopped sandboxes automatically.
+	// This runs after instList is published so the UI sees the new version immediately.
+	s.noteHostAppVersion(cfg, instList, now)
+
 	if shouldSave {
 		_ = s.state.SaveIfDirty()
+	}
+	s.broadcast("overview")
+}
+
+// noteHostAppVersion records the installed Antigravity version, the current running profile
+// set, and — when the version changed since the last poll — kicks off a background pass that
+// heals every stopped sandbox (cache purge, symlink repair, version stamp, updater suppression).
+// Running windows are never touched: they are still executing the pre-update binary and need an
+// explicit graceful restart.
+func (s *Server) noteHostAppVersion(cfg config.Config, instList []instances.Instance, now time.Time) {
+	installed := ""
+	runningProfiles := make([]string, 0, len(instList))
+	for _, inst := range instList {
+		if inst.Kind == instances.KindMain {
+			installed = inst.AppVersion
+		}
+		if inst.Kind == instances.KindProfile && inst.Running {
+			runningProfiles = append(runningProfiles, inst.ID)
+		}
+	}
+	if installed == "" {
+		return
+	}
+	changed, previous := s.state.NoteHostAppVersion(installed, runningProfiles, now)
+	if changed {
+		// Persist the pre-update resume snapshot before the asynchronous heal pass starts.
+		_ = s.state.SaveIfDirty()
+		go s.syncSandboxesAfterUpdate(cfg, previous, installed)
+		return
+	}
+	// Persist the baseline / running-set change promptly so a Hub restart cannot lose it.
+	if s.state.IsDirty() {
+		_ = s.state.SaveIfDirty()
+	}
+}
+
+// syncSandboxesAfterUpdate heals every stopped sandbox after a detected client update.
+// It waits briefly so ShipIt can finish swapping the bundle, then records the result for the
+// dashboard banner. Failures are reported per profile and never abort the whole pass.
+func (s *Server) syncSandboxesAfterUpdate(cfg config.Config, from, to string) {
+	s.versionSyncMu.Lock()
+	if s.versionSyncInFlight {
+		s.versionSyncMu.Unlock()
+		return
+	}
+	s.versionSyncInFlight = true
+	s.versionSyncMu.Unlock()
+	defer func() {
+		s.versionSyncMu.Lock()
+		s.versionSyncInFlight = false
+		s.versionSyncMu.Unlock()
+	}()
+
+	bg := s.backgroundCtx()
+	select {
+	case <-bg.Done():
+		return
+	case <-time.After(5 * time.Second):
+	}
+
+	rep := instances.SyncProfiles(cfg, instances.SyncOptions{})
+	s.mu.Lock()
+	s.lastVersionSync = &rep
+	s.lastVersionSyncAt = time.Now().Unix()
+	s.mu.Unlock()
+	if len(rep.Results) > 0 {
+		fmt.Printf("[version-sync] Antigravity %s -> %s: 已同步 %d 个实例，失败 %d 个\n",
+			from, to, rep.Synced, len(rep.Errors))
 	}
 	s.broadcast("overview")
 }
@@ -444,10 +567,38 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	mux.HandleFunc("GET /api/overview", s.handleOverview)
 	mux.HandleFunc("GET /api/colab", s.handleColabGet)
+	mux.HandleFunc("GET /api/colab/workbench", s.handleColabWorkbenchGet)
+	mux.HandleFunc("GET /api/colab/hf/inspect", s.handleColabHFInspect)
+	mux.HandleFunc("POST /api/colab/sessions/start", s.handleColabSessionStart)
+	mux.HandleFunc("POST /api/colab/sessions/{name}/extend", s.handleColabSessionExtend)
+	mux.HandleFunc("POST /api/colab/sessions/{name}/stop", s.handleColabSessionStop)
+	mux.HandleFunc("POST /api/colab/deploy", s.handleColabDeploy)
+	mux.HandleFunc("POST /api/colab/deploy/{id}/stop", s.handleColabDeployStop)
+	mux.HandleFunc("POST /api/colab/tunnels/start", s.handleColabTunnelStart)
+	mux.HandleFunc("POST /api/colab/tunnels/{id}/stop", s.handleColabTunnelStop)
+	mux.HandleFunc("POST /api/colab/notebook/run", s.handleColabNotebookRun)
 	mux.HandleFunc("POST /api/colab/nuke", s.handleColabNuke)
 	mux.HandleFunc("POST /api/colab/accounts/login", s.handleColabAccountLogin)
 	mux.HandleFunc("GET /api/colab/oauth/callback", s.handleColabOAuthCallback)
 	mux.HandleFunc("POST /api/colab/accounts/remove", s.handleColabAccountRemove)
+	mux.HandleFunc("GET /api/dock", s.handleDockGet)
+	mux.HandleFunc("GET /api/dock/tasks/{id}", s.handleDockTaskDetail)
+	mux.HandleFunc("POST /api/dock/dispatch", s.handleDockDispatch)
+	mux.HandleFunc("POST /api/dock/tasks/{id}/stop", s.handleDockTaskStop)
+	mux.HandleFunc("POST /api/dock/tasks/{id}/steer", s.handleDockTaskSteer)
+	mux.HandleFunc("POST /api/dock/pool/prepare", s.handleDockPoolPrepare)
+	mux.HandleFunc("POST /api/dock/pool/{cid}/reset", s.handleDockPoolReset)
+	mux.HandleFunc("POST /api/dock/pool/{cid}/remove", s.handleDockPoolRemove)
+	mux.HandleFunc("POST /api/dock/connect-folder", s.handleDockConnectFolder)
+	mux.HandleFunc("POST /api/dock/resolve-mount", s.handleDockResolveMount)
+	mux.HandleFunc("POST /api/dock/resume", s.handleDockResume)
+	mux.HandleFunc("POST /api/dock/build-helper", s.handleDockBuildHelper)
+	mux.HandleFunc("GET /api/perks", s.handlePerksGet)
+	mux.HandleFunc("POST /api/perks/probe", s.handlePerksProbe)
+	mux.HandleFunc("POST /api/perks/checkin", s.handlePerksCheckin)
+	mux.HandleFunc("POST /api/perks/apikey", s.handlePerksAPIKey)
+	mux.HandleFunc("POST /api/perks/apikey/verify", s.handlePerksAPIKeyVerify)
+	mux.HandleFunc("POST /api/perks/budget-create", s.handlePerksBudgetCreate)
 	mux.HandleFunc("GET /api/telemetry", s.handleTelemetry)
 	mux.HandleFunc("GET /api/telemetry/heatmap", s.handleTelemetryHeatmap)
 	mux.HandleFunc("GET /api/telemetry/export.csv", s.handleTelemetryCSV)
@@ -463,6 +614,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/instances/{id}/stop", s.handleInstanceStop)
 	mux.HandleFunc("POST /api/instances/{id}/heal", s.handleInstanceHeal)
 	mux.HandleFunc("POST /api/instances/{id}/delete", s.handleInstanceDelete)
+	mux.HandleFunc("POST /api/instances/{id}/restart", s.handleInstanceRestart)
+	mux.HandleFunc("POST /api/instances/sync", s.handleInstancesSync)
+	mux.HandleFunc("POST /api/instances/resume", s.handleInstancesResume)
+	mux.HandleFunc("POST /api/instances/version-ack", s.handleVersionAck)
 	mux.HandleFunc("POST /api/profiles/create", s.handleProfileCreate)
 	mux.HandleFunc("GET /api/cache", s.handleCacheScan)
 	mux.HandleFunc("POST /api/cache/clean", s.handleCacheClean)
@@ -557,6 +712,10 @@ func (s *Server) backgroundCtx() context.Context {
 		return context.Background()
 	}
 	return ctx
+}
+
+func (s *Server) nowOrDefault() time.Time {
+	return time.Now()
 }
 
 func (s *Server) sendAlertAsync(cfg config.Config, title, msg string) {

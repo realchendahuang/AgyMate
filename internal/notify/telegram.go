@@ -365,3 +365,106 @@ func FormatColabLowBalanceAlert(account string, balance, rateHourly float64) str
 	fmt.Fprintf(&b, "当前速率: <code>%.2f CCU/小时</code>", rateHourly)
 	return b.String()
 }
+
+// FormatDockTaskDone renders a notification card when a GeminiDock background task completes.
+func FormatDockTaskDone(taskID, title, dir, convID string, elapsedSec float64) string {
+	if strings.TrimSpace(title) == "" {
+		title = taskID
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "✅ <b>AgyMate Dock · 子代理任务已完成</b>\n")
+	fmt.Fprintf(&b, "任务: %s (<code>%s</code>)\n", html.EscapeString(title), html.EscapeString(taskID))
+	if dir != "" {
+		fmt.Fprintf(&b, "目录: <code>%s</code>\n", html.EscapeString(dir))
+	}
+	if convID != "" {
+		fmt.Fprintf(&b, "会话: <code>%s</code>\n", html.EscapeString(convID))
+	}
+	if elapsedSec > 0 {
+		fmt.Fprintf(&b, "耗时: %s", formatDurationCN(int64(elapsedSec)))
+	}
+	return b.String()
+}
+
+// FormatDockNeedsAttention renders an urgent alert when a Gemini.app Task pauses waiting for confirmation.
+func FormatDockNeedsAttention(taskID, title, dir, convID, detail string) string {
+	if strings.TrimSpace(title) == "" {
+		title = taskID
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "🟡 <b>AgyMate Dock · 子代理等待人工确认</b>\n")
+	fmt.Fprintf(&b, "任务: %s (<code>%s</code>)\n", html.EscapeString(title), html.EscapeString(taskID))
+	if dir != "" {
+		fmt.Fprintf(&b, "目录: <code>%s</code>\n", html.EscapeString(dir))
+	}
+	if convID != "" {
+		fmt.Fprintf(&b, "会话: <code>%s</code>\n", html.EscapeString(convID))
+	}
+	if detail != "" {
+		fmt.Fprintf(&b, "说明: %s", html.EscapeString(detail))
+	}
+	return b.String()
+}
+
+// FormatDockTaskFailed renders an alert when a GeminiDock task fails or times out.
+func FormatDockTaskFailed(taskID, title, dir, convID, errMsg string, exitCode int) string {
+	if strings.TrimSpace(title) == "" {
+		title = taskID
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "🔴 <b>AgyMate Dock · 子代理任务异常 (exit %d)</b>\n", exitCode)
+	fmt.Fprintf(&b, "任务: %s (<code>%s</code>)\n", html.EscapeString(title), html.EscapeString(taskID))
+	if dir != "" {
+		fmt.Fprintf(&b, "目录: <code>%s</code>\n", html.EscapeString(dir))
+	}
+	if convID != "" {
+		fmt.Fprintf(&b, "会话: <code>%s</code>\n", html.EscapeString(convID))
+	}
+	if errMsg != "" {
+		runes := []rune(strings.TrimSpace(errMsg))
+		if len(runes) > 180 {
+			errMsg = string(runes[:180]) + "…"
+		}
+		fmt.Fprintf(&b, "原因: <code>%s</code>", html.EscapeString(errMsg))
+	}
+	return b.String()
+}
+
+// FormatDockCircuitPaused renders an alert when consecutive identical failures trip the circuit breaker.
+func FormatDockCircuitPaused(detail string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "🚨 <b>AgyMate Dock · 连续失败已触发停工熔断</b>\n")
+	if detail != "" {
+		fmt.Fprintf(&b, "%s", html.EscapeString(detail))
+	}
+	return b.String()
+}
+
+// FormatColabDeployReady renders a notification when a cloud GGUF model is live on 127.0.0.1.
+func FormatColabDeployReady(repo, session, localURL string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "🚀 <b>AgyMate Colab · 云端模型已就绪</b>\n")
+	if repo != "" {
+		fmt.Fprintf(&b, "模型: <code>%s</code>\n", html.EscapeString(repo))
+	}
+	if session != "" {
+		fmt.Fprintf(&b, "会话: <code>%s</code>\n", html.EscapeString(session))
+	}
+	if localURL != "" {
+		fmt.Fprintf(&b, "本地 OpenAI 端点: <code>%s</code>", html.EscapeString(localURL))
+	}
+	return b.String()
+}
+
+// FormatColabCostGuardStop renders an alert when a Colab session is automatically stopped by a cost guard.
+func FormatColabCostGuardStop(session, reason string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "🛡️ <b>AgyMate Colab · 费用护栏已自动停机</b>\n")
+	if session != "" {
+		fmt.Fprintf(&b, "会话: <code>%s</code>\n", html.EscapeString(session))
+	}
+	if reason != "" {
+		fmt.Fprintf(&b, "说明: %s", html.EscapeString(reason))
+	}
+	return b.String()
+}

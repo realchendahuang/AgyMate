@@ -29,6 +29,29 @@ type Options struct {
 	StartTray  bool // start minimized to the menu bar without immediately showing the main window
 }
 
+// Tone UI v12.0 (TN-BRAND-111) Radix Sand window canvas RGB values (--tone-bg)
+// used by native desktop window backing to prevent startup white/black flash.
+const (
+	toneWindowBgLightR uint8 = 0xf7 // #f7f7f5
+	toneWindowBgLightG uint8 = 0xf7
+	toneWindowBgLightB uint8 = 0xf5
+
+	toneWindowBgDarkR uint8 = 0x11 // #111110
+	toneWindowBgDarkG uint8 = 0x11
+	toneWindowBgDarkB uint8 = 0x10
+
+	tonePanelCornerRadius float64 = 16 // --tone-radius-lg (16px)
+)
+
+// toneWindowBackgroundRGB returns the Tone UI Radix Sand --tone-bg RGB triplet
+// matching the active light (#f7f7f5) or dark (#111110) OS appearance.
+func toneWindowBackgroundRGB(dark bool) (r, g, b uint8) {
+	if dark {
+		return toneWindowBgDarkR, toneWindowBgDarkG, toneWindowBgDarkB
+	}
+	return toneWindowBgLightR, toneWindowBgLightG, toneWindowBgLightB
+}
+
 // allowedDesktopViews enumerates every valid frontend navigation view name accepted
 // by /_desktop/open-main and showMain(view). Any value outside this strict whitelist
 // is rejected to prevent ExecJS / CSS selector injection.
@@ -36,6 +59,9 @@ var allowedDesktopViews = map[string]struct{}{
 	"overview":  {},
 	"telemetry": {},
 	"sessions":  {},
+	"dock":      {},
+	"colab":     {},
+	"perks":     {},
 	"doctor":    {},
 	"storage":   {},
 	"settings":  {},
@@ -127,6 +153,13 @@ func formatTraySummary(ov hub.OverviewPayload) (menuLine string, tooltip string)
 	}
 	if minQuota >= 0 {
 		parts = append(parts, fmt.Sprintf("最低配额 %d%%", int(math.Round(minQuota))))
+	}
+	if ov.Dock != nil {
+		if ov.Dock.Health.Paused {
+			parts = append(parts, "Dock 熔断")
+		} else if len(ov.Dock.RunningTasks) > 0 {
+			parts = append(parts, fmt.Sprintf("Dock %d 跑中", len(ov.Dock.RunningTasks)))
+		}
 	}
 	line := strings.Join(parts, " · ")
 	return line, "AgyMate · " + line

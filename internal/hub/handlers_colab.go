@@ -10,9 +10,11 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/realchendahuang/AgyMate/internal/colab"
 	"github.com/realchendahuang/AgyMate/internal/config"
+	"github.com/realchendahuang/AgyMate/internal/notify"
 )
 
 func (s *Server) handleColabGet(w http.ResponseWriter, r *http.Request) {
@@ -22,6 +24,210 @@ func (s *Server) handleColabGet(w http.ResponseWriter, r *http.Request) {
 		s.broadcast("overview")
 	}
 	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleColabWorkbenchEvent(ev colab.WorkbenchEvent) {
+	s.broadcast("colab")
+	s.broadcast("overview")
+	cfg := s.Config()
+	if !cfg.HasAnyNotificationChannel() {
+		return
+	}
+	switch ev.Kind {
+	case colab.EventDeployReady:
+		msg := notify.FormatColabDeployReady(ev.Repo, ev.Session, ev.LocalURL)
+		s.sendAlertAsync(cfg, "AgyMate Colab Model Ready", msg)
+	case colab.EventCostGuardStopped:
+		msg := notify.FormatColabCostGuardStop(ev.Session, ev.Message)
+		s.sendAlertAsync(cfg, "AgyMate Colab Cost Guard", msg)
+	}
+}
+
+func (s *Server) handleColabWorkbenchGet(w http.ResponseWriter, r *http.Request) {
+	refresh := r.URL.Query().Get("refresh") == "1"
+	if refresh {
+		_ = s.colabCollector.Probe(r.Context(), s.Config().Colab, true)
+	}
+	snap := s.colabWB.Snapshot(r.Context(), refresh)
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleColabHFInspect(w http.ResponseWriter, r *http.Request) {
+	repo := strings.TrimSpace(r.URL.Query().Get("repo"))
+	if repo == "" {
+		writeJSONError(w, http.StatusBadRequest, "请提供 Hugging Face 仓库名（例如 unsloth/Qwen3-30B-A3B-GGUF）")
+		return
+	}
+	tok := strings.TrimSpace(r.Header.Get("X-HF-Token"))
+	insp, err := colab.InspectHFRepo(r.Context(), repo, tok, "", nil)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":         true,
+		"inspection": insp,
+	})
+}
+
+func (s *Server) handleColabSessionStart(w http.ResponseWriter, r *http.Request) {
+	var opts colab.StartSessionOptions
+	if err := decodeOptionalJSON(r, &opts); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	sess, err := s.colabWB.StartSession(r.Context(), opts)
+	wbSnap := s.colabWB.Snapshot(r.Context(), false)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"ok":        false,
+			"error":     err.Error(),
+			"session":   sess,
+			"workbench": wbSnap,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"session":   sess,
+		"workbench": wbSnap,
+	})
+}
+
+func (s *Server) handleColabSessionExtend(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	var req struct {
+		AddHours float64 `json:"addHours"`
+	}
+	_ = decodeOptionalJSON(r, &req)
+	if req.AddHours <= 0 {
+		req.AddHours = 2.0
+	}
+	sess, err := s.colabWB.ExtendSession(r.Context(), name, time.Duration(req.AddHours*float64(time.Hour)))
+	wbSnap := s.colabWB.Snapshot(r.Context(), false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"session":   sess,
+		"workbench": wbSnap,
+	})
+}
+
+func (s *Server) handleColabSessionStop(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PathValue("name"))
+	err := s.colabWB.StopSession(r.Context(), name)
+	wbSnap := s.colabWB.Snapshot(r.Context(), false)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"ok":        false,
+			"error":     err.Error(),
+			"workbench": wbSnap,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"workbench": wbSnap,
+	})
+}
+
+func (s *Server) handleColabDeploy(w http.ResponseWriter, r *http.Request) {
+	var opts colab.DeployModelOptions
+	if err := decodeOptionalJSON(r, &opts); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	dep, err := s.colabWB.DeployModel(s.backgroundCtx(), opts)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"ok":         true,
+		"deployment": dep,
+		"workbench":  s.colabWB.Snapshot(r.Context(), false),
+	})
+}
+
+func (s *Server) handleColabDeployStop(w http.ResponseWriter, r *http.Request) {
+	depID := strings.TrimSpace(r.PathValue("id"))
+	var req struct {
+		StopSession *bool `json:"stopSession"`
+	}
+	_ = decodeOptionalJSON(r, &req)
+	stopSess := true
+	if req.StopSession != nil {
+		stopSess = *req.StopSession
+	}
+	err := s.colabWB.StopDeployment(r.Context(), depID, stopSess)
+	wbSnap := s.colabWB.Snapshot(r.Context(), false)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"ok":        false,
+			"error":     err.Error(),
+			"workbench": wbSnap,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"workbench": wbSnap,
+	})
+}
+
+func (s *Server) handleColabTunnelStart(w http.ResponseWriter, r *http.Request) {
+	var spec colab.TunnelSpec
+	if err := decodeOptionalJSON(r, &spec); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	tv, err := s.colabWB.Tunnels().Start(s.backgroundCtx(), spec)
+	wbSnap := s.colabWB.Snapshot(r.Context(), false)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{
+			"ok":        false,
+			"error":     err.Error(),
+			"tunnel":    tv,
+			"workbench": wbSnap,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"tunnel":    tv,
+		"workbench": wbSnap,
+	})
+}
+
+func (s *Server) handleColabTunnelStop(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	stopped := s.colabWB.Tunnels().Stop(id)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"stopped":   stopped,
+		"workbench": s.colabWB.Snapshot(r.Context(), false),
+	})
+}
+
+func (s *Server) handleColabNotebookRun(w http.ResponseWriter, r *http.Request) {
+	var opts colab.NotebookJobOptions
+	if err := decodeOptionalJSON(r, &opts); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	dep, err := s.colabWB.RunNotebookJob(s.backgroundCtx(), opts)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"ok":         true,
+		"deployment": dep,
+		"workbench":  s.colabWB.Snapshot(r.Context(), false),
+	})
 }
 
 func (s *Server) handleColabNuke(w http.ResponseWriter, r *http.Request) {

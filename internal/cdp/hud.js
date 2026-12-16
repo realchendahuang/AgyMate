@@ -27,154 +27,222 @@
     return VALID_POSITIONS.has(p) ? p : 'top-right';
   }
 
-  // ---- Theme tokens (Claude Editorial & Product System — Register C · Agent Workspace) ----
+  // ---- Theme tokens (Tone UI v12.0 · TN-BRAND-111 Radix Sand & Pure Ink Standard) ----
   const THEME_VARS_CSS = `
-    :host {
+    :host,
+    :host(.dark),
+    :host([data-theme="dark"]),
+    :host([data-tone-mode="dark"]) {
       all: initial;
       -webkit-app-region: no-drag;
-      /* Product App Dark (claude.ai #262624 canvas + #1f1e1d recessed + #30302e elevated) */
-      --agy-panel-bg: #262624;
-      --agy-bg-subtle: #1f1e1d;
-      --agy-bg-recessed: #1f1e1d;
-      --agy-card-bg: #30302e;
-      --agy-fg: #faf9f5;
-      --agy-fg-strong: #faf9f5;
-      --agy-fg-secondary: #c2c0b6;
-      --agy-muted: #9c9a92;
-      --agy-dim: #73726c;
-      --agy-hover: rgba(250, 249, 245, 0.055);
-      --agy-active: rgba(250, 249, 245, 0.095);
-      --agy-border: #3d3d3a;
-      --agy-border-strong: #4d4c48;
-      --agy-divider: rgba(250, 249, 245, 0.09);
-      --agy-card-border: #3d3d3a;
-      --agy-track: rgba(250, 249, 245, 0.1);
-      --agy-ring-track: rgba(250, 249, 245, 0.1);
-      --agy-shadow: 0 12px 36px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(250, 249, 245, 0.1);
-      --agy-shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(250, 249, 245, 0.06);
-      --agy-tip-shadow: 0 8px 26px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(250, 249, 245, 0.09);
+      /* Tone UI v12 Dark (Radix Sand #111110 canvas + #141413 subtle + #191918 surface) */
+      --tone-bg: #111110;
+      --tone-bg-subtle: #141413;
+      --tone-bg-recessed: #141413;
+      --tone-bg-surface: #191918;
+      --tone-bg-elevated: #222220;
+      --tone-bg-hover: rgba(240, 240, 236, 0.065);
+      --tone-bg-active: rgba(240, 240, 236, 0.11);
 
-      --agy-btn-primary-bg: #faf9f5;
-      --agy-btn-primary-fg: #141413;
-      --agy-tab-track: #1f1e1d;
-      --agy-tab-active: #30302e;
+      --tone-ink: #f0f0ec;
+      --tone-ink-secondary: #d2d0c9;
+      --tone-ink-muted: #b3b1a9;
+      --tone-ink-faint: #929088;
 
-      --agy-clay: #d97757;
-      --agy-clay-ink: #e48a6b;
-      --agy-focus: #c46849;
-      --agy-accent: #72ae99;
-      --agy-accent-hover: #84bfa9;
-      --agy-app-blue: #72ae99;
-      --agy-accent-bg: rgba(98, 153, 135, 0.18);
-      --agy-accent-soft: rgba(250, 249, 245, 0.09);
-      --agy-ok: #84bfa9;
-      --agy-ok-dot: #72ae99;
-      --agy-ok-bg: rgba(98, 153, 135, 0.18);
-      --agy-warn: #e69274;
-      --agy-warn-bg: rgba(217, 119, 87, 0.18);
-      --agy-orange: #e69274;
-      --agy-danger: #e37368;
-      --agy-danger-bg: rgba(191, 77, 67, 0.2);
-      --agy-teal: #7cb0df;
-      --agy-teal-bg: rgba(106, 155, 204, 0.18);
-      --agy-compacted: #a49fd8;
-      --agy-compacted-bg: rgba(130, 125, 189, 0.2);
+      --tone-border: #252522;
+      --tone-border-subtle: rgba(240, 240, 236, 0.06);
+      --tone-border-strong: #43423d;
+      --tone-border-control: #696760;
+      --tone-control-track: rgba(240, 240, 236, 0.08);
 
-      /* Claude Publication Chart Spectrum */
-      --agy-seg-sys: #9c9a92;
-      --agy-seg-custom: #a49fd8;
-      --agy-seg-user: #7cb0df;
-      --agy-seg-agent: #72ae99;
-      --agy-seg-tool: #e48a6b;
+      --tone-primary: #f0f0ec;
+      --tone-primary-hover: #deded8;
+      --tone-ink-on-primary: #111110;
+      --tone-accent: #eeeeec;
+      --tone-ink-on-accent: #111110;
 
-      /* Warm Terracotta Activity Heatmap Scale */
-      --agy-heat-0: rgba(250, 249, 245, 0.055);
-      --agy-heat-1: rgba(217, 119, 87, 0.24);
-      --agy-heat-2: rgba(217, 119, 87, 0.46);
-      --agy-heat-3: rgba(217, 119, 87, 0.72);
-      --agy-heat-4: #e48a6b;
+      --tone-info: #70b8ff;
+      --tone-info-ink: #70b8ff;
+      --tone-info-soft: rgba(0, 112, 204, 0.16);
+      --tone-success: #17785e;
+      --tone-success-ink: #1fd8a4;
+      --tone-success-soft: rgba(27, 127, 101, 0.16);
+      --tone-warning: #ffc53d;
+      --tone-warning-ink: #ffca16;
+      --tone-warning-soft: rgba(255, 197, 61, 0.15);
+      --tone-danger: #e5484d;
+      --tone-danger-ink: #ff9592;
+      --tone-danger-soft: rgba(207, 46, 51, 0.16);
+      --tone-ai: #b1a9ff;
+      --tone-ai-ink: #b1a9ff;
+      --tone-ai-soft: rgba(91, 91, 214, 0.16);
 
-      --agy-font-serif: "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB", serif;
-      --agy-font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
-      --agy-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      --agy-ease-expo: cubic-bezier(0.19, 1, 0.22, 1);
-      --agy-ease-cubic: cubic-bezier(0.165, 0.84, 0.44, 1);
-      --agy-spring: linear(0, 0.2459, 0.6526, 0.9468, 1.0764, 1.0915, 1.0585, 1.0219, 0.9993, 0.9914, 0.9921, 0.9957, 0.9988, 1.0004, 1);
+      /* Tone UI 3-Neutral + Archival Chart Spectrum */
+      --tone-chart-1: #0090ff;
+      --tone-chart-2: #29a383;
+      --tone-chart-3: #e54d2e;
+      --tone-chart-4: #5b5bd6;
+      --tone-chart-5: #a8a69e;
+
+      /* Tone UI Monochrome Ink Activity Heatmap Scale */
+      --tone-chart-seq-1: rgba(240, 240, 236, 0.08);
+      --tone-chart-seq-2: rgba(238, 238, 236, 0.22);
+      --tone-chart-seq-3: rgba(238, 238, 236, 0.44);
+      --tone-chart-seq-4: rgba(238, 238, 236, 0.7);
+      --tone-chart-seq-5: #eeeeec;
+
+      /* Overlay-Only Pure CSS Glass (ToneGlass bar & floating tiers) */
+      --tone-glass-bar-bg: rgba(17, 17, 16, 0.82);
+      --tone-glass-bar-blur: 18px;
+      --tone-glass-bar-border: rgba(240, 240, 236, 0.12);
+      --tone-glass-bar-shadow: 0 10px 28px -6px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(240, 240, 236, 0.09);
+      --tone-glass-floating-bg: rgba(21, 21, 20, 0.86);
+      --tone-glass-floating-blur: 18px;
+      --tone-glass-floating-saturate: 145%;
+      --tone-glass-floating-border: rgba(240, 240, 236, 0.14);
+      --tone-glass-floating-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.09), 0 18px 42px -10px rgba(0, 0, 0, 0.64), 0 0 0 1px rgba(240, 240, 236, 0.08);
+
+      --tone-shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.055), 0 2px 8px rgba(0, 0, 0, 0.36);
+      --tone-shadow-popover: 0 10px 28px -6px rgba(0, 0, 0, 0.56), 0 0 0 1px rgba(240, 240, 236, 0.09);
+      --tone-shadow-focus: 0 0 0 2px var(--tone-bg), 0 0 0 4px var(--tone-accent);
+      --tone-specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+
+      --tone-radius-sm: 6px;
+      --tone-radius-md: 10px;
+      --tone-radius-lg: 16px;
+      --tone-radius-pill: 9999px;
+      --tone-corner-shape: superellipse(1.75);
+
+      --tone-font-display: "Tone Display", "Instrument Sans", "Inter", "MiSans VF", "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+      --tone-font-sans: "Tone Sans", "Inter", "MiSans VF", "HarmonyOS Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+      --tone-font-mono: "Tone Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --tone-text-xs: 12px;
+      --tone-text-sm: 13px;
+      --tone-text-caption: 14px;
+      --tone-tracking-display: -0.02em;
+      --tone-tracking-heading: -0.012em;
+
+      --tone-dur-instant: 75ms;
+      --tone-dur-press-in: 90ms;
+      --tone-dur-micro: 110ms;
+      --tone-dur-control: 150ms;
+      --tone-dur-panel: 180ms;
+      --tone-dur-press-out: 200ms;
+      --tone-dur-surface: 220ms;
+      --tone-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+      --tone-ease-press-release: cubic-bezier(0.22, 1.04, 0.36, 1);
+
+      /* Host IDE overlay stacking ceiling mapped onto Tone layering tokens */
+      --tone-z-dock: 2147483000;
+      --tone-z-tooltip: 2147483647;
 
       color-scheme: dark;
-      font-family: var(--agy-font-sans);
+      font-family: var(--tone-font-sans);
+      font-optical-sizing: auto;
+      font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1;
       -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
       font-synthesis-weight: none;
     }
-    :host([data-theme="light"]) {
-      /* Warm Parchment Light Register (#faf9f5 canvas + #f5f4ed recessed + #ffffff elevated) */
-      --agy-panel-bg: #faf9f5;
-      --agy-bg-subtle: #f5f4ed;
-      --agy-bg-recessed: #f5f4ed;
-      --agy-card-bg: #ffffff;
-      --agy-fg: #141413;
-      --agy-fg-strong: #141413;
-      --agy-fg-secondary: #4d4c48;
-      --agy-muted: #5e5d59;
-      --agy-dim: #87867f;
-      --agy-hover: rgba(20, 20, 19, 0.048);
-      --agy-active: rgba(20, 20, 19, 0.08);
-      --agy-border: #e8e6dc;
-      --agy-border-strong: #d1cfc5;
-      --agy-divider: #e8e6dc;
-      --agy-card-border: #e8e6dc;
-      --agy-track: #e8e6dc;
-      --agy-ring-track: #e8e6dc;
-      --agy-shadow: 0 12px 36px rgba(20, 20, 19, 0.12), 0 0 0 1px rgba(20, 20, 19, 0.08);
-      --agy-shadow-sm: 0 1px 4px rgba(20, 20, 19, 0.05), 0 0 0 1px rgba(20, 20, 19, 0.04);
-      --agy-tip-shadow: 0 4px 20px rgba(20, 20, 19, 0.07), 0 0 0 1px rgba(20, 20, 19, 0.08);
+    :host([data-theme="light"]),
+    :host([data-tone-mode="light"]) {
+      /* Tone UI v12 Light (Radix Sand #f7f7f5 canvas + #f2f2ef subtle + #ffffff surface) */
+      --tone-bg: #f7f7f5;
+      --tone-bg-subtle: #f2f2ef;
+      --tone-bg-recessed: #eeeeea;
+      --tone-bg-surface: #ffffff;
+      --tone-bg-elevated: #ffffff;
+      --tone-bg-hover: rgba(26, 26, 23, 0.045);
+      --tone-bg-active: rgba(26, 26, 23, 0.08);
 
-      --agy-btn-primary-bg: #141413;
-      --agy-btn-primary-fg: #faf9f5;
-      --agy-tab-track: #f0eee6;
-      --agy-tab-active: #ffffff;
+      --tone-ink: #1a1a17;
+      --tone-ink-secondary: #383733;
+      --tone-ink-muted: #504f4a;
+      --tone-ink-faint: #63625d;
 
-      --agy-clay: #d97757;
-      --agy-clay-ink: #b04e2d;
-      --agy-focus: #c46849;
-      --agy-accent: #528876;
-      --agy-accent-hover: #3c6e5d;
-      --agy-app-blue: #528876;
-      --agy-accent-bg: color-mix(in srgb, #bcd1ca 40%, #faf9f5);
-      --agy-accent-soft: #e8e6dc;
-      --agy-ok: #3c6e5d;
-      --agy-ok-dot: #528876;
-      --agy-ok-bg: color-mix(in srgb, #bcd1ca 40%, #faf9f5);
-      --agy-warn: #b55432;
-      --agy-warn-bg: color-mix(in srgb, #ebc9b7 44%, #faf9f5);
-      --agy-orange: #c6613f;
-      --agy-danger: #bf4d43;
-      --agy-danger-bg: color-mix(in srgb, #ebcece 46%, #faf9f5);
-      --agy-teal: #5d8fc2;
-      --agy-teal-bg: color-mix(in srgb, #cde2fb 46%, #faf9f5);
-      --agy-compacted: #7670b3;
-      --agy-compacted-bg: color-mix(in srgb, #cbcadb 38%, #faf9f5);
+      --tone-border: #e6e6e1;
+      --tone-border-subtle: rgba(26, 26, 23, 0.055);
+      --tone-border-strong: #d2d1cb;
+      --tone-border-control: #8f8d86;
+      --tone-control-track: rgba(26, 26, 23, 0.06);
 
-      /* Claude Publication Chart Spectrum */
-      --agy-seg-sys: #87867f;
-      --agy-seg-custom: #7670b3;
-      --agy-seg-user: #6a9bcc;
-      --agy-seg-agent: #528876;
-      --agy-seg-tool: #d97757;
+      --tone-primary: #1a1a17;
+      --tone-primary-hover: #2e2e2a;
+      --tone-ink-on-primary: #fdfdfc;
+      --tone-accent: #1a1a17;
+      --tone-ink-on-accent: #fdfdfc;
 
-      /* Warm Terracotta Activity Heatmap Scale */
-      --agy-heat-0: #f0eee6;
-      --agy-heat-1: #f0d7c9;
-      --agy-heat-2: #e5ad92;
-      --agy-heat-3: #d97757;
-      --agy-heat-4: #b04e2d;
+      --tone-info: #0070cc;
+      --tone-info-ink: #1d5796;
+      --tone-info-soft: #f2f6fb;
+      --tone-success: #1a7e64;
+      --tone-success-ink: #156f57;
+      --tone-success-soft: #eef8f3;
+      --tone-warning: #d99b18;
+      --tone-warning-ink: #8a4f00;
+      --tone-warning-soft: #fcf8e3;
+      --tone-danger: #ce2d32;
+      --tone-danger-ink: #ce2d32;
+      --tone-danger-soft: #fdf1f2;
+      --tone-ai: #524ec2;
+      --tone-ai-ink: #524ec2;
+      --tone-ai-soft: #f4f4fd;
+
+      /* Tone UI 3-Neutral + Archival Chart Spectrum */
+      --tone-chart-1: #0070cc;
+      --tone-chart-2: #1a7e64;
+      --tone-chart-3: #e54d2e;
+      --tone-chart-4: #5b5bd6;
+      --tone-chart-5: #65645f;
+
+      /* Tone UI Monochrome Ink Activity Heatmap Scale */
+      --tone-chart-seq-1: #eeeeea;
+      --tone-chart-seq-2: rgba(26, 26, 23, 0.18);
+      --tone-chart-seq-3: rgba(26, 26, 23, 0.4);
+      --tone-chart-seq-4: rgba(26, 26, 23, 0.68);
+      --tone-chart-seq-5: #1a1a17;
+
+      /* Overlay-Only Pure CSS Glass (ToneGlass bar & floating tiers) */
+      --tone-glass-bar-bg: rgba(247, 247, 245, 0.86);
+      --tone-glass-bar-blur: 18px;
+      --tone-glass-bar-border: rgba(26, 26, 23, 0.08);
+      --tone-glass-bar-shadow: 0 10px 28px -6px rgba(26, 26, 23, 0.11), 0 0 0 1px rgba(26, 26, 23, 0.08);
+      --tone-glass-floating-bg: rgba(247, 247, 245, 0.88);
+      --tone-glass-floating-blur: 18px;
+      --tone-glass-floating-saturate: 170%;
+      --tone-glass-floating-border: rgba(26, 26, 23, 0.08);
+      --tone-glass-floating-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.72), 0 20px 48px rgba(26, 26, 23, 0.105), 0 0 0 1px rgba(26, 26, 23, 0.08);
+
+      --tone-shadow-card: 0 1px 2px rgba(26, 26, 23, 0.045), 0 4px 12px -2px rgba(26, 26, 23, 0.03);
+      --tone-shadow-popover: 0 10px 28px -6px rgba(26, 26, 23, 0.11), 0 0 0 1px rgba(26, 26, 23, 0.08);
+      --tone-specular-top: none;
 
       color-scheme: light;
     }
+    @media (prefers-reduced-transparency: reduce) {
+      :host,
+      :host([data-theme="light"]),
+      :host([data-tone-mode="light"]) {
+        --tone-glass-bar-bg: var(--tone-bg);
+        --tone-glass-floating-bg: var(--tone-bg);
+      }
+    }
+    @media (prefers-contrast: more) {
+      :host,
+      :host([data-theme="light"]),
+      :host([data-tone-mode="light"]) {
+        --tone-border: var(--tone-border-control);
+        --tone-border-subtle: var(--tone-border-control);
+      }
+    }
     *, *::before, *::after { box-sizing: border-box; }
+    .tone-focus:focus-visible {
+      outline: none;
+      box-shadow: var(--tone-shadow-focus);
+    }
   `;
 
-  // ---- Top Header Toolbar Dock CSS (Claude minimal toolbar units) ----
+  // ---- Top Header Toolbar Dock CSS (Tone UI v12 minimal toolbar units) ----
   const TOPBAR_CSS = THEME_VARS_CSS + `
     :host {
       display: inline-flex;
@@ -198,20 +266,29 @@
       position: fixed;
       top: 6px;
       right: 16px;
-      z-index: 2147483000;
+      z-index: var(--tone-z-dock);
       padding: 2px 4px;
-      border-radius: 10px;
-      background: var(--agy-panel-bg);
-      box-shadow: var(--agy-tip-shadow);
+      border-radius: var(--tone-radius-md);
+      corner-shape: var(--tone-corner-shape);
+      background: var(--tone-glass-bar-bg);
+      -webkit-backdrop-filter: blur(var(--tone-glass-bar-blur)) saturate(150%);
+      backdrop-filter: blur(var(--tone-glass-bar-blur)) saturate(150%);
+      box-shadow: var(--tone-glass-bar-shadow);
+    }
+    @media (prefers-reduced-transparency: reduce) {
+      :host([data-dock="fixed"]) {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
     }
     .tb {
       display: inline-flex;
       align-items: center;
       gap: 2px;
       height: 28px;
-      font-size: 12px;
+      font-size: var(--tone-text-xs);
       line-height: 1;
-      color: var(--agy-fg);
+      color: var(--tone-ink);
       -webkit-font-smoothing: antialiased;
     }
     .unit {
@@ -221,58 +298,70 @@
       gap: 5px;
       height: 26px;
       padding: 0 7px;
-      border-radius: 6px;
+      border-radius: var(--tone-radius-sm);
+      corner-shape: var(--tone-corner-shape);
       border: 1px solid transparent;
-      color: var(--agy-fg-secondary);
-      font-size: 12px;
+      color: var(--tone-ink-secondary);
+      font-size: var(--tone-text-xs);
       font-weight: 500;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
       cursor: pointer;
       -webkit-app-region: no-drag;
-      transition: background-color 75ms linear, color 100ms linear;
+      transition:
+        background-color var(--tone-dur-instant) var(--tone-ease-out),
+        color var(--tone-dur-micro) var(--tone-ease-out),
+        transform var(--tone-dur-press-out) var(--tone-ease-press-release);
     }
-    .unit:hover, .unit:focus-visible {
-      background: var(--agy-hover);
-      color: var(--agy-fg-strong);
+    .unit:hover {
+      background: var(--tone-bg-hover);
+      color: var(--tone-ink);
+    }
+    .unit:active {
+      transform: scale(0.98);
+      transition-duration: var(--tone-dur-press-in);
+    }
+    .unit:focus-visible {
+      outline: none;
+      box-shadow: var(--tone-shadow-focus);
+      color: var(--tone-ink);
     }
     .unit[data-active="true"] {
-      background: var(--agy-active);
-      color: var(--agy-fg-strong);
+      background: var(--tone-bg-active);
+      color: var(--tone-ink);
     }
     .dot {
       width: 6.5px;
       height: 6.5px;
-      border-radius: 50%;
+      border-radius: var(--tone-radius-pill);
       flex: none;
-      background: var(--agy-dim);
-      transition: background-color 150ms ease;
+      background: var(--tone-ink-faint);
+      transition: background-color var(--tone-dur-control) var(--tone-ease-out);
     }
     .dot.running {
-      background: var(--agy-ok-dot);
+      background: var(--tone-success);
     }
     .dot.waiting {
-      background: var(--agy-warn);
+      background: var(--tone-warning);
     }
     .dot.offline {
-      background: var(--agy-dim);
-      opacity: 0.55;
+      background: var(--tone-border-strong);
     }
     .inst-lbl {
-      font-size: 11.5px;
+      font-size: var(--tone-text-xs);
       font-weight: 500;
-      color: var(--agy-fg-secondary);
+      color: var(--tone-ink-secondary);
       max-width: 72px;
       overflow: hidden;
       text-overflow: ellipsis;
     }
     .unit:hover .inst-lbl, .unit[data-active="true"] .inst-lbl {
-      color: var(--agy-fg-strong);
+      color: var(--tone-ink);
     }
     .div {
       width: 1px;
       height: 12px;
-      background: var(--agy-divider);
+      background: var(--tone-border-subtle);
       margin: 0 1px;
       flex: none;
     }
@@ -283,44 +372,46 @@
       display: block;
     }
     .ring-track {
-      stroke: var(--agy-ring-track);
+      stroke: var(--tone-border);
     }
     .ring-fill {
-      transition: stroke-dashoffset 260ms var(--agy-ease-cubic), stroke 150ms ease;
+      transition:
+        stroke-dashoffset var(--tone-dur-surface) var(--tone-ease-out),
+        stroke var(--tone-dur-control) var(--tone-ease-out);
     }
     .val {
       font-variant-numeric: tabular-nums;
       font-weight: 600;
-      font-size: 11.5px;
-      color: var(--agy-fg-strong);
+      font-size: var(--tone-text-xs);
+      color: var(--tone-ink);
     }
     .lbl {
-      font-size: 11px;
-      color: var(--agy-muted);
+      font-size: var(--tone-text-xs);
+      color: var(--tone-ink-muted);
       font-weight: 500;
     }
-    .val.ok { color: var(--agy-fg-strong); }
-    .val.warn { color: var(--agy-warn); }
-    .val.danger { color: var(--agy-danger); }
-    .val.compacted { color: var(--agy-compacted); }
+    .val.ok { color: var(--tone-ink); }
+    .val.warn { color: var(--tone-warning-ink); }
+    .val.danger { color: var(--tone-danger-ink); }
+    .val.compacted { color: var(--tone-ai-ink); }
     .bolt {
       display: inline-flex;
       align-items: center;
-      color: var(--agy-muted);
+      color: var(--tone-ink-muted);
     }
     .icon-btn {
       padding: 0 6px;
-      color: var(--agy-muted);
+      color: var(--tone-ink-muted);
     }
     .icon-btn:hover {
-      color: var(--agy-fg-strong);
+      color: var(--tone-ink);
     }
     .alert-pill {
       display: none;
       width: 5px;
       height: 5px;
-      border-radius: 50%;
-      background: var(--agy-danger);
+      border-radius: var(--tone-radius-pill);
+      background: var(--tone-danger-ink);
     }
     .alert-pill.on { display: inline-block; }
 
@@ -340,6 +431,11 @@
     :host([data-layout="ring-only"]) #u-console,
     :host([data-layout="ring-only"]) .div { display: none !important; }
     :host([data-layout="ring-only"]) #u-ctx .val { display: none; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .unit, .dot, .ring-fill { transition-duration: 120ms !important; }
+      .unit:active { transform: none !important; }
+    }
   `;
 
   // ---- Composer Inline Ring + Pulse Capsule CSS ----
@@ -360,19 +456,32 @@
       gap: 5px;
       height: 24px;
       padding: 0 7px;
-      border-radius: 6px;
+      border-radius: var(--tone-radius-sm);
+      corner-shape: var(--tone-corner-shape);
       border: 1px solid transparent;
-      color: var(--agy-muted);
-      font-size: 11.5px;
+      color: var(--tone-ink-muted);
+      font-size: var(--tone-text-xs);
       font-weight: 500;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
       cursor: pointer;
-      transition: background-color 75ms linear, color 100ms linear;
+      transition:
+        background-color var(--tone-dur-instant) var(--tone-ease-out),
+        color var(--tone-dur-micro) var(--tone-ease-out),
+        transform var(--tone-dur-press-out) var(--tone-ease-press-release);
     }
     .cap:hover, .cap[data-active="true"] {
-      background: var(--agy-hover);
-      color: var(--agy-fg-strong);
+      background: var(--tone-bg-hover);
+      color: var(--tone-ink);
+    }
+    .cap:active {
+      transform: scale(0.98);
+      transition-duration: var(--tone-dur-press-in);
+    }
+    .cap:focus-visible {
+      outline: none;
+      box-shadow: var(--tone-shadow-focus);
+      color: var(--tone-ink);
     }
     .cap-ring {
       width: 15px;
@@ -381,60 +490,73 @@
       display: block;
     }
     .cap-ring .ring-track {
-      stroke: var(--agy-ring-track);
+      stroke: var(--tone-border);
     }
     .cap-ring .ring-fill {
-      transition: stroke-dashoffset 260ms var(--agy-ease-cubic), stroke 150ms ease;
+      transition:
+        stroke-dashoffset var(--tone-dur-surface) var(--tone-ease-out),
+        stroke var(--tone-dur-control) var(--tone-ease-out);
     }
     .cap-pct {
       font-weight: 600;
-      color: var(--agy-fg);
+      color: var(--tone-ink);
     }
-    .cap-pct.warn { color: var(--agy-warn); }
-    .cap-pct.orange { color: var(--agy-warn); }
-    .cap-pct.danger { color: var(--agy-danger); }
-    .cap-pct.compacted { color: var(--agy-compacted); }
+    .cap-pct.warn { color: var(--tone-warning-ink); }
+    .cap-pct.orange { color: var(--tone-warning-ink); }
+    .cap-pct.danger { color: var(--tone-danger-ink); }
+    .cap-pct.compacted { color: var(--tone-ai-ink); }
     .cap-sep {
       width: 1px;
       height: 10px;
-      background: var(--agy-divider);
+      background: var(--tone-border-subtle);
       flex: none;
     }
     .cap-tps {
-      font-size: 11px;
-      color: var(--agy-muted);
+      font-size: var(--tone-text-xs);
+      color: var(--tone-ink-muted);
     }
-    .cap-tps.live { color: var(--agy-fg-strong); }
+    .cap-tps.live { color: var(--tone-ink); }
+
+    @media (prefers-reduced-motion: reduce) {
+      .cap, .cap-ring .ring-fill { transition-duration: 120ms !important; }
+      .cap:active { transform: none !important; }
+    }
   `;
 
-  // ---- Overlay Portal CSS: Claude Whisper Tooltip + Unified 4-Tab Popover ----
+  // ---- Overlay Portal CSS: ToneGlass Floating Tooltip + Unified 4-Tab Popover ----
   const OVERLAY_CSS = THEME_VARS_CSS + `
     :host {
       position: fixed;
       inset: 0;
-      z-index: 2147483647;
+      z-index: var(--tone-z-tooltip);
       pointer-events: none;
       display: block;
     }
 
-    /* Claude Whisper Tooltip (.tip) */
+    /* Overlay-Only Pure CSS Glass Tooltip (.tip) */
     .tip {
       position: fixed;
       min-width: 180px;
       max-width: 280px;
       padding: 8px 11px;
-      border-radius: 8px;
-      background: var(--agy-card-bg);
-      box-shadow: var(--agy-tip-shadow);
-      color: var(--agy-fg);
-      font-size: 11.5px;
+      border-radius: var(--tone-radius-md);
+      corner-shape: var(--tone-corner-shape);
+      background: var(--tone-glass-floating-bg);
+      -webkit-backdrop-filter: blur(var(--tone-glass-floating-blur)) saturate(var(--tone-glass-floating-saturate));
+      backdrop-filter: blur(var(--tone-glass-floating-blur)) saturate(var(--tone-glass-floating-saturate));
+      box-shadow: var(--tone-shadow-popover);
+      color: var(--tone-ink);
+      font-size: var(--tone-text-xs);
       line-height: 1.5;
       font-variant-numeric: tabular-nums;
       pointer-events: none;
       opacity: 0;
       visibility: hidden;
       transform: translateY(3px);
-      transition: opacity 120ms var(--agy-ease-expo), transform 120ms var(--agy-ease-expo), visibility 120ms;
+      transition:
+        opacity var(--tone-dur-micro) var(--tone-ease-out),
+        transform var(--tone-dur-micro) var(--tone-ease-out),
+        visibility var(--tone-dur-micro);
     }
     .tip.open {
       opacity: 1;
@@ -442,8 +564,8 @@
       transform: translateY(0);
     }
     .tip-title {
-      font-size: 11px;
-      color: var(--agy-muted);
+      font-size: var(--tone-text-xs);
+      color: var(--tone-ink-muted);
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -451,36 +573,49 @@
       margin-bottom: 2px;
     }
     .tip-hero {
-      font-size: 12.5px;
+      font-size: var(--tone-text-sm);
       font-weight: 500;
-      color: var(--agy-fg-strong);
+      color: var(--tone-ink);
       margin-bottom: 1px;
     }
-    .tip-hero.warn { color: var(--agy-warn); }
-    .tip-hero.danger { color: var(--agy-danger); }
-    .tip-hero.compacted { color: var(--agy-compacted); }
+    .tip-hero.warn { color: var(--tone-warning-ink); }
+    .tip-hero.danger { color: var(--tone-danger-ink); }
+    .tip-hero.compacted { color: var(--tone-ai-ink); }
     .tip-sub {
-      font-size: 11px;
-      color: var(--agy-fg-secondary);
+      font-size: var(--tone-text-xs);
+      color: var(--tone-ink-secondary);
     }
 
-    /* Unified 4-tab Claude Workspace Popover */
+    /* Unified 4-Tab ToneGlass Floating Overlay Popover */
     .pop {
       position: fixed;
       width: 416px;
       max-width: calc(100vw - 16px);
-      border-radius: 16px;
-      background: var(--agy-panel-bg);
-      box-shadow: var(--agy-shadow);
-      color: var(--agy-fg);
+      border-radius: var(--tone-radius-lg);
+      corner-shape: var(--tone-corner-shape);
+      background: var(--tone-glass-floating-bg);
+      -webkit-backdrop-filter: blur(var(--tone-glass-floating-blur)) saturate(var(--tone-glass-floating-saturate));
+      backdrop-filter: blur(var(--tone-glass-floating-blur)) saturate(var(--tone-glass-floating-saturate));
+      box-shadow: var(--tone-glass-floating-shadow);
+      color: var(--tone-ink);
       display: flex;
       flex-direction: column;
       pointer-events: none;
       opacity: 0;
       visibility: hidden;
       transform: translateY(-4px) scale(0.985);
-      transition: opacity 180ms var(--agy-ease-expo), transform 180ms var(--agy-ease-expo), visibility 180ms;
+      transition:
+        opacity var(--tone-dur-panel) var(--tone-ease-out),
+        transform var(--tone-dur-panel) var(--tone-ease-out),
+        visibility var(--tone-dur-panel);
       overflow: hidden;
+    }
+    @media (prefers-reduced-transparency: reduce) {
+      .tip,
+      .pop {
+        -webkit-backdrop-filter: none;
+        backdrop-filter: none;
+      }
     }
     .pop.up {
       transform: translateY(4px) scale(0.985);
@@ -494,8 +629,8 @@
 
     .pop-head {
       padding: 14px 16px 12px;
-      border-bottom: 1px solid var(--agy-divider);
-      background: var(--agy-panel-bg);
+      border-bottom: 1px solid var(--tone-border-subtle);
+      background: transparent;
       display: flex;
       flex-direction: column;
       gap: 11px;
@@ -517,24 +652,24 @@
     .head-ray {
       width: 14px;
       height: 14px;
-      color: var(--agy-clay);
+      color: var(--tone-ink);
       flex: none;
     }
     .acct-meta {
-      font-family: var(--agy-font-serif);
+      font-family: var(--tone-font-display);
       font-size: 15px;
-      font-weight: 500;
-      letter-spacing: -0.01em;
-      color: var(--agy-fg-strong);
+      font-weight: 600;
+      letter-spacing: var(--tone-tracking-heading);
+      color: var(--tone-ink);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       min-width: 0;
     }
     .pill-tag {
-      font-size: 11px;
+      font-size: var(--tone-text-xs);
       font-weight: 500;
-      color: var(--agy-muted);
+      color: var(--tone-ink-muted);
       white-space: nowrap;
       flex: none;
     }
@@ -543,26 +678,27 @@
       align-items: center;
       gap: 4.5px;
       height: 20px;
-      font-size: 11px;
+      font-size: var(--tone-text-xs);
       font-weight: 500;
       padding: 0 7px;
-      border-radius: 9999px;
-      background: var(--agy-ok-bg);
-      color: var(--agy-ok);
+      border-radius: var(--tone-radius-pill);
+      corner-shape: round;
+      background: var(--tone-success-soft);
+      color: var(--tone-success-ink);
       white-space: nowrap;
       flex: none;
     }
     .state-tag i {
       width: 5px;
       height: 5px;
-      border-radius: 50%;
+      border-radius: var(--tone-radius-pill);
       background: currentColor;
       display: block;
       flex: none;
     }
-    .state-tag.running { background: var(--agy-ok-bg); color: var(--agy-ok); }
-    .state-tag.waiting { background: var(--agy-warn-bg); color: var(--agy-warn); }
-    .state-tag.offline { background: var(--agy-active); color: var(--agy-muted); }
+    .state-tag.running { background: var(--tone-success-soft); color: var(--tone-success-ink); }
+    .state-tag.waiting { background: var(--tone-warning-soft); color: var(--tone-warning-ink); }
+    .state-tag.offline { background: var(--tone-bg-active); color: var(--tone-ink-muted); }
 
     .head-acts {
       display: inline-flex;
@@ -578,57 +714,61 @@
       gap: 4px;
       height: 26px;
       padding: 0 8px;
-      border-radius: 8px;
-      font-size: 11.5px;
+      border-radius: var(--tone-radius-sm);
+      corner-shape: var(--tone-corner-shape);
+      font-size: var(--tone-text-xs);
       font-weight: 500;
-      color: var(--agy-fg-secondary);
+      color: var(--tone-ink-secondary);
       background: transparent;
       text-decoration: none;
       cursor: pointer;
       white-space: nowrap;
       transition:
-        background-color 60ms var(--agy-ease-cubic),
-        color 60ms var(--agy-ease-cubic),
-        opacity 60ms var(--agy-ease-cubic),
-        transform 120ms var(--agy-spring);
+        background-color var(--tone-dur-instant) var(--tone-ease-out),
+        color var(--tone-dur-instant) var(--tone-ease-out),
+        transform var(--tone-dur-press-out) var(--tone-ease-press-release);
     }
     .h-btn:focus-visible,
-    .tab:focus-visible {
-      outline: 2px solid var(--agy-focus);
-      outline-offset: 2px;
+    .tab:focus-visible,
+    .turn-sum:focus-visible {
+      outline: none;
+      box-shadow: var(--tone-shadow-focus);
     }
     .h-btn.icon-only {
       width: 26px;
       padding: 0;
-      color: var(--agy-muted);
+      color: var(--tone-ink-muted);
     }
     .h-btn:hover {
-      background: var(--agy-hover);
-      color: var(--agy-fg-strong);
+      background: var(--tone-bg-hover);
+      color: var(--tone-ink);
     }
-    .h-btn:active { transform: scale(0.985) translateY(0.5px); }
+    .h-btn:active {
+      transform: scale(0.98);
+      transition-duration: var(--tone-dur-press-in);
+    }
     .h-btn.primary {
       margin-left: 3px;
       padding: 0 10px;
-      background: var(--agy-btn-primary-bg);
-      color: var(--agy-btn-primary-fg);
+      background: var(--tone-primary);
+      color: var(--tone-ink-on-primary);
       font-weight: 500;
     }
     .h-btn.primary:hover {
-      background: var(--agy-btn-primary-bg);
-      color: var(--agy-btn-primary-fg);
-      opacity: 0.88;
+      background: var(--tone-primary-hover);
+      color: var(--tone-ink-on-primary);
     }
 
-    /* Claude Segmented Pill Tabs */
+    /* Tone UI Segmented Pill Tabs */
     .tabs {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 2px;
       padding: 3px;
-      border-radius: 10px;
-      background: var(--agy-tab-track);
-      border: 1px solid var(--agy-border);
+      border-radius: var(--tone-radius-md);
+      corner-shape: var(--tone-corner-shape);
+      background: var(--tone-bg-subtle);
+      border: 1px solid var(--tone-border);
     }
     .tab {
       all: unset;
@@ -637,26 +777,27 @@
       justify-content: center;
       height: 26px;
       padding: 0 6px;
-      border-radius: 7px;
-      font-size: 12px;
+      border-radius: var(--tone-radius-sm);
+      corner-shape: var(--tone-corner-shape);
+      font-size: var(--tone-text-xs);
       font-weight: 500;
-      color: var(--agy-muted);
+      color: var(--tone-ink-muted);
       cursor: pointer;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
       transition:
-        background-color 60ms var(--agy-ease-cubic),
-        color 60ms var(--agy-ease-cubic),
-        box-shadow 60ms var(--agy-ease-cubic);
+        background-color var(--tone-dur-instant) var(--tone-ease-out),
+        color var(--tone-dur-instant) var(--tone-ease-out),
+        box-shadow var(--tone-dur-instant) var(--tone-ease-out);
     }
     .tab:hover {
-      color: var(--agy-fg-strong);
+      color: var(--tone-ink);
     }
     .tab.on {
-      background: var(--agy-tab-active);
-      color: var(--agy-fg-strong);
-      box-shadow: var(--agy-shadow-sm);
+      background: var(--tone-bg-elevated);
+      color: var(--tone-ink);
+      box-shadow: var(--tone-shadow-card);
     }
 
     .pop-body {
@@ -666,28 +807,30 @@
       display: flex;
       flex-direction: column;
       gap: 18px;
-      font-size: 12px;
-      background: var(--agy-panel-bg);
+      font-size: var(--tone-text-xs);
+      background: transparent;
     }
     .pop-body > * { flex: none; }
     .pop-body::-webkit-scrollbar { width: 6px; }
     .pop-body::-webkit-scrollbar-thumb {
-      background: var(--agy-active);
-      border-radius: 999px;
+      background: var(--tone-bg-active);
+      border-radius: var(--tone-radius-pill);
     }
 
-    /* Claude Elevated Hero Card (Step-Shifted Flatness, 1px Warm Stone Border) */
+    /* Tone UI Opaque Neutral Card (strictly non-glass inside floating overlay) */
     .card {
       padding: 16px 16px 15px;
-      border-radius: 14px;
-      background: var(--agy-card-bg);
-      border: 1px solid var(--agy-border);
+      border-radius: var(--tone-radius-lg);
+      corner-shape: var(--tone-corner-shape);
+      background: var(--tone-bg-surface);
+      border: 1px solid var(--tone-border);
+      box-shadow: var(--tone-shadow-card);
       display: flex;
       flex-direction: column;
       gap: 12px;
     }
 
-    /* Borderless Editorial Section (zero box-in-box clutter) */
+    /* Borderless Editorial Section (zero border-in-border nesting) */
     .sec {
       display: flex;
       flex-direction: column;
@@ -702,26 +845,26 @@
       min-width: 0;
     }
     .c-title {
-      font-size: 12.5px;
+      font-size: var(--tone-text-sm);
       font-weight: 500;
-      color: var(--agy-fg-strong);
+      color: var(--tone-ink);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       min-width: 0;
     }
     .c-kicker {
-      font-size: 11.5px;
+      font-size: var(--tone-text-xs);
       font-weight: 500;
-      color: var(--agy-muted);
+      color: var(--tone-ink-muted);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       min-width: 0;
     }
     .c-count {
-      font-size: 11px;
-      color: var(--agy-dim);
+      font-size: var(--tone-text-xs);
+      color: var(--tone-ink-faint);
       font-variant-numeric: tabular-nums;
       flex: none;
     }
@@ -732,40 +875,39 @@
       flex: none;
     }
     .plan-tag {
-      font-size: 11px;
+      font-size: var(--tone-text-xs);
       font-weight: 500;
-      color: var(--agy-dim);
+      color: var(--tone-ink-faint);
       white-space: nowrap;
     }
     .mono {
-      font-family: var(--agy-font-mono);
+      font-family: var(--tone-font-mono);
       font-variant-numeric: tabular-nums;
     }
 
-    /* Editorial Badges */
+    /* Semantic Badges */
     .badge-mini {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      height: 19px;
-      font-size: 10.5px;
+      height: 20px;
+      font-size: var(--tone-text-xs);
       font-weight: 500;
       padding: 0 7px;
-      border-radius: 9999px;
-      background: var(--agy-active);
-      color: var(--agy-fg-secondary);
+      border-radius: var(--tone-radius-pill);
+      corner-shape: round;
+      background: var(--tone-bg-active);
+      color: var(--tone-ink-secondary);
       white-space: nowrap;
       flex: none;
     }
-    .badge-mini.info { background: var(--agy-teal-bg); color: var(--agy-teal); }
-    .badge-mini.ok { background: var(--agy-ok-bg); color: var(--agy-ok); }
-    .badge-mini.compacted { background: var(--agy-compacted-bg); color: var(--agy-compacted); }
-    .badge-mini.warn { background: var(--agy-warn-bg); color: var(--agy-warn); }
-    .badge-mini.danger { background: var(--agy-danger-bg); color: var(--agy-danger); }
+    .badge-mini.info { background: var(--tone-info-soft); color: var(--tone-info-ink); }
+    .badge-mini.ok { background: var(--tone-success-soft); color: var(--tone-success-ink); }
+    .badge-mini.compacted { background: var(--tone-ai-soft); color: var(--tone-ai-ink); }
+    .badge-mini.warn { background: var(--tone-warning-soft); color: var(--tone-warning-ink); }
+    .badge-mini.danger { background: var(--tone-danger-soft); color: var(--tone-danger-ink); }
 
-    /* =====================================================================
-     * Circular Quota Rings (Claude Mineral / Sky / Clay / Error Palette)
-     * ===================================================================== */
+    /* Circular Quota Rings */
     .ring-row {
       display: flex;
       align-items: flex-start;
@@ -783,14 +925,15 @@
       flex: 0 1 auto;
       padding: 4px 6px;
       margin: -4px -2px;
-      border-radius: 8px;
-      transition: background-color 60ms var(--agy-ease-cubic);
+      border-radius: var(--tone-radius-sm);
+      corner-shape: var(--tone-corner-shape);
+      transition: background-color var(--tone-dur-instant) var(--tone-ease-out);
     }
     .ring-item:hover {
-      background: var(--agy-hover);
+      background: var(--tone-bg-hover);
     }
     .ring-item.is-disabled {
-      opacity: 0.45;
+      color: var(--tone-ink-faint);
     }
     .ring-wrap {
       position: relative;
@@ -809,21 +952,21 @@
     }
     .q-ring-track {
       fill: none;
-      stroke: var(--agy-ring-track);
+      stroke: var(--tone-border);
       stroke-width: 3.25;
     }
     .q-ring-arc {
       fill: none;
-      stroke: var(--agy-app-blue);
+      stroke: var(--tone-info);
       stroke-width: 3.25;
       stroke-linecap: round;
-      transition: stroke-dashoffset 260ms var(--agy-ease-cubic);
+      transition: stroke-dashoffset var(--tone-dur-surface) var(--tone-ease-out);
     }
-    .q-ring-arc.warn { stroke: var(--agy-clay); }
-    .q-ring-arc.danger { stroke: var(--agy-danger); }
-    .q-ring-arc.ctx { stroke: var(--agy-teal); }
-    .q-ring-arc.compacted { stroke: var(--agy-compacted); }
-    .q-ring-arc.muted { stroke: var(--agy-dim); }
+    .q-ring-arc.warn { stroke: var(--tone-warning); }
+    .q-ring-arc.danger { stroke: var(--tone-danger); }
+    .q-ring-arc.ctx { stroke: var(--tone-info); }
+    .q-ring-arc.compacted { stroke: var(--tone-ai); }
+    .q-ring-arc.muted { stroke: var(--tone-ink-faint); }
     .q-ring-arc.empty { stroke-opacity: 0; }
     .ring-pct {
       position: absolute;
@@ -831,15 +974,15 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 13px;
+      font-size: var(--tone-text-sm);
       font-weight: 500;
       font-variant-numeric: tabular-nums;
-      color: var(--agy-fg-strong);
-      letter-spacing: -0.015em;
+      color: var(--tone-ink);
+      letter-spacing: var(--tone-tracking-heading);
     }
-    .ring-pct.warn { color: var(--agy-warn); }
-    .ring-pct.danger { color: var(--agy-danger); }
-    .ring-pct.compacted { color: var(--agy-compacted); }
+    .ring-pct.warn { color: var(--tone-warning-ink); }
+    .ring-pct.danger { color: var(--tone-danger-ink); }
+    .ring-pct.compacted { color: var(--tone-ai-ink); }
     .ring-meta {
       display: flex;
       flex-direction: column;
@@ -850,33 +993,33 @@
       min-width: 0;
     }
     .ring-lbl {
-      font-size: 11.5px;
+      font-size: var(--tone-text-xs);
       font-weight: 500;
-      color: var(--agy-fg-secondary);
+      color: var(--tone-ink-secondary);
       white-space: nowrap;
     }
     .ring-sub {
-      font-size: 10.5px;
-      color: var(--agy-dim);
+      font-size: var(--tone-text-xs);
+      color: var(--tone-ink-faint);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
     }
-    .ring-sub.warn { color: var(--agy-warn); font-weight: 500; }
-    .ring-sub.danger { color: var(--agy-danger); font-weight: 500; }
+    .ring-sub.warn { color: var(--tone-warning-ink); font-weight: 500; }
+    .ring-sub.danger { color: var(--tone-danger-ink); font-weight: 500; }
 
     .card-foot {
       padding-top: 10px;
-      border-top: 1px solid var(--agy-divider);
+      border-top: 1px solid var(--tone-border-subtle);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      font-size: 11px;
-      color: var(--agy-muted);
+      font-size: var(--tone-text-xs);
+      color: var(--tone-ink-muted);
       font-variant-numeric: tabular-nums;
     }
-    .card-foot .warn { color: var(--agy-warn); font-weight: 500; }
-    .card-foot .danger { color: var(--agy-danger); font-weight: 500; }
+    .card-foot .warn { color: var(--tone-warning-ink); font-weight: 500; }
+    .card-foot .danger { color: var(--tone-danger-ink); font-weight: 500; }
 
     /* Context Hero Row */
     .ctx-hero {
@@ -898,32 +1041,32 @@
       min-width: 0;
     }
     .big-num {
-      font-family: var(--agy-font-serif);
+      font-family: var(--tone-font-display);
       font-size: 24px;
-      font-weight: 500;
-      letter-spacing: -0.015em;
-      color: var(--agy-fg-strong);
+      font-weight: 600;
+      letter-spacing: var(--tone-tracking-display);
+      color: var(--tone-ink);
       font-variant-numeric: tabular-nums;
       line-height: 1.15;
     }
     .big-of {
-      font-size: 12px;
-      color: var(--agy-muted);
+      font-size: var(--tone-text-xs);
+      color: var(--tone-ink-muted);
       font-variant-numeric: tabular-nums;
     }
     .seg-bar {
       height: 4px;
-      border-radius: 9999px;
-      background: var(--agy-track);
+      border-radius: var(--tone-radius-pill);
+      background: var(--tone-control-track);
       overflow: hidden;
       display: flex;
     }
     .seg-bar > span {
       height: 100%;
-      transition: width 260ms var(--agy-ease-cubic);
+      transition: width var(--tone-dur-surface) var(--tone-ease-out);
     }
 
-    /* 100-dot Usage Grid (20x5, borderless on warm parchment) */
+    /* 100-dot Usage Grid (20x5, borderless on Radix Sand) */
     .dot-grid {
       display: grid;
       grid-template-columns: repeat(20, 1fr);
@@ -932,8 +1075,8 @@
     }
     .dot-cell {
       aspect-ratio: 1;
-      border-radius: 50%;
-      background: var(--agy-track);
+      border-radius: var(--tone-radius-pill);
+      background: var(--tone-control-track);
     }
     .dot-cell.filled {
       box-shadow: none;
@@ -943,35 +1086,38 @@
     .bd-list {
       display: flex;
       flex-direction: column;
-      border-top: 1px solid var(--agy-divider);
-      border-bottom: 1px solid var(--agy-divider);
+      border-top: 1px solid var(--tone-border-subtle);
+      border-bottom: 1px solid var(--tone-border-subtle);
     }
     .bd-row {
       display: grid;
       grid-template-columns: 8px 1fr auto 42px;
       align-items: center;
       gap: 8px;
-      font-size: 12px;
+      font-size: var(--tone-text-xs);
       padding: 7px 2px;
-      border-bottom: 1px solid var(--agy-divider);
-      transition: background-color 60ms var(--agy-ease-cubic);
+      border-bottom: 1px solid var(--tone-border-subtle);
+      transition: background-color var(--tone-dur-instant) var(--tone-ease-out);
     }
     .bd-row:last-child { border-bottom: 0; }
-    .bd-row:hover { background: var(--agy-hover); }
+    .bd-row:hover { background: var(--tone-bg-hover); }
     .bd-swatch { width: 7px; height: 7px; border-radius: 2px; }
-    .bd-swatch.rnd { border-radius: 50%; }
-    .bd-swatch.free { background: transparent; border: 1.5px solid var(--agy-dim); }
-    .bd-name { color: var(--agy-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .bd-tok { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--agy-fg-strong); text-align: right; }
-    .bd-pct { font-variant-numeric: tabular-nums; color: var(--agy-muted); text-align: right; font-size: 11px; }
+    .bd-swatch.rnd { border-radius: var(--tone-radius-pill); }
+    .bd-swatch.free { background: transparent; border: 1.5px solid var(--tone-ink-faint); }
+    .bd-name { color: var(--tone-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bd-tok { font-variant-numeric: tabular-nums; font-weight: 500; color: var(--tone-ink); text-align: right; }
+    .bd-pct { font-variant-numeric: tabular-nums; color: var(--tone-ink-muted); text-align: right; font-size: var(--tone-text-xs); }
+    .bd-muted { color: var(--tone-ink-muted); }
 
-    /* Editorial 4-Column KPI Strip (Newsreader 500 Values) */
+    /* Tone UI 4-Column KPI Strip (Instrument Sans 600 Tabular Values) */
     .kpi-strip {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      border: 1px solid var(--agy-border);
-      border-radius: 12px;
-      background: var(--agy-card-bg);
+      border: 1px solid var(--tone-border);
+      border-radius: var(--tone-radius-lg);
+      corner-shape: var(--tone-corner-shape);
+      background: var(--tone-bg-surface);
+      box-shadow: var(--tone-shadow-card);
       overflow: hidden;
     }
     .kpi-cell {
@@ -982,22 +1128,22 @@
       min-width: 0;
     }
     .kpi-cell + .kpi-cell {
-      border-left: 1px solid var(--agy-divider);
+      border-left: 1px solid var(--tone-border-subtle);
     }
     .kpi-cell .k {
-      font-size: 11px;
+      font-size: var(--tone-text-xs);
       font-weight: 500;
-      color: var(--agy-muted);
+      color: var(--tone-ink-muted);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
     .kpi-cell .v {
-      font-family: var(--agy-font-serif);
+      font-family: var(--tone-font-display);
       font-size: 16.5px;
-      font-weight: 500;
-      letter-spacing: -0.015em;
-      color: var(--agy-fg-strong);
+      font-weight: 600;
+      letter-spacing: var(--tone-tracking-heading);
+      color: var(--tone-ink);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
       overflow: hidden;
@@ -1007,7 +1153,7 @@
     /* Interactive Context Curve */
     .curve-svg {
       width: 100%;
-      height: 78px;
+      height: 82px;
       display: block;
       overflow: visible;
     }
@@ -1016,18 +1162,18 @@
     .turn-list {
       display: flex;
       flex-direction: column;
-      border-top: 1px solid var(--agy-divider);
-      border-bottom: 1px solid var(--agy-divider);
+      border-top: 1px solid var(--tone-border-subtle);
+      border-bottom: 1px solid var(--tone-border-subtle);
     }
     .turn-item {
-      border-bottom: 1px solid var(--agy-divider);
+      border-bottom: 1px solid var(--tone-border-subtle);
       background: transparent;
       overflow: hidden;
     }
     .turn-item:last-child { border-bottom: 0; }
     .turn-item.standalone {
-      border-top: 1px solid var(--agy-divider);
-      border-bottom: 1px solid var(--agy-divider);
+      border-top: 1px solid var(--tone-border-subtle);
+      border-bottom: 1px solid var(--tone-border-subtle);
     }
     .turn-sum {
       list-style: none;
@@ -1036,10 +1182,11 @@
       align-items: center;
       gap: 7px;
       padding: 8px 2px;
+      border-radius: var(--tone-radius-sm);
       cursor: pointer;
-      font-size: 11.5px;
+      font-size: var(--tone-text-xs);
       font-variant-numeric: tabular-nums;
-      transition: background-color 60ms var(--agy-ease-cubic);
+      transition: background-color var(--tone-dur-instant) var(--tone-ease-out);
     }
     .turn-item.standalone > .turn-sum {
       grid-template-columns: 1fr auto auto;
@@ -1047,27 +1194,27 @@
       padding: 9px 2px;
     }
     .turn-sum::-webkit-details-marker { display: none; }
-    .turn-sum:hover { background: var(--agy-hover); }
+    .turn-sum:hover { background: var(--tone-bg-hover); }
     .fold-chev {
       display: inline-flex;
       align-items: center;
-      color: var(--agy-dim);
-      transition: transform 180ms var(--agy-ease-cubic);
+      color: var(--tone-ink-faint);
+      transition: transform var(--tone-dur-panel) var(--tone-ease-out);
     }
     details[open] > .turn-sum .fold-chev { transform: rotate(180deg); }
-    .turn-idx { font-weight: 500; color: var(--agy-dim); font-size: 11px; }
-    .turn-snip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--agy-fg); }
-    .turn-delta { font-size: 11px; color: var(--agy-muted); }
-    .turn-tps { font-weight: 500; color: var(--agy-clay-ink); font-size: 11px; }
+    .turn-idx { font-weight: 500; color: var(--tone-ink-faint); font-size: var(--tone-text-xs); }
+    .turn-snip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tone-ink); }
+    .turn-delta { font-size: var(--tone-text-xs); color: var(--tone-ink-muted); }
+    .turn-tps { font-weight: 500; color: var(--tone-ink); font-size: var(--tone-text-xs); }
     .turn-detail {
-      border-top: 1px solid var(--agy-divider);
+      border-top: 1px solid var(--tone-border-subtle);
       padding: 9px 10px;
-      background: var(--agy-bg-recessed);
-      border-radius: 0 0 8px 8px;
+      background: var(--tone-bg-subtle);
+      border-radius: 0 0 var(--tone-radius-sm) var(--tone-radius-sm);
       display: flex;
       flex-direction: column;
       gap: 6px;
-      font-size: 11px;
+      font-size: var(--tone-text-xs);
     }
     .td-grid {
       display: grid;
@@ -1081,19 +1228,22 @@
       gap: 8px;
       font-variant-numeric: tabular-nums;
     }
-    .td-kv .k { color: var(--agy-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .td-kv .v { color: var(--agy-fg-strong); font-weight: 500; flex: none; }
+    .td-kv .k { color: var(--tone-ink-muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .td-kv .v { color: var(--tone-ink); font-weight: 500; flex: none; }
     .tool-row {
       display: flex;
       justify-content: space-between;
       gap: 8px;
-      font-size: 10.5px;
+      font-size: var(--tone-text-xs);
       padding: 4px 7px;
-      border-radius: 6px;
-      background: var(--agy-card-bg);
+      border-radius: var(--tone-radius-sm);
+      background: var(--tone-bg-surface);
     }
+    .tool-name { color: var(--tone-ink); flex: none; }
+    .tool-sum { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--tone-ink-muted); }
+    .tool-tok { font-variant-numeric: tabular-nums; color: var(--tone-ink-secondary); flex: none; }
 
-    /* Other Accounts: Borderless Warm-Stone Mini-Ring Grid */
+    /* Other Accounts: Recessed Mini-Ring Grid */
     .acct-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1104,13 +1254,16 @@
       align-items: center;
       gap: 7px;
       padding: 7px 10px;
-      border-radius: 8px;
-      background: var(--agy-bg-recessed);
-      border: 1px solid var(--agy-border);
+      border-radius: var(--tone-radius-md);
+      corner-shape: var(--tone-corner-shape);
+      background: var(--tone-bg-surface);
+      border: 1px solid var(--tone-border);
       min-width: 0;
-      transition: background-color 60ms var(--agy-ease-cubic), border-color 60ms var(--agy-ease-cubic);
+      transition:
+        background-color var(--tone-dur-instant) var(--tone-ease-out),
+        border-color var(--tone-dur-instant) var(--tone-ease-out);
     }
-    .acct-row:hover { background: var(--agy-hover); border-color: var(--agy-border-strong); }
+    .acct-row:hover { background: var(--tone-bg-hover); border-color: var(--tone-border-strong); }
     .mini-ring {
       width: 15px;
       height: 15px;
@@ -1125,22 +1278,22 @@
     .acct-name {
       flex: 1;
       min-width: 0;
-      font-size: 11.5px;
+      font-size: var(--tone-text-xs);
       font-weight: 500;
-      color: var(--agy-fg);
+      color: var(--tone-ink);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
     .acct-pct {
-      font-size: 11px;
+      font-size: var(--tone-text-xs);
       font-weight: 500;
       font-variant-numeric: tabular-nums;
-      color: var(--agy-fg-secondary);
+      color: var(--tone-ink-secondary);
       flex: none;
     }
-    .acct-pct.warn { color: var(--agy-warn); }
-    .acct-pct.danger { color: var(--agy-danger); }
+    .acct-pct.warn { color: var(--tone-warning-ink); }
+    .acct-pct.danger { color: var(--tone-danger-ink); }
 
     /* Model Quota Inline Row inside Disclosure */
     .mq-row {
@@ -1149,40 +1302,40 @@
       align-items: center;
       gap: 8px;
       padding: 5px 2px;
-      font-size: 11px;
+      font-size: var(--tone-text-xs);
       font-variant-numeric: tabular-nums;
     }
-    .mq-row + .mq-row { border-top: 1px solid var(--agy-divider); }
+    .mq-row + .mq-row { border-top: 1px solid var(--tone-border-subtle); }
     .mq-name {
-      color: var(--agy-fg);
+      color: var(--tone-ink);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
     .mq-bar {
       height: 3.5px;
-      border-radius: 9999px;
-      background: var(--agy-track);
+      border-radius: var(--tone-radius-pill);
+      background: var(--tone-control-track);
       overflow: hidden;
     }
     .mq-bar > i {
       display: block;
       height: 100%;
       border-radius: inherit;
-      background: var(--agy-app-blue);
+      background: var(--tone-info);
     }
-    .mq-bar > i.warn { background: var(--agy-clay); }
-    .mq-bar > i.danger { background: var(--agy-danger); }
+    .mq-bar > i.warn { background: var(--tone-warning); }
+    .mq-bar > i.danger { background: var(--tone-danger); }
     .mq-pct {
       text-align: right;
       font-weight: 500;
-      color: var(--agy-fg-strong);
+      color: var(--tone-ink);
     }
-    .mq-pct.warn { color: var(--agy-warn); }
-    .mq-pct.danger { color: var(--agy-danger); }
+    .mq-pct.warn { color: var(--tone-warning-ink); }
+    .mq-pct.danger { color: var(--tone-danger-ink); }
     .mq-reset {
-      color: var(--agy-dim);
-      font-size: 10.5px;
+      color: var(--tone-ink-faint);
+      font-size: var(--tone-text-xs);
       min-width: 22px;
       text-align: right;
     }
@@ -1194,26 +1347,31 @@
       justify-content: space-between;
       gap: 10px;
       padding: 9px 12px;
-      border-radius: 10px;
-      background: var(--agy-bg-recessed);
-      border: 1px solid var(--agy-border);
-      font-size: 11.5px;
-      color: var(--agy-fg-secondary);
+      border-radius: var(--tone-radius-md);
+      corner-shape: var(--tone-corner-shape);
+      background: var(--tone-bg-subtle);
+      border: 1px solid var(--tone-border);
+      font-size: var(--tone-text-xs);
+      color: var(--tone-ink-secondary);
     }
     .banner-row.burning {
-      background: var(--agy-warn-bg);
+      background: var(--tone-warning-soft);
       border-color: transparent;
-      color: var(--agy-warn);
+      color: var(--tone-warning-ink);
+    }
+    .banner-row.burning .c-kicker {
+      color: var(--tone-warning-ink);
     }
     .banner-val {
-      font-family: var(--agy-font-mono);
+      font-family: var(--tone-font-sans);
+      font-variant-numeric: tabular-nums;
       font-weight: 500;
-      color: var(--agy-fg-strong);
-      font-size: 11.5px;
+      color: var(--tone-ink);
+      font-size: var(--tone-text-xs);
     }
-    .banner-row.burning .banner-val { color: var(--agy-warn); }
+    .banner-row.burning .banner-val { color: var(--tone-warning-ink); }
 
-    /* 12-week Warm Terracotta Activity Heatmap */
+    /* 12-week Tone Monochrome Ink Activity Heatmap */
     .hm-wrap {
       display: grid;
       grid-template-columns: repeat(12, 1fr);
@@ -1223,22 +1381,22 @@
     .hm-cell {
       aspect-ratio: 1;
       border-radius: 3px;
-      background: var(--agy-heat-0);
+      background: var(--tone-chart-seq-1);
       cursor: pointer;
-      transition: transform 60ms var(--agy-ease-cubic);
+      transition: transform var(--tone-dur-instant) var(--tone-ease-out);
     }
     .hm-cell:hover { transform: scale(1.12); }
-    .hm-cell[data-l="1"] { background: var(--agy-heat-1); }
-    .hm-cell[data-l="2"] { background: var(--agy-heat-2); }
-    .hm-cell[data-l="3"] { background: var(--agy-heat-3); }
-    .hm-cell[data-l="4"] { background: var(--agy-heat-4); }
+    .hm-cell[data-l="1"] { background: var(--tone-chart-seq-2); }
+    .hm-cell[data-l="2"] { background: var(--tone-chart-seq-3); }
+    .hm-cell[data-l="3"] { background: var(--tone-chart-seq-4); }
+    .hm-cell[data-l="4"] { background: var(--tone-chart-seq-5); }
     .hm-legend {
       display: flex;
       align-items: center;
       justify-content: flex-end;
       gap: 4px;
-      font-size: 10px;
-      color: var(--agy-dim);
+      font-size: var(--tone-text-xs);
+      color: var(--tone-ink-faint);
       margin-top: 2px;
     }
     .hm-legend i {
@@ -1251,15 +1409,21 @@
     .empty-msg {
       padding: 24px 10px;
       text-align: center;
-      color: var(--agy-muted);
-      font-size: 12px;
+      color: var(--tone-ink-muted);
+      font-size: var(--tone-text-xs);
     }
 
     @media (prefers-reduced-motion: reduce) {
       .tip, .pop, .h-btn, .tab, .q-ring-arc, .seg-bar > span, .fold-chev, .hm-cell {
-        transition-duration: 1ms !important;
+        transition-duration: 120ms !important;
       }
-      .h-btn:active { transform: none !important; }
+      .h-btn:active, .hm-cell:hover { transform: none !important; }
+    }
+
+    @media (forced-colors: active) {
+      .tip, .pop, .card, .kpi-strip, .h-btn {
+        border: 1px solid CanvasText;
+      }
     }
   `;
 
@@ -1473,18 +1637,18 @@
   }
 
   function contextColorTier(pct, warnPct, compacted) {
-    if (pct >= 92) return { cls: 'danger', tone: 'danger', stroke: 'var(--agy-danger)' };
-    if (pct >= (warnPct || 80)) return { cls: 'danger', tone: 'danger', stroke: 'var(--agy-danger)' };
-    if (pct >= 60) return { cls: 'warn', tone: 'warn', stroke: 'var(--agy-warn)' };
-    if (compacted) return { cls: 'compacted', tone: 'compacted', stroke: 'var(--agy-compacted)' };
-    return { cls: '', tone: 'ctx', stroke: 'var(--agy-teal)' };
+    if (pct >= 92) return { cls: 'danger', tone: 'danger', stroke: 'var(--tone-danger)' };
+    if (pct >= (warnPct || 80)) return { cls: 'danger', tone: 'danger', stroke: 'var(--tone-danger)' };
+    if (pct >= 60) return { cls: 'warn', tone: 'warn', stroke: 'var(--tone-warning)' };
+    if (compacted) return { cls: 'compacted', tone: 'compacted', stroke: 'var(--tone-ai)' };
+    return { cls: '', tone: 'ctx', stroke: 'var(--tone-info)' };
   }
 
   function quotaColorTier(pct, exhaustSoon) {
-    if (pct < 0) return { cls: '', tone: '', stroke: 'var(--agy-dim)' };
-    if (pct <= 15) return { cls: 'danger', tone: 'danger', stroke: 'var(--agy-danger)' };
-    if (pct <= 35 || exhaustSoon) return { cls: 'warn', tone: 'warn', stroke: 'var(--agy-warn)' };
-    return { cls: 'ok', tone: '', stroke: 'var(--agy-app-blue)' };
+    if (pct < 0) return { cls: '', tone: '', stroke: 'var(--tone-ink-faint)' };
+    if (pct <= 15) return { cls: 'danger', tone: 'danger', stroke: 'var(--tone-danger)' };
+    if (pct <= 35 || exhaustSoon) return { cls: 'warn', tone: 'warn', stroke: 'var(--tone-warning)' };
+    return { cls: 'ok', tone: '', stroke: 'var(--tone-info)' };
   }
 
   function pickCapsuleQuota(data) {
@@ -1566,6 +1730,7 @@
     const host = document.createElement(tag);
     if (id) host.id = id;
     host.setAttribute('data-theme', currentTheme);
+    host.setAttribute('data-tone-mode', currentTheme);
     const shadow = host.attachShadow({ mode: 'open' });
     let styled = false;
     try {
@@ -1599,6 +1764,7 @@
     ].filter(Boolean);
     for (const h of hosts) {
       if (h.getAttribute?.('data-theme') !== next) h.setAttribute?.('data-theme', next);
+      if (h.getAttribute?.('data-tone-mode') !== next) h.setAttribute?.('data-tone-mode', next);
     }
   }
 
@@ -1621,13 +1787,14 @@
     host.setAttribute('translate', 'no');
     host.classList.add('notranslate');
     const wrap = document.createElement('div');
+    wrap.className = 'tone-app';
     wrap.innerHTML = `
-      <div class="tip" id="tip" role="tooltip">
+      <div class="tip tone-glass-floating" id="tip" role="tooltip">
         <div class="tip-title"><span id="tip-t"></span><span id="tip-tag"></span></div>
         <div class="tip-hero" id="tip-hero"></div>
         <div class="tip-sub" id="tip-sub"></div>
       </div>
-      <div class="pop" id="pop" role="dialog" aria-label="AgyMate">
+      <div class="pop tone-glass-floating" id="pop" role="dialog" aria-label="AgyMate">
         <div class="pop-head">
           <div class="head-row">
             <div class="head-id">
@@ -1640,24 +1807,25 @@
                   <line x1="20.2" y1="7.2" x2="15.9" y2="9.7"/>
                   <line x1="8.1" y1="14.3" x2="3.8" y2="16.8"/>
                 </g>
+                <circle cx="12" cy="12" r="1.25" fill="currentColor" fill-opacity="0.55"/>
               </svg>
               <span class="acct-meta" id="pop-acct">未登录</span>
               <span class="pill-tag" id="pop-badge">主窗口</span>
-              <span class="state-tag" id="pop-state"><i></i><span id="pop-state-txt">空闲</span></span>
+              <span class="tone-badge state-tag" id="pop-state"><i></i><span id="pop-state-txt">空闲</span></span>
             </div>
             <div class="head-acts">
-              <button type="button" class="h-btn icon-only" id="pop-refresh" title="刷新" aria-label="刷新">
+              <button type="button" class="tone-btn tone-focus h-btn icon-only" id="pop-refresh" title="刷新" aria-label="刷新">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
               </button>
-              <button type="button" class="h-btn" id="pop-sidecar" title="打开侧栏">侧栏</button>
-              <a class="h-btn primary" id="pop-console" href="http://127.0.0.1:3778" target="_blank" rel="noopener noreferrer">控制台</a>
+              <button type="button" class="tone-btn tone-focus h-btn" id="pop-sidecar" title="打开侧栏">侧栏</button>
+              <a class="tone-btn tone-focus h-btn primary" id="pop-console" href="http://127.0.0.1:3778" target="_blank" rel="noopener noreferrer">控制台</a>
             </div>
           </div>
           <div class="tabs" role="tablist">
-            <button type="button" class="tab" data-tab="context">上下文</button>
-            <button type="button" class="tab" data-tab="turns">轮次</button>
-            <button type="button" class="tab" data-tab="quota">配额</button>
-            <button type="button" class="tab" data-tab="heatmap">用量</button>
+            <button type="button" class="tone-focus tab" data-tab="context">上下文</button>
+            <button type="button" class="tone-focus tab" data-tab="turns">轮次</button>
+            <button type="button" class="tone-focus tab" data-tab="quota">配额</button>
+            <button type="button" class="tone-focus tab" data-tab="heatmap">用量</button>
           </div>
         </div>
         <div class="pop-body" id="pop-body"></div>
@@ -1963,11 +2131,11 @@
   function buildGrowthCurveSVG(turns, limitTok) {
     if (!Array.isArray(turns) || turns.length < 2) return '';
     const W = 380;
-    const H = 76;
+    const H = 80;
     const padL = 4;
     const padR = 4;
     const padT = 8;
-    const padB = 14;
+    const padB = 18;
     const innerW = W - padL - padR;
     const innerH = H - padT - padB;
     const maxY = Math.max(limitTok > 0 ? limitTok * 0.25 : 0, ...turns.map((t) => Number(t.promptTokens || 0)), 1000);
@@ -1981,13 +2149,13 @@
     const area = `${padL},${padT + innerH} ${poly} ${pts[pts.length - 1].x.toFixed(1)},${padT + innerH}`;
     const compactMarkers = pts
       .filter((p) => p.t.compacted)
-      .map((p) => `<line x1="${p.x.toFixed(1)}" y1="${padT}" x2="${p.x.toFixed(1)}" y2="${padT + innerH}" stroke="var(--agy-compacted)" stroke-width="1" stroke-dasharray="3 2"></line>`)
+      .map((p) => `<line x1="${p.x.toFixed(1)}" y1="${padT}" x2="${p.x.toFixed(1)}" y2="${padT + innerH}" stroke="var(--tone-ai)" stroke-width="1" stroke-dasharray="3 2"></line>`)
       .join('');
     const dots = pts
       .map((p, idx) => {
         const isLast = idx === pts.length - 1;
         const isBust = p.t.cacheBust && p.t.cacheBustReason !== 'compaction';
-        const fill = isBust ? 'var(--agy-err)' : p.t.compacted ? 'var(--agy-compacted)' : 'var(--agy-clay)';
+        const fill = isBust ? 'var(--tone-danger-ink)' : p.t.compacted ? 'var(--tone-ai)' : 'var(--tone-accent)';
         const r = (isBust || p.t.spike) ? 3.0 : (isLast ? 2.8 : 1.9);
         const flag = isBust ? ' · 缓存断崖' : (p.t.spike ? ' · 膨胀拐点' : '');
         return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}" fill="${fill}"><title>第 ${p.t.turn} 轮 · ${fmtTok(p.t.promptTokens)}${p.t.tps ? ` · ${p.t.tps} t/s` : ''}${flag}</title></circle>`;
@@ -1998,17 +2166,17 @@
       <svg class="curve-svg" viewBox="0 0 ${W} ${H}">
         <defs>
           <linearGradient id="agyCurveGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(--agy-clay)" stop-opacity="0.16"></stop>
-            <stop offset="100%" stop-color="var(--agy-clay)" stop-opacity="0.01"></stop>
+            <stop offset="0%" stop-color="var(--tone-accent)" stop-opacity="0.16"></stop>
+            <stop offset="100%" stop-color="var(--tone-accent)" stop-opacity="0.01"></stop>
           </linearGradient>
         </defs>
-        <line x1="${padL}" y1="${(padT + innerH * 0.5).toFixed(1)}" x2="${W - padR}" y2="${(padT + innerH * 0.5).toFixed(1)}" stroke="var(--agy-divider)" stroke-width="1" stroke-dasharray="2 3"></line>
+        <line x1="${padL}" y1="${(padT + innerH * 0.5).toFixed(1)}" x2="${W - padR}" y2="${(padT + innerH * 0.5).toFixed(1)}" stroke="var(--tone-border-subtle)" stroke-width="1" stroke-dasharray="2 3"></line>
         ${compactMarkers}
         <polygon points="${area}" fill="url(#agyCurveGrad)"></polygon>
-        <polyline fill="none" stroke="var(--agy-clay)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="${poly}"></polyline>
+        <polyline fill="none" stroke="var(--tone-accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="${poly}"></polyline>
         ${dots}
-        <text x="${padL}" y="${H - 2}" font-size="9.5" fill="var(--agy-dim)">#${turns[0].turn}</text>
-        <text x="${W - padR}" y="${H - 2}" font-size="9.5" text-anchor="end" fill="var(--agy-dim)">#${turns[turns.length - 1].turn}</text>
+        <text x="${padL}" y="${H - 2}" font-size="12" fill="var(--tone-ink-faint)">#${turns[0].turn}</text>
+        <text x="${W - padR}" y="${H - 2}" font-size="12" text-anchor="end" fill="var(--tone-ink-faint)">#${turns[turns.length - 1].turn}</text>
       </svg>
     `;
   }
@@ -2051,11 +2219,11 @@
       segs[cat] += Number(g.numTokens ?? g.tokens ?? 0);
     }
     const segMeta = [
-      { id: 'system', lbl: '系统与工具', color: 'var(--agy-seg-sys)', tok: segs.system },
-      { id: 'custom', lbl: '规则与技能', color: 'var(--agy-seg-custom)', tok: segs.custom },
-      { id: 'user', lbl: '用户输入', color: 'var(--agy-seg-user)', tok: segs.user },
-      { id: 'agent', lbl: '模型与思考', color: 'var(--agy-seg-agent)', tok: segs.agent },
-      { id: 'tool', lbl: '工具输出', color: 'var(--agy-seg-tool)', tok: segs.tool },
+      { id: 'system', lbl: '系统与工具', color: 'var(--tone-chart-5)', tok: segs.system },
+      { id: 'custom', lbl: '规则与技能', color: 'var(--tone-chart-4)', tok: segs.custom },
+      { id: 'user', lbl: '用户输入', color: 'var(--tone-chart-1)', tok: segs.user },
+      { id: 'agent', lbl: '模型与思考', color: 'var(--tone-chart-2)', tok: segs.agent },
+      { id: 'tool', lbl: '工具输出', color: 'var(--tone-chart-3)', tok: segs.tool },
     ];
 
     const denom = Math.max(maxTok, used, 1);
@@ -2085,7 +2253,7 @@
       const tok = Number(g.numTokens ?? g.tokens ?? 0);
       const gPct = maxTok > 0 ? ((tok / maxTok) * 100).toFixed(1) : '0.0';
       const cat = classifyGroup(g);
-      const col = segMeta.find((s) => s.id === cat)?.color || 'var(--agy-seg-sys)';
+      const col = segMeta.find((s) => s.id === cat)?.color || 'var(--tone-chart-5)';
       const isRound = cat === 'user' || cat === 'agent';
       const children = Array.isArray(g.children) ? g.children : [];
       const childTip = children.slice(0, 6).map((ch) => `${ch.name}: ${fmtTok(ch.numTokens ?? ch.tokens)}`).join(' · ');
@@ -2115,10 +2283,10 @@
     const badgeCls = compacted ? 'compacted' : tier.cls === 'danger' ? 'danger' : tier.cls === 'warn' ? 'warn' : 'info';
 
     return `
-      <div class="card">
+      <div class="tone-card card" data-slot="card">
         <div class="card-h">
           <span class="c-title" title="${esc(title)}">${esc(title)}</span>
-          ${tagTxt ? `<span class="badge-mini ${badgeCls}">${esc(tagTxt)}</span>` : ''}
+          ${tagTxt ? `<span class="tone-badge badge-mini ${badgeCls}">${esc(tagTxt)}</span>` : ''}
         </div>
         <div class="ctx-hero">
           ${renderRingWrap(pct, tier.tone)}
@@ -2147,8 +2315,8 @@
           ${groupsHTML}
           <div class="bd-row">
             <span class="bd-swatch free"></span>
-            <span class="bd-name" style="color:var(--agy-muted)">剩余空间</span>
-            <span class="bd-tok" style="color:var(--agy-muted)">${fmtTok(freeTok)}</span>
+            <span class="bd-name bd-muted">剩余空间</span>
+            <span class="bd-tok bd-muted">${fmtTok(freeTok)}</span>
             <span class="bd-pct">${freePctDec}%</span>
           </div>
         </div>
@@ -2206,9 +2374,9 @@
             </div>
             ${tools.length > 0 ? tools.slice(0, 5).map((tl) => `
               <div class="tool-row">
-                <span class="mono" style="color:var(--agy-fg-strong)">${esc(tl.name)}</span>
-                <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--agy-muted)">${esc(tl.summary || '')}</span>
-                <span class="mono">${tl.tokens > 0 ? fmtTok(tl.tokens) : ''}</span>
+                <span class="mono tool-name">${esc(tl.name)}</span>
+                <span class="tool-sum">${esc(tl.summary || '')}</span>
+                <span class="tool-tok">${tl.tokens > 0 ? fmtTok(tl.tokens) : ''}</span>
               </div>
             `).join('') : ''}
           </div>
@@ -2289,13 +2457,13 @@
       const planShort = shortPlan(data.planName);
       const hasCardHead = Boolean(planShort || data.cachedQuota);
       out += `
-        <div class="card">
+        <div class="tone-card card" data-slot="card">
           ${hasCardHead ? `
             <div class="card-h">
               <span class="c-kicker">当前配额</span>
               <div class="card-head-right">
                 ${planShort ? `<span class="plan-tag" title="${esc(data.planName || '')}">${esc(planShort)}</span>` : ''}
-                ${data.cachedQuota ? '<span class="badge-mini">离线快照</span>' : ''}
+                ${data.cachedQuota ? '<span class="tone-badge badge-mini">离线快照</span>' : ''}
               </div>
             </div>
           ` : ''}
@@ -2363,7 +2531,7 @@
     if (data.colabLabel) {
       out += `
         <div class="banner-row${data.colabBurning ? ' burning' : ''}">
-          <span class="c-kicker" style="${data.colabBurning ? 'color:var(--agy-warn)' : ''}">Colab</span>
+          <span class="c-kicker">Colab</span>
           <span class="banner-val">${esc(data.colabLabel)}</span>
         </div>
       `;
@@ -2402,11 +2570,11 @@
           <div class="hm-wrap">${colsHTML}</div>
           <div class="hm-legend">
             <span>少</span>
-            <i style="background:var(--agy-heat-0)"></i>
-            <i style="background:var(--agy-heat-1)"></i>
-            <i style="background:var(--agy-heat-2)"></i>
-            <i style="background:var(--agy-heat-3)"></i>
-            <i style="background:var(--agy-heat-4)"></i>
+            <i style="background:var(--tone-chart-seq-1)"></i>
+            <i style="background:var(--tone-chart-seq-2)"></i>
+            <i style="background:var(--tone-chart-seq-3)"></i>
+            <i style="background:var(--tone-chart-seq-4)"></i>
+            <i style="background:var(--tone-chart-seq-5)"></i>
             <span>多</span>
           </div>
         ` : `<div class="empty-msg">暂无活跃记录</div>`}
@@ -2422,7 +2590,7 @@
 
     s.getElementById('pop-badge').textContent = zhBadge(data.badge);
     const stTag = s.getElementById('pop-state');
-    stTag.className = 'state-tag ' + zhStateClass(data.state);
+    stTag.className = 'tone-badge state-tag ' + zhStateClass(data.state);
     s.getElementById('pop-state-txt').textContent = zhStateText(data.state, data.stateLabel);
     const plan = shortPlan(data.planName);
     const acctEl = s.getElementById('pop-acct');
@@ -2489,14 +2657,14 @@
       host.classList.add('notranslate');
 
       const tb = document.createElement('div');
-      tb.className = 'tb';
+      tb.className = 'tone-app tb';
       tb.innerHTML = `
-        <button type="button" class="unit" id="u-inst" title="账号与状态">
+        <button type="button" class="tone-btn tone-focus unit" id="u-inst" title="账号与状态">
           <span class="dot" id="tb-dot"></span>
           <span class="inst-lbl" id="tb-badge">主窗口</span>
         </button>
         <span class="div" id="d-1"></span>
-        <button type="button" class="unit" id="u-quota" title="配额">
+        <button type="button" class="tone-btn tone-focus unit" id="u-quota" title="配额">
           <svg class="ring-svg" viewBox="0 0 18 18" aria-hidden="true">
             <circle class="ring-track" cx="9" cy="9" r="${RING_R}" fill="none" stroke-width="2"></circle>
             <circle class="ring-fill" id="tb-q-ring" cx="9" cy="9" r="${RING_R}" fill="none" stroke-width="2" stroke-linecap="round" transform="rotate(-90 9 9)"></circle>
@@ -2505,7 +2673,7 @@
           <span class="val" id="tb-q-val">--</span>
           <span class="alert-pill" id="tb-q-alert"></span>
         </button>
-        <button type="button" class="unit" id="u-ctx" title="上下文">
+        <button type="button" class="tone-btn tone-focus unit" id="u-ctx" title="上下文">
           <svg class="ring-svg" viewBox="0 0 18 18" aria-hidden="true">
             <circle class="ring-track" cx="9" cy="9" r="${RING_R}" fill="none" stroke-width="2"></circle>
             <circle class="ring-fill" id="tb-c-ring" cx="9" cy="9" r="${RING_R}" fill="none" stroke-width="2" stroke-linecap="round" transform="rotate(-90 9 9)"></circle>
@@ -2514,16 +2682,16 @@
           <span class="val" id="tb-c-val">--</span>
         </button>
         <span class="div" id="d-2"></span>
-        <button type="button" class="unit" id="u-speed" title="生成速度">
+        <button type="button" class="tone-btn tone-focus unit" id="u-speed" title="生成速度">
           <span class="bolt" aria-hidden="true">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 10-12h-7l0-8z"/></svg>
           </span>
           <span class="val" id="tb-tps">-- tok/s</span>
         </button>
-        <button type="button" class="unit" id="u-cost" title="今日消费">
+        <button type="button" class="tone-btn tone-focus unit" id="u-cost" title="今日消费">
           <span class="val" id="tb-cost">$0.00</span>
         </button>
-        <button type="button" class="unit icon-btn" id="u-console" title="打开控制台">
+        <button type="button" class="tone-btn tone-focus unit icon-btn" id="u-console" title="打开控制台">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M6.5 3.5H3.5v9h9V9.5"></path>
             <path d="M9.5 2.5h4v4"></path>
@@ -2760,7 +2928,7 @@
         ch.innerHTML = '';
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'cap';
+        btn.className = 'tone-app tone-btn tone-focus cap';
         btn.id = 'cap';
         btn.innerHTML = `
           <svg class="cap-ring" viewBox="0 0 18 18" aria-hidden="true">
@@ -2801,7 +2969,7 @@
             cur.compacted ? '已压缩' : '',
             `${pctVal.toFixed(1)}% · ${fmtTok(cur.used)} / ${fmtTok(cur.max)}`,
             tier.cls === 'orange' ? 'warn' : tier.cls,
-            `${tps > 0 ? `⚡ ${tps.toFixed(1)} tok/s · ` : ''}${cur.lastTtftMs ? `TTFT ${fmtMs(cur.lastTtftMs)} · ` : ''}缓存 ${Math.round(cur.cacheHitRate ?? latestData.cacheHitRate ?? 0)}%`
+            `${tps > 0 ? `${tps.toFixed(1)} t/s · ` : ''}${cur.lastTtftMs ? `TTFT ${fmtMs(cur.lastTtftMs)} · ` : ''}缓存 ${Math.round(cur.cacheHitRate ?? latestData.cacheHitRate ?? 0)}%`
           );
         });
         btn.addEventListener('mouseleave', () => {
@@ -2869,7 +3037,7 @@
       qValEl.className = 'val' + (qTier.cls === 'warn' || qTier.cls === 'danger' ? ' ' + qTier.cls : '');
       qAlert.classList.toggle('on', q.exhausting);
     } else {
-      setRingStroke(s.getElementById('tb-q-ring'), 0, 'var(--agy-muted)');
+      setRingStroke(s.getElementById('tb-q-ring'), 0, 'var(--tone-ink-muted)');
       qLblEl.textContent = '配额';
       qValEl.textContent = '--';
       qValEl.className = 'val';
@@ -2889,7 +3057,7 @@
       cValEl.textContent = `${Math.round(cPct)}%`;
       cValEl.className = 'val' + (cTier.cls === 'orange' ? ' warn' : cTier.cls ? ' ' + cTier.cls : '');
     } else {
-      setRingStroke(s.getElementById('tb-c-ring'), 0, 'var(--agy-muted)');
+      setRingStroke(s.getElementById('tb-c-ring'), 0, 'var(--tone-ink-muted)');
       cValEl.textContent = '空闲';
       cValEl.className = 'val';
     }

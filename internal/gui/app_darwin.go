@@ -153,16 +153,18 @@ func Run(opts Options) error {
 	}
 	h.app.Menu.Set(appMenu)
 
-	// Standalone Main Dashboard Window (MacTitleBarHiddenInset + Tone UI Shell)
+	// Standalone Main Dashboard Window (MacTitleBarHiddenInset + Tone UI Radix Sand canvas)
 	h.mainWin = h.app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:      "main",
-		Title:     "AgyMate",
-		Width:     mainDefWidth,
-		Height:    mainDefHeight,
-		MinWidth:  880,
-		MinHeight: 600,
-		Hidden:    opts.StartTray,
-		URL:       "/?desktop=1",
+		Name:             "main",
+		Title:            "AgyMate",
+		Width:            mainDefWidth,
+		Height:           mainDefHeight,
+		MinWidth:         880,
+		MinHeight:        600,
+		Hidden:           opts.StartTray,
+		URL:              "/?desktop=1",
+		BackgroundType:   application.BackgroundTypeSolid,
+		BackgroundColour: toneWindowBackgroundRGBA(detectInitialMacOSDarkMode()),
 		Mac: application.MacWindow{
 			TitleBar:                     application.MacTitleBarHiddenInset,
 			InvisibleTitleBarHeight:      44,
@@ -195,7 +197,7 @@ func Run(opts Options) error {
 		BackgroundType:  application.BackgroundTypeTranslucent,
 		Mac: application.MacWindow{
 			Backdrop:     application.MacBackdropTranslucent,
-			CornerRadius: 12,
+			CornerRadius: tonePanelCornerRadius,
 			CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces |
 				application.MacWindowCollectionBehaviorFullScreenAuxiliary,
 			WindowClass:      application.MacWindowClassPanel,
@@ -230,6 +232,18 @@ func Run(opts Options) error {
 	})
 	h.trayMenu.Add("快速状态面板").OnClick(func(*application.Context) {
 		h.togglePanel()
+	})
+	h.trayMenu.Add("子代理中枢 (Dock)").OnClick(func(*application.Context) {
+		h.hidePanel()
+		h.showMain("dock")
+	})
+	h.trayMenu.Add("云算力工作台 (Colab)").OnClick(func(*application.Context) {
+		h.hidePanel()
+		h.showMain("colab")
+	})
+	h.trayMenu.Add("Ultra 权益宝库 (Perks)").OnClick(func(*application.Context) {
+		h.hidePanel()
+		h.showMain("perks")
 	})
 	h.trayMenu.Add("新建隔离实例").OnClick(func(*application.Context) {
 		h.hidePanel()
@@ -280,7 +294,14 @@ func Run(opts Options) error {
 	})
 
 	h.app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		h.syncMainWindowBackground(h.app.Env.IsDarkMode())
 		h.readyMu.Do(func() { close(h.ready) })
+	})
+	h.app.Event.OnApplicationEvent(events.Common.ThemeChanged, func(e *application.ApplicationEvent) {
+		h.syncMainWindowBackground(e.Context().IsDarkMode())
+	})
+	h.app.Event.OnApplicationEvent(events.Mac.ApplicationDidChangeEffectiveAppearance, func(*application.ApplicationEvent) {
+		h.syncMainWindowBackground(h.app.Env.IsDarkMode())
 	})
 
 	h.wg.Add(1)
@@ -294,6 +315,28 @@ func Run(opts Options) error {
 	cancel()
 	h.wg.Wait()
 	return runErr
+}
+
+func toneWindowBackgroundRGBA(dark bool) application.RGBA {
+	r, g, b := toneWindowBackgroundRGB(dark)
+	return application.NewRGB(r, g, b)
+}
+
+func detectInitialMacOSDarkMode() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "defaults", "read", "-g", "AppleInterfaceStyle").Output()
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(string(out)), "dark")
+}
+
+func (h *desktopHost) syncMainWindowBackground(dark bool) {
+	if h == nil || h.mainWin == nil || h.quitting.Load() {
+		return
+	}
+	h.mainWin.SetBackgroundColour(toneWindowBackgroundRGBA(dark))
 }
 
 func (h *desktopHost) showMain(view string) {

@@ -166,6 +166,17 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	if strings.Contains(next.Webhook.Secret, "...") {
 		next.Webhook.Secret = cur.Webhook.Secret
 	}
+	if upd.Dock == nil {
+		next.Dock = cur.Dock
+	} else {
+		next.Dock.StateDir = strings.TrimSpace(next.Dock.StateDir)
+		if next.Dock.MaxIdlePerMount < 1 {
+			next.Dock.MaxIdlePerMount = 3
+		}
+		if next.Dock.DefaultTimeoutMin <= 0 {
+			next.Dock.DefaultTimeoutMin = 15
+		}
+	}
 	if err := config.Save(next); err != nil {
 		s.cfgMu.Unlock()
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -173,7 +184,11 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	s.cfg = next
 	s.cfgMu.Unlock()
+	if s.dockMgr != nil {
+		s.dockMgr.Configure(next.Dock.Enabled, dockEngineConfigFromApp(next, s.handleDockEvent))
+	}
 	s.broadcast("overview")
+	s.broadcast("dock")
 
 	cdpWasEnabled := cur.CDP.Enabled
 	go func() {

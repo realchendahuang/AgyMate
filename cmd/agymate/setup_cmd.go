@@ -316,6 +316,32 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 		cfg.Colab.Enabled = b
 	case "colab.clipath":
 		cfg.Colab.CLIPath = val
+	case "dock.enabled":
+		b, err := parseBool(val)
+		if err != nil {
+			return err
+		}
+		cfg.Dock.Enabled = b
+	case "dock.statedir":
+		cfg.Dock.StateDir = val
+	case "dock.maxidlepermount":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 1 {
+			return fmt.Errorf("dock.maxIdlePerMount 必须为 >= 1 的整数")
+		}
+		cfg.Dock.MaxIdlePerMount = n
+	case "dock.defaulttimeoutmin":
+		f, err := strconv.ParseFloat(val, 64)
+		if err != nil || f <= 0 {
+			return fmt.Errorf("dock.defaultTimeoutMin 必须大于 0")
+		}
+		cfg.Dock.DefaultTimeoutMin = f
+	case "dock.autorestart":
+		b, err := parseBool(val)
+		if err != nil {
+			return err
+		}
+		cfg.Dock.AutoRestart = b
 	case "paths.mainapppath":
 		cfg.Paths.MainAppPath = val
 	case "paths.ideapppath":

@@ -89,6 +89,10 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		}
 		checks = append(checks, cLinks)
 		checks = append(checks, buildProfileDevSyncCheck(profiles))
+		// Cross-platform builds have no bundle version reader; this check is a no-op there.
+		if vc, ok := buildProfileVersionCheck(profiles, instances.CurrentAppVersion(cfg)); ok {
+			checks = append(checks, vc)
+		}
 
 		cAuth := CheckResult{
 			ID:    "profile_oauth",

@@ -4,3 +4,8 @@
 .DS_Store
 *.log
 mcpapp-ui/node_modules/
+
+# Agent orchestration memory & session transcripts (local only)
+orbital/
+# Tone UI alignment cache
+.tone/

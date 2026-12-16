@@ -9,6 +9,10 @@
     telemetry: null,
     heatmap: null,
     sessions: null,
+    dock: null,
+    colabWB: null,
+    colabInspect: null,
+    perks: null,
     doctor: null,
     cache: null,
     config: null,
@@ -30,6 +34,9 @@
     cfgPriceCur: 'USD',
     cpLinks: 'minimal',
     cpInherit: 'host',
+    toneAccent: 'obsidian',
+    toneDensity: 'default',
+    toneMotion: 'normal',
     defaultChartMeta: '',
     syncMeta: '',
   };
@@ -108,6 +115,65 @@
         { value: 'auto', label: '跟随系统' },
         { value: 'zh', label: '简体中文' },
         { value: 'en', label: 'English' },
+      ],
+    },
+    'cfg-tone-accent': {
+      get: () => state.toneAccent || 'obsidian',
+      set: (v) => {
+        state.toneAccent = v || 'obsidian';
+        const root = document.documentElement;
+        if (state.toneAccent === 'obsidian') {
+          delete root.dataset.toneAccent;
+          safeStorageRemove('agymate-tone-accent');
+        } else {
+          root.dataset.toneAccent = state.toneAccent;
+          safeStorageSet('agymate-tone-accent', state.toneAccent);
+        }
+      },
+      options: [
+        { value: 'obsidian', label: '纯墨单色' },
+        { value: 'terracotta', label: '陶土红' },
+        { value: 'cobalt', label: '钴蓝' },
+        { value: 'forest', label: '森林绿' },
+        { value: 'indigo', label: '靛蓝' },
+        { value: 'crimson', label: '绯红' },
+      ],
+    },
+    'cfg-tone-density': {
+      get: () => state.toneDensity || 'default',
+      set: (v) => {
+        state.toneDensity = v || 'default';
+        const root = document.documentElement;
+        if (state.toneDensity === 'default') {
+          delete root.dataset.toneDensity;
+          safeStorageRemove('agymate-tone-density');
+        } else {
+          root.dataset.toneDensity = state.toneDensity;
+          safeStorageSet('agymate-tone-density', state.toneDensity);
+        }
+      },
+      options: [
+        { value: 'compact', label: '紧凑' },
+        { value: 'default', label: '标准' },
+        { value: 'spacious', label: '宽松' },
+      ],
+    },
+    'cfg-tone-motion': {
+      get: () => state.toneMotion || 'normal',
+      set: (v) => {
+        state.toneMotion = v || 'normal';
+        const root = document.documentElement;
+        if (state.toneMotion === 'instant') {
+          root.dataset.toneMotion = 'instant';
+          safeStorageSet('agymate-tone-motion', 'instant');
+        } else {
+          delete root.dataset.toneMotion;
+          safeStorageRemove('agymate-tone-motion');
+        }
+      },
+      options: [
+        { value: 'normal', label: '标准' },
+        { value: 'instant', label: '极速 (0ms)' },
       ],
     },
     'cfg-cdp-pos': {
@@ -490,7 +556,7 @@
 
   function renderEmptyState(title, hint = '', actionHtml = '') {
     return `
-      <div class="empty-state">
+      <div class="empty-state tone-empty-state">
         <div class="empty-title"${hint ? ` data-tip="${esc(hint)}"` : ''}>${esc(title)}</div>
         ${actionHtml ? `<div class="empty-act">${actionHtml}</div>` : ''}
       </div>`;
@@ -587,7 +653,7 @@
     const toneCls = (kind === 'ok' || kind === 'err' || kind === 'warn') ? kind : '';
     const iconHtml = TOAST_ICONS[kind] ? `<span class="st-ico">${TOAST_ICONS[kind]}</span>` : '';
     el.innerHTML = `${iconHtml}<span>${esc(msg)}</span>`;
-    el.className = 'status lift tone-chrome-glass-elevated' + (toneCls ? ' ' + toneCls : '');
+    el.className = 'status lift tone-glass-floating' + (toneCls ? ' ' + toneCls : '');
     el.hidden = false;
     clearTimeout(statusTimer);
     if (kind === 'busy' && ttlMs <= 0) return;
@@ -738,6 +804,21 @@
     }
 
     const themeBtn = $('btn-theme');
+    const savedAccent = safeStorageGet('agymate-tone-accent');
+    if (savedAccent && /^(terracotta|cobalt|forest|indigo|crimson)$/.test(savedAccent)) {
+      state.toneAccent = savedAccent;
+      document.documentElement.dataset.toneAccent = savedAccent;
+    }
+    const savedDensity = safeStorageGet('agymate-tone-density');
+    if (savedDensity === 'compact' || savedDensity === 'default' || savedDensity === 'spacious') {
+      state.toneDensity = savedDensity;
+      if (savedDensity !== 'default') document.documentElement.dataset.toneDensity = savedDensity;
+    }
+    const savedMotion = safeStorageGet('agymate-tone-motion');
+    if (savedMotion === 'instant') {
+      state.toneMotion = 'instant';
+      document.documentElement.dataset.toneMotion = 'instant';
+    }
     if (themeBtn) {
       themeBtn.addEventListener('click', () => {
         const root = document.documentElement;
@@ -876,14 +957,21 @@
   function setBtnBusy(btn, busy, busyLabel = '处理中…') {
     if (!btn) return;
     if (busy) {
-      if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+      if (!btn.dataset.origHtml) {
+        btn.dataset.origHtml = btn.innerHTML;
+        btn.dataset.origMinW = btn.style.minWidth || '';
+        const w = btn.offsetWidth;
+        if (w > 0) btn.style.minWidth = `${w}px`;
+      }
       btn.disabled = true;
       btn.innerHTML = `<span class="btn-spin" aria-hidden="true"></span><span>${esc(busyLabel)}</span>`;
     } else {
       btn.disabled = false;
       if (btn.dataset.origHtml) {
         btn.innerHTML = btn.dataset.origHtml;
+        btn.style.minWidth = btn.dataset.origMinW || '';
         delete btn.dataset.origHtml;
+        delete btn.dataset.origMinW;
       }
     }
   }
@@ -1303,12 +1391,15 @@
     overview: '总览',
     telemetry: '账单',
     sessions: '会话',
+    dock: '子代理',
+    colab: '算力',
+    perks: '权益',
     doctor: '体检',
     storage: '缓存',
     settings: '设置',
   };
 
-  const VALID_VIEWS = new Set(['overview', 'telemetry', 'sessions', 'doctor', 'storage', 'settings']);
+  const VALID_VIEWS = new Set(['overview', 'telemetry', 'sessions', 'dock', 'colab', 'perks', 'doctor', 'storage', 'settings']);
 
   function parseHashRoute() {
     const raw = String(location.hash || '').replace(/^#\/?/, '').trim();
@@ -1359,6 +1450,9 @@
     requestAnimationFrame(() => syncAllSegs(true));
     if (view === 'telemetry') loadTelemetry();
     if (view === 'sessions') loadSessions();
+    if (view === 'dock') loadDock(false);
+    if (view === 'colab') loadColabWorkbench(false);
+    if (view === 'perks') loadPerks(false);
     if (view === 'doctor') loadDoctor();
     if (view === 'storage') loadCache();
     if (view === 'settings') loadConfig();
@@ -1471,6 +1565,8 @@
     `;
 
     renderColabRadar(ov.colab);
+    renderDockRadar(ov.dock, accounts);
+    renderVersionSyncBanner(ov);
 
     const slotKindText = (inst) => {
       if (!inst) return '';
@@ -1496,11 +1592,18 @@
           ? `<button type="button" class="text soft-blue" data-act="launch" data-id="${esc(inst.id)}">启动</button>`
           : '';
       }
+      const syncBtn = inst.versionStale
+        ? `<button type="button" class="text soft-blue" data-act="heal" data-id="${esc(inst.id)}" data-tip="清理旧版本 Chromium 缓存、修复软链并记录客户端 ${esc(inst.appVersion || '')}">同步更新</button>`
+        : '';
+      const restartUpdateBtn = inst.runtimeStale
+        ? `<button type="button" class="text soft-blue" data-act="restart-update" data-id="${esc(inst.id)}" data-tip="优雅重启该窗口以加载 Antigravity ${esc(inst.appVersion || '')}，并清理旧版本缓存">重启更新</button>`
+        : '';
       return inst.running
-        ? `<button type="button" class="text ghost" data-act="focus" data-id="${esc(inst.id)}">聚焦</button>${enableHudBtn}
+        ? `<button type="button" class="text ghost" data-act="focus" data-id="${esc(inst.id)}">聚焦</button>${enableHudBtn}${restartUpdateBtn}
            <button type="button" class="text ghost" data-act="heal" data-id="${esc(inst.id)}">自愈</button>
            <button type="button" class="text danger" data-act="stop" data-id="${esc(inst.id)}">停止</button>`
         : `<button type="button" class="text soft-blue" data-act="launch" data-id="${esc(inst.id)}">启动</button>
+           ${syncBtn}
            <button type="button" class="text ghost" data-act="heal" data-id="${esc(inst.id)}">自愈</button>
            <button type="button" class="text danger" data-act="delete" data-id="${esc(inst.id)}">删除</button>`;
     };
@@ -1530,13 +1633,20 @@
       const mismatchSlot = slots.find((s) => s.accountMismatch);
       const keychainSlot = slots.find((s) => s.hostKeychainLinked);
       const noCdpSlot = slots.find((s) => s.running && !s.cdpPort);
+      const restartSlot = slots.find((s) => s.runtimeStale);
+      const staleSlot = slots.find((s) => s.versionStale);
+      const versionSlot = restartSlot || staleSlot;
       const isoWarnBadge = mismatchSlot
         ? `<span class="badge pill err" data-tip="${esc(`账号串号：当前读到 ${mismatchSlot.accountMismatch}（期望 ${mismatchSlot.sandboxAccount || acct.displayName}），请勿在该窗口内退出登录，先执行安全修复并重启实例`)}"><i class="b-dot"></i>账号串号</span>`
         : keychainSlot
           ? `<span class="badge pill warn" data-tip="${esc('沙盒仍软链宿主钥匙串，Antigravity >= 2.36 启动后会串号，请点击自愈或安全修复')}">共享钥匙串</span>`
-          : noCdpSlot
-            ? `<span class="badge pill warn" data-tip="${esc('该窗口未开启 CDP 调试口，点击「开启浮窗」即可优雅重启并启用悬浮窗与汉化')}">无浮窗</span>`
-            : '';
+          : restartSlot
+            ? `<span class="badge pill warn" data-tip="${esc(`客户端已更新到 ${restartSlot.appVersion}，窗口仍运行旧版本内核（${restartSlot.runtimeVersion || restartSlot.recordedAppVersion || '旧版'}），点击「重启更新」加载新版本`)}">待重启</span>`
+            : staleSlot
+              ? `<span class="badge pill warn" data-tip="${esc(`实例记录版本 ${staleSlot.recordedAppVersion || '未记录'}，当前客户端 ${staleSlot.appVersion}，点击「同步更新」清理旧版本缓存`)}">待同步</span>`
+              : noCdpSlot
+                ? `<span class="badge pill warn" data-tip="${esc('该窗口未开启 CDP 调试口，点击「开启浮窗」即可优雅重启并启用悬浮窗与汉化')}">无浮窗</span>`
+                : '';
       const stateLabel = !isOnline
         ? '<span class="badge pill">离线</span>'
         : isWait
@@ -1550,7 +1660,12 @@
       let subText = '';
       if (slots.length === 1) {
         const s0 = slots[0];
-        const metaVer = [s0.hub?.lsVersion ? `内核 ${s0.hub.lsVersion}` : '', s0.cdpPort ? `端口 ${s0.cdpPort}` : ''].filter(Boolean).join(' · ');
+        const versionMeta = s0.versionStale
+          ? `${s0.recordedAppVersion || '未记录'} → ${s0.appVersion}（待同步）`
+          : s0.runtimeStale
+            ? `${s0.runtimeVersion || s0.recordedAppVersion || '旧版'} → ${s0.appVersion}（待重启）`
+            : '';
+        const metaVer = [s0.hub?.lsVersion ? `内核 ${s0.hub.lsVersion}` : '', versionMeta, s0.cdpPort ? `端口 ${s0.cdpPort}` : ''].filter(Boolean).join(' · ');
         subText = [s0.label || s0.id, metaVer, slotKindText(s0)].filter(Boolean).join(' · ');
       } else {
         subText = `${slots.length} 个实例 · ${acct.onlineCount || 0} 在线`;
@@ -1618,6 +1733,8 @@
                 s.accountMismatch ? `串号：当前读到 ${s.accountMismatch}（请勿在该窗口内登出，先执行安全修复并重启）` : '',
                 s.hostKeychainLinked ? '仍软链宿主钥匙串（请执行自愈或安全修复）' : '',
                 s.hub?.lsVersion ? `内核 ${s.hub.lsVersion}` : '',
+                s.versionStale ? `客户端 ${s.recordedAppVersion || '未记录'} → ${s.appVersion}（待同步）` : '',
+                s.runtimeStale ? `内核 ${s.runtimeVersion || s.recordedAppVersion || '旧版'} → ${s.appVersion}（待重启）` : '',
                 s.cdpPort ? `端口 ${s.cdpPort}` : (s.running ? '未开 CDP（点击「开启浮窗」重启启用）' : ''),
                 slotKindText(s),
               ].filter(Boolean).join(' · ');
@@ -1625,9 +1742,13 @@
                 ? '<span class="badge pill err">账号串号</span>'
                 : s.hostKeychainLinked
                   ? '<span class="badge pill warn">共享钥匙串</span>'
-                  : (s.running && !s.cdpPort)
-                    ? '<span class="badge pill warn">无浮窗</span>'
-                    : '';
+                  : s.runtimeStale
+                    ? '<span class="badge pill warn">待重启</span>'
+                    : s.versionStale
+                      ? '<span class="badge pill warn">待同步</span>'
+                      : (s.running && !s.cdpPort)
+                        ? '<span class="badge pill warn">无浮窗</span>'
+                        : '';
               return `
                 <div class="acct-slot">
                   <span class="acct-slot-main"${sMeta ? ` data-tip="${esc(sMeta)}"` : ''}>
@@ -1663,12 +1784,71 @@
           ${slotsHTML}
           ${footHTML}
         </article>`;
-    }).join('') : `<div class="list" style="grid-column:1/-1">${renderEmptyState(
+    }).join('') : `<div class="list grid-span-full">${renderEmptyState(
       '暂无账号',
       '启动 Antigravity 或新建隔离实例',
       '<button type="button" class="text primary" data-open-create="1">+ 新建实例</button>',
     )}</div>`;
     syncActiveTipAfterRender();
+  }
+
+  // 客户端自动更新后的实例收敛横幅：提示版本变更、已自动同步的实例、以及一键恢复更新前窗口。
+  function renderVersionSyncBanner(ov) {
+    const el = $('version-sync-banner');
+    if (!el) return;
+    const vu = ov && ov.versionUpdate;
+    const pending = Array.isArray(ov && ov.pendingRestart) ? ov.pendingRestart : [];
+    const stale = ((ov && ov.instances) || [])
+      .filter((it) => it.kind === 'profile' && it.versionStale)
+      .map((it) => it.id);
+    if (!vu && !pending.length && !stale.length) {
+      el.hidden = true;
+      el.innerHTML = '';
+      return;
+    }
+
+    const appLabel = ov && ov.appVersion ? `Antigravity ${ov.appVersion}` : 'Antigravity';
+    const parts = [];
+    if (vu) {
+      const arrow = vu.from ? `（${esc(vu.from)} → ${esc(vu.to || (ov && ov.appVersion) || '')}）` : '';
+      parts.push(`<strong>${esc(appLabel)} 已更新</strong>${arrow}`);
+      if (vu.autoSynced) {
+        parts.push(`已自动同步 ${vu.autoSynced} 个已停止实例`);
+      } else if (vu.autoSyncPending) {
+        parts.push('正在自动同步已停止实例…');
+      }
+      if (vu.autoSyncFailed) {
+        parts.push(`<span class="warn-text">${vu.autoSyncFailed} 个实例同步失败</span>`);
+      }
+    } else {
+      parts.push(`<strong>${esc(appLabel)}</strong>`);
+    }
+    if (stale.length) {
+      parts.push(`${stale.length} 个实例待同步`);
+    }
+    if (pending.length) {
+      parts.push(`<span class="warn-text">${pending.length} 个窗口仍在运行旧版本，需重启加载新版本</span>`);
+    }
+
+    const resume = Array.isArray(vu && vu.resumeCandidates) ? vu.resumeCandidates : [];
+    const actions = [
+      stale.length
+        ? `<button type="button" class="text soft-blue" data-version-act="sync">一键同步 (${stale.length})</button>`
+        : '',
+      pending.length
+        ? `<button type="button" class="text soft-blue" data-version-act="sync-restart">同步并重启 (${pending.length})</button>`
+        : '',
+      resume.length
+        ? `<button type="button" class="text primary" data-version-act="resume">恢复更新前窗口 (${resume.length})</button>`
+        : '',
+      '<button type="button" class="text ghost" data-version-act="ack">知道了</button>',
+    ].filter(Boolean).join('');
+
+    el.className = `forensics-banner${pending.length ? ' tone-watch' : ''}`;
+    el.innerHTML = `
+      <div class="forensics-banner-main">${parts.join('<span aria-hidden="true">·</span>')}</div>
+      <div class="acts">${actions}</div>`;
+    el.hidden = false;
   }
 
   function renderColabRadar(colab) {
@@ -1728,7 +1908,7 @@
         ? `<div class="colab-sess">${sessions.map((s) => `
             <div class="colab-sess-item">
               <span><b>${s.orphan ? '孤儿实例' : esc(s.name || '节点')}</b> <span class="badge ${s.orphan ? 'err' : 'warn'}">${esc(s.accelerator || 'GPU')}</span></span>
-              <span class="mono" style="color:var(--muted)">${esc(s.endpoint)}</span>
+              <span class="mono muted-text">${esc(s.endpoint)}</span>
             </div>`).join('')}</div>`
         : '';
 
@@ -1761,11 +1941,11 @@
             </div>
             <div class="colab-col"${rateTip ? ` data-tip="${esc(rateTip)}"` : ''}>
               <span class="k">速率</span>
-              <span class="v" style="${burning ? 'color:var(--amber)' : ''}">${ca.ok ? `${rate.toFixed(2)}/h` : '--'}</span>
+              <span class="v${burning ? ' warn-text' : ''}">${ca.ok ? `${rate.toFixed(2)}/h` : '--'}</span>
             </div>
             <div class="colab-col">
               <span class="k">算力</span>
-              <div class="colab-chips">${gpuPills || tpuPills || '<span class="mono" style="color:var(--muted)">--</span>'}</div>
+              <div class="colab-chips">${gpuPills || tpuPills || '<span class="mono muted-text">--</span>'}</div>
             </div>
           </div>
           ${sessHTML}
@@ -1789,6 +1969,7 @@
             ${poolMetaHtml}
           </div>
           <div class="acts colab-head-tools">
+            <button type="button" class="text ghost" data-colab-act="workbench">工作台</button>
             <button type="button" class="text ghost" data-colab-act="refresh">巡检</button>
             <button type="button" class="text" data-colab-act="bind-menu" id="btn-colab-bind">+ 绑定</button>
             ${(poolBurning || poolOrphan) ? `<button type="button" class="text danger-outline" data-colab-act="nuke" data-email="" data-active="${colab.assignmentsCount || 0}" data-orphan="${colab.orphanCount || 0}">清场</button>` : ''}
@@ -1856,7 +2037,6 @@
         <strong>${esc(lead)}</strong>
         ${meta ? `<span>${esc(meta)}</span>` : ''}
       </div>
-      <span style="font-size:12px;color:var(--tone-ink-muted)">点击任意调用或会话查看详情</span>
     `;
     el.hidden = false;
   }
@@ -2002,9 +2182,9 @@
         <td class="num">${fmtTokens(rc.cacheTokens)}</td>
         <td class="num">${fmtTokens(rc.outputTokens)}</td>
         <td class="num mono">${rc.tps > 0 ? `${rc.tps.toFixed(1)}` : '--'}${rc.ttftMs > 0 ? ` · ${fmtMsShort(rc.ttftMs)}` : ''}</td>
-        <td class="num" style="color:var(--green);font-weight:500">${fmtMoney(rc.usd)}</td>
+        <td class="num td-cost">${fmtMoney(rc.usd)}</td>
       </tr>
-    `).join('') : '<tr><td colspan="9" style="padding:26px 12px;color:var(--muted);text-align:center">暂无调用记录</td></tr>';
+    `).join('') : '<tr><td colspan="9" class="td-empty">暂无调用记录</td></tr>';
     syncActiveTipAfterRender();
   }
 
@@ -2047,11 +2227,11 @@
 
     const availW = Math.max(320, (host.clientWidth || 640));
     const maxTok = Math.max(1, ...trend.map((b) => (b.inputTokens || 0) + (b.cacheTokens || 0) + (b.outputTokens || 0)));
-    const H = 186;
-    const padL = 62;
+    const H = 192;
+    const padL = 68;
     const padR = 12;
-    const padB = 24;
-    const padT = 10;
+    const padB = 26;
+    const padT = 12;
     const chartH = H - padB - padT;
     const plotW = Math.max(220, availW - padL - padR);
     const n = trend.length;
@@ -2068,7 +2248,7 @@
     ];
     const gridHtml = gridYs.map((g, idx) => `
       <line x1="${padL}" y1="${g.y.toFixed(1)}" x2="${W - padR}" y2="${g.y.toFixed(1)}" stroke="${idx === 2 ? 'var(--tone-border)' : 'var(--tone-border-subtle)'}" stroke-width="1"></line>
-      <text x="${padL - 8}" y="${(g.y + 3.5).toFixed(1)}" text-anchor="end" font-size="10.5" font-family="var(--tone-font-sans)" fill="var(--tone-ink-faint)" style="font-variant-numeric:tabular-nums">${esc(g.lbl)}</text>
+      <text x="${padL - 8}" y="${(g.y + 4).toFixed(1)}" text-anchor="end" font-size="12" font-family="var(--tone-font-sans)" fill="var(--tone-ink-faint)" style="font-variant-numeric:tabular-nums">${esc(g.lbl)}</text>
     `).join('');
 
     const clipDefs = [];
@@ -2107,7 +2287,7 @@
             <rect x="${x.toFixed(1)}" y="${yIn.toFixed(1)}" width="${barW}" height="${sIn.toFixed(1)}" fill="var(--c2)"></rect>
             <rect x="${x.toFixed(1)}" y="${yOut.toFixed(1)}" width="${barW}" height="${sOut.toFixed(1)}" fill="var(--c4)"></rect>
           </g>` : ''}
-          ${showLbl ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10.5" font-family="var(--tone-font-sans)" fill="var(--tone-ink-faint)" style="font-variant-numeric:tabular-nums">${esc(b.label)}</text>` : ''}
+          ${showLbl ? `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="12" font-family="var(--tone-font-sans)" fill="var(--tone-ink-faint)" style="font-variant-numeric:tabular-nums">${esc(b.label)}</text>` : ''}
         </g>`;
     }).join('');
 
@@ -2125,9 +2305,9 @@
           <span>${esc(b.label)}（${b.calls || 0} 次调用）</span>
           <em>${fmtMoney(b.totalUsd)}</em>
         </div>
-        <div class="chart-pop-row"><span><i style="background:var(--c3)"></i>缓存命中</span><b>${fmtTokens(b.cacheTokens)}</b></div>
-        <div class="chart-pop-row"><span><i style="background:var(--c2)"></i>输入</span><b>${fmtTokens(b.inputTokens)}</b></div>
-        <div class="chart-pop-row"><span><i style="background:var(--c4)"></i>输出</span><b>${fmtTokens(b.outputTokens)}</b></div>
+        <div class="chart-pop-row"><span><i class="chart-swatch-cache"></i>缓存命中</span><b>${fmtTokens(b.cacheTokens)}</b></div>
+        <div class="chart-pop-row"><span><i class="chart-swatch-in"></i>输入</span><b>${fmtTokens(b.inputTokens)}</b></div>
+        <div class="chart-pop-row"><span><i class="chart-swatch-out"></i>输出</span><b>${fmtTokens(b.outputTokens)}</b></div>
       `;
       pop.hidden = false;
       const stageW = host.parentElement ? host.parentElement.clientWidth : availW;
@@ -2248,7 +2428,7 @@
             ${pct >= 80 ? '<span class="badge warn">建议压缩</span>' : `<span>${esc(c.model || '默认模型')}</span>`}
           </div>
         </div>`;
-    }).join('') : `<div class="list" style="grid-column:1/-1">${renderEmptyState('暂无活跃上下文')}</div>`;
+    }).join('') : `<div class="list grid-span-full">${renderEmptyState('暂无活跃上下文')}</div>`;
 
     const hits = data.hits || [];
     const hasQuery = $('session-search-input').value.trim().length > 0;
@@ -2322,7 +2502,7 @@
         <td>${t.zhInjected ? '<span class="badge pill ok">已加载</span>' : zhEnabled ? '<span class="badge pill warn">待注入</span>' : '<span class="badge pill">未开启</span>'}</td>
         <td>${t.hudActive ? '<span class="badge pill ok">已就绪</span>' : '<span class="badge pill">未挂载</span>'}</td>
         <td class="num">
-          <button type="button" class="text ${t.lastError ? 'danger' : 'ghost'}" data-cdp-idx="${idx}" style="height:24px;padding:0 8px;font-size:12px">
+          <button type="button" class="text cdp-act-btn ${t.lastError ? 'danger' : 'ghost'}" data-cdp-idx="${idx}">
             ${t.lastError ? '异常' : '详情'}
           </button>
         </td>
@@ -2335,7 +2515,7 @@
       return `
       <tr>
         <td class="mono">${esc(inst.id)}</td>
-        <td class="mono" style="color:var(--muted)">—</td>
+        <td class="mono muted-text">—</td>
         <td class="clip" data-tip="${esc(hint)}">${esc(inst.label || inst.id)}</td>
         <td><span class="badge pill warn" data-tip="${esc(hint)}">未开 CDP</span></td>
         <td><span class="badge pill warn" data-tip="${esc(hint)}">未开 CDP</span></td>
@@ -2346,7 +2526,7 @@
     const allCdpRows = targetRows.concat(missingRows);
     $('cdp-table-body').innerHTML = allCdpRows.length
       ? allCdpRows.join('')
-      : '<tr><td colspan="6" style="padding:26px 12px;color:var(--muted);text-align:center">暂无 CDP 注入窗口</td></tr>';
+      : '<tr><td colspan="6" class="td-empty">暂无 CDP 注入窗口</td></tr>';
     syncActiveTipAfterRender();
   }
 
@@ -2377,7 +2557,7 @@
     if (!sum) return;
     $('cache-kpis').innerHTML = `
       <div class="kpi"><div class="kpi-head"><span class="kpi-label">总占用</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="8" cy="4" rx="5.25" ry="2"/><path d="M2.75 4v8c0 1.1 2.35 2 5.25 2s5.25-.9 5.25-2V4"/><path d="M2.75 8c0 1.1 2.35 2 5.25 2s5.25-.9 5.25-2"/></svg></div><div class="kpi-val"><b>${fmtBytes(sum.totalBytes)}</b></div></div>
-      <div class="kpi"><div class="kpi-head"><span class="kpi-label">可释放</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.75 4.5h10.5M6 4.5V3a.75.75 0 0 1 .75-.75h2.5A.75.75 0 0 1 10 3v1.5M4.25 4.5l.6 8.1a1.25 1.25 0 0 0 1.25 1.15h3.8a1.25 1.25 0 0 0 1.25-1.15l.6-8.1"/></svg></div><div class="kpi-val"><b style="color:var(--accent)">${fmtBytes(sum.reclaimableBytes)}</b></div></div>
+      <div class="kpi"><div class="kpi-head"><span class="kpi-label">可释放</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.75 4.5h10.5M6 4.5V3a.75.75 0 0 1 .75-.75h2.5A.75.75 0 0 1 10 3v1.5M4.25 4.5l.6 8.1a1.25 1.25 0 0 0 1.25 1.15h3.8a1.25 1.25 0 0 0 1.25-1.15l.6-8.1"/></svg></div><div class="kpi-val"><b class="accent-text">${fmtBytes(sum.reclaimableBytes)}</b></div></div>
       <div class="kpi"><div class="kpi-head"><span class="kpi-label">保留条数</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.25 13 4.2v3.7c0 3.15-2.1 5.15-5 5.85-2.9-.7-5-2.7-5-5.85V4.2L8 2.25Z"/></svg></div><div class="kpi-val"><b>${sum.keepCount}</b></div></div>
       <div class="kpi"><div class="kpi-head"><span class="kpi-label">已扫描</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5V4a1.5 1.5 0 0 1 1.5-1.5h1.5M10.5 2.5H12A1.5 1.5 0 0 1 13.5 4v1.5M13.5 10.5V12a1.5 1.5 0 0 1-1.5 1.5h-1.5M5.5 13.5H4A1.5 1.5 0 0 1 2.5 12v-1.5M4.5 8h7"/></svg></div><div class="kpi-val"><b>${(sum.items || []).length}</b></div></div>
     `;
@@ -2392,7 +2572,7 @@
         <td class="num"><b>${fmtBytes(it.totalBytes)}</b></td>
         <td>${it.protected ? '<span class="badge pill ok">保留</span>' : '<span class="badge pill warn">可清理</span>'}</td>
       </tr>
-    `).join('') : '<tr><td colspan="6" style="padding:26px 12px;color:var(--muted);text-align:center">暂无缓存记录</td></tr>';
+    `).join('') : '<tr><td colspan="6" class="td-empty">暂无缓存记录</td></tr>';
     syncActiveTipAfterRender();
   }
 
@@ -2440,6 +2620,15 @@
       $('cfg-colab-warnmin').value = cfg.colab?.warnActiveMinutes ?? 30;
       $('cfg-colab-lowccu').value = cfg.colab?.lowBalanceCcu ?? 200;
       $('cfg-colab-cli').value = cfg.colab?.cliPath || '';
+
+      setSwitch('cfg-dock-enabled', !!cfg.dock?.enabled);
+      if ($('cfg-dock-statedir')) $('cfg-dock-statedir').value = cfg.dock?.stateDir || '';
+      if ($('cfg-dock-maxidle')) $('cfg-dock-maxidle').value = cfg.dock?.maxIdlePerMount ?? 3;
+      if ($('cfg-dock-timeout')) $('cfg-dock-timeout').value = cfg.dock?.defaultTimeoutMin ?? 15;
+      setSwitch('cfg-dock-autorestart', cfg.dock?.autoRestart !== false);
+      setSwitch('cfg-dock-ndone', cfg.dock?.notifyOnDone !== false);
+      setSwitch('cfg-dock-nattn', cfg.dock?.notifyOnAttention !== false);
+      setSwitch('cfg-dock-nfail', cfg.dock?.notifyOnFailure !== false);
       syncAllSelectLabels();
       if (notifyLoaded) showStatus('已重新读取当前配置', 'ok');
     } catch (e) {
@@ -2515,7 +2704,996 @@
       if (state.view === 'sessions' && activeKind !== 'cdp') {
         loadSessions();
       }
+      if (state.view === 'dock' && activeKind !== 'cdp') {
+        loadDock(false);
+      }
+      if (state.view === 'colab' && activeKind !== 'cdp') {
+        loadColabWorkbench(false);
+      }
+      if (state.view === 'perks' && activeKind !== 'cdp') {
+        loadPerks(false);
+      }
     }, delay);
+  }
+
+  // ---- 视图 3.5：子代理 (Pure Go GeminiDock) ----
+  function syncDockNavBadge(dockSnap) {
+    const badge = $('badge-dock');
+    if (!badge) return;
+    if (!dockSnap) {
+      badge.hidden = true;
+      return;
+    }
+    const active = (dockSnap.runningTasks || []).length + (dockSnap.queuedTasks || []).length;
+    const attn = (dockSnap.runningTasks || []).filter((t) => t.app_state === 'needs_attention').length;
+    const paused = !!dockSnap.health?.paused;
+    if (paused) {
+      badge.textContent = '!';
+      badge.className = 'opt-badge warn';
+      badge.hidden = false;
+    } else if (attn > 0) {
+      badge.textContent = String(attn);
+      badge.className = 'opt-badge warn';
+      badge.hidden = false;
+    } else if (active > 0) {
+      badge.textContent = String(active);
+      badge.className = 'opt-badge';
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+  }
+
+  function renderDockRadar(dockSnap, accounts) {
+    syncDockNavBadge(dockSnap);
+    const host = $('dock-radar-host');
+    if (!host) return;
+    if (!dockSnap || !dockSnap.platform?.supported) {
+      host.innerHTML = '';
+      return;
+    }
+    const running = (dockSnap.runningTasks || []).length;
+    const queued = (dockSnap.queuedTasks || []).length;
+    const attn = (dockSnap.runningTasks || []).filter((t) => t.app_state === 'needs_attention').length;
+    const paused = !!dockSnap.health?.paused;
+    const idleSlots = Number(dockSnap.pool?.idle || 0);
+    const warnPct = Number(state.config?.quotaWarnPct || 20);
+    let hasLowQuota = false;
+    for (const a of accounts || []) {
+      for (const b of a.buckets || []) {
+        if (!b.disabled && Number(b.remainingPct) <= warnPct) {
+          hasLowQuota = true;
+          break;
+        }
+      }
+      if (hasLowQuota) break;
+    }
+
+    if (!paused && running === 0 && queued === 0 && !(hasLowQuota && idleSlots > 0)) {
+      host.innerHTML = '';
+      return;
+    }
+
+    let cls = '';
+    let pill = `<span class="badge pill ok"><i class="b-dot"></i>空闲 ${idleSlots} 槽</span>`;
+    let msg = `主配额偏低，可将单测/文档/局部修改卸载至 Gemini.app 后台执行`;
+    if (paused) {
+      cls = ' err';
+      pill = `<span class="badge pill err"><i class="b-dot"></i>停工熔断</span>`;
+      msg = `连续同类失败触发保护（${dockSnap.health?.pause?.reason || 'paused'}）`;
+    } else if (attn > 0) {
+      cls = ' warn';
+      pill = `<span class="badge pill warn"><i class="b-dot"></i>等待确认 ${attn}</span>`;
+      msg = `有 ${attn} 个后台任务正等待人工确认，请检查 Gemini.app`;
+    } else if (running > 0 || queued > 0) {
+      pill = `<span class="badge pill ok"><i class="b-dot"></i>运行 ${running}${queued ? ` · 排队 ${queued}` : ''}</span>`;
+      msg = `槽位池空闲 ${idleSlots} / 总计 ${dockSnap.pool?.total || 0}`;
+    }
+
+    host.innerHTML = `
+      <div class="dock-radar-card${cls}">
+        <div class="dock-radar-left">
+          <b>子代理 (GeminiDock)</b>
+          ${pill}
+          <span class="dock-radar-meta">${esc(msg)}</span>
+        </div>
+        <div class="acts">
+          ${paused ? '<button type="button" class="text" id="btn-radar-dock-resume">恢复派发</button>' : ''}
+          <button type="button" class="text ghost" id="btn-radar-dock-open">进入子代理</button>
+        </div>
+      </div>
+    `;
+    $('btn-radar-dock-open')?.addEventListener('click', () => switchView('dock'));
+    $('btn-radar-dock-resume')?.addEventListener('click', async () => {
+      try {
+        await api('/api/dock/resume', { method: 'POST' });
+        showStatus('已解除子代理停工熔断', 'ok');
+        loadOverview(false);
+      } catch (err) {
+        showStatus('恢复失败：' + humanizeError(err), 'err');
+      }
+    });
+  }
+
+  function fmtDockSec(sec) {
+    const s = Math.max(0, Math.floor(Number(sec || 0)));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const r = s % 60;
+    if (h > 0) return `${h}h ${m}m`;
+    if (m > 0) return `${m}m ${r}s`;
+    return `${r}s`;
+  }
+
+  async function loadDock(refresh = false) {
+    const btn = $('btn-dock-check');
+    if (refresh && btn) setBtnBusy(btn, true, '检测中…');
+    try {
+      const snap = await api('/api/dock' + (refresh ? '?refresh=1' : ''));
+      state.dock = snap;
+      renderDock();
+      if (refresh) showStatus('已完成子代理环境检测', 'ok');
+    } catch (err) {
+      showStatus('加载子代理状态失败：' + humanizeError(err), 'err');
+    } finally {
+      if (refresh && btn) setBtnBusy(btn, false);
+    }
+  }
+
+  function renderDock() {
+    const snap = state.dock;
+    if (!snap) return;
+    syncDockNavBadge(snap);
+
+    const plat = snap.platform || {};
+    const pool = snap.pool || { slots: [] };
+    const health = snap.health || {};
+    const running = snap.runningTasks || [];
+    const queued = snap.queuedTasks || [];
+    const recent = snap.recentTasks || [];
+
+    // 顶部告警/引导横幅
+    const banner = $('dock-alert-banner');
+    if (banner) {
+      if (!plat.supported) {
+        banner.hidden = false;
+        banner.innerHTML = `
+          <div class="dock-alert warn">
+            <div class="dock-alert-text">
+              <b>平台暂不支持本地 Gemini.app 驱动</b>
+              <span>${esc(plat.unsupportedMsg || '需要 Apple Silicon macOS 15+')}</span>
+            </div>
+          </div>`;
+      } else if (!plat.appInstalled) {
+        banner.hidden = false;
+        banner.innerHTML = `
+          <div class="dock-alert warn">
+            <div class="dock-alert-text">
+              <b>未检测到 /Applications/Gemini.app</b>
+              <span>请先安装 Google 官方 macOS Gemini 客户端并登录开通任务（Task）模式的账号。</span>
+            </div>
+          </div>`;
+      } else if (health.paused) {
+        banner.hidden = false;
+        banner.innerHTML = `
+          <div class="dock-alert err">
+            <div class="dock-alert-text">
+              <b>连续失败已触发停工熔断（${esc(health.pause?.reason || 'paused')}）</b>
+              <span>排查 Gemini.app 权限或目录挂载状态后，点击右侧按钮恢复派发。</span>
+            </div>
+            <div class="dock-alert-acts">
+              <button type="button" class="text primary" data-dock-banner="resume">恢复派发</button>
+            </div>
+          </div>`;
+      } else if (!plat.helperBuilt) {
+        banner.hidden = false;
+        banner.innerHTML = `
+          <div class="dock-alert warn">
+            <div class="dock-alert-text">
+              <b>内置 Swift 辅助功能助手尚未编译</b>
+              <span>${plat.swiftcPath ? '首次使用前将通过 swiftc 从二进制内嵌源码原子编译（零 Python 依赖）。' : '未检测到 swiftc，请先运行 xcode-select --install。'}</span>
+            </div>
+            <div class="dock-alert-acts">
+              <button type="button" class="text primary" data-dock-banner="build-helper">编译内置助手</button>
+            </div>
+          </div>`;
+      } else if (snap.trusted === false) {
+        banner.hidden = false;
+        banner.innerHTML = `
+          <div class="dock-alert err">
+            <div class="dock-alert-text">
+              <b>缺少 macOS 辅助功能权限（退出码 10）</b>
+              <span>请在「系统设置 → 隐私与安全性 → 辅助功能」勾选 AgyMate 与 ${esc(plat.helperPath || 'gemini-ax-helper')}。</span>
+            </div>
+            <div class="dock-alert-acts">
+              <button type="button" class="text" data-dock-banner="recheck">重新检测</button>
+            </div>
+          </div>`;
+      } else {
+        banner.hidden = true;
+        banner.innerHTML = '';
+      }
+    }
+
+    // 4 KPI Cards
+    const kpiHost = $('dock-kpis');
+    if (kpiHost) {
+      const appVal = !plat.supported ? '不支持' : !plat.appInstalled ? '未安装' : plat.appRunning ? '运行中' : '待唤醒';
+      const appSub = plat.appRunning
+        ? `已运行 ${fmtDockSec(plat.appUptimeSec)}${snap.activeUserAlias ? ` · ${snap.activeUserAlias}` : ''}`
+        : (snap.activeUserAlias ? `账号 ${snap.activeUserAlias}` : '派活时纯后台拉起');
+      const attnCount = running.filter((t) => t.app_state === 'needs_attention').length;
+      const medSec = Number(health.convStatusMedianSec || 0);
+      kpiHost.innerHTML = `
+        <div class="kpi">
+          <div class="kpi-head"><span class="kpi-label">Gemini.app</span></div>
+          <div class="kpi-val"><b>${esc(appVal)}</b></div>
+          <span class="kpi-sub">${esc(appSub)}</span>
+        </div>
+        <div class="kpi">
+          <div class="kpi-head"><span class="kpi-label">复用槽位池</span></div>
+          <div class="kpi-val"><b>${pool.idle || 0}</b><span class="u">/ ${pool.total || 0}</span></div>
+          <span class="kpi-sub">运行 ${pool.busy || 0} · 保留 ${pool.reserved || 0} · 异常 ${pool.unhealthy || 0}</span>
+        </div>
+        <div class="kpi">
+          <div class="kpi-head"><span class="kpi-label">活跃任务</span></div>
+          <div class="kpi-val"><b>${running.length}</b>${queued.length ? `<span class="u">+${queued.length}</span>` : ''}</div>
+          <span class="kpi-sub">${attnCount > 0 ? `等待确认 ${attnCount} 件` : `最近记录 ${recent.length} 件`}</span>
+        </div>
+        <div class="kpi">
+          <div class="kpi-head"><span class="kpi-label">AX 健康度</span></div>
+          <div class="kpi-val"><b>${medSec > 0 ? medSec.toFixed(1) + 's' : '--'}</b></div>
+          <span class="kpi-sub">${health.slow ? '响应偏慢' : '状态正常'} · 自动重启 ${health.restartCount || 0} 次</span>
+        </div>
+      `;
+    }
+
+    // 已连接父目录列表
+    const foldersHost = $('dock-folders-list');
+    if (foldersHost) {
+      const folders = snap.connectedFolders || [];
+      if (folders.length === 0) {
+        foldersHost.innerHTML = renderEmptyState('暂无已连接父目录');
+      } else {
+        foldersHost.innerHTML = folders.map((f) => `
+          <div class="row">
+            <div class="who">
+              <div class="name mono">${esc(f)}</div>
+              <div class="sub">当前激活账号 ${esc(snap.activeUserAlias || '默认')} 已授权</div>
+            </div>
+            <div class="acts">
+              <button type="button" class="text ghost" data-dock-folder-act="prepare" data-dir="${esc(f)}">预建 2 槽</button>
+              <button type="button" class="text" data-dock-folder-act="dispatch" data-dir="${esc(f)}">派活</button>
+            </div>
+          </div>
+        `).join('');
+      }
+    }
+
+    // 槽位池
+    const poolMeta = $('dock-pool-meta');
+    if (poolMeta) {
+      poolMeta.innerHTML = `<span class="badge mono">${esc(snap.stateDir || '')}</span>`;
+    }
+    const poolHost = $('dock-pool-list');
+    if (poolHost) {
+      const slots = pool.slots || [];
+      if (slots.length === 0) {
+        poolHost.innerHTML = renderEmptyState('暂无复用槽位');
+      } else {
+        poolHost.innerHTML = slots.map((sl) => {
+          let pill = '<span class="badge pill ok"><i class="b-dot"></i>空闲</span>';
+          if (sl.status === 'busy') pill = `<span class="badge pill accent"><i class="b-dot"></i>运行中 · PID ${sl.busyPid}</span>`;
+          else if (sl.status === 'reserved') pill = `<span class="badge pill warn"><i class="b-dot"></i>保留 ${fmtDockSec(sl.reservedLeftSec)}</span>`;
+          else if (sl.status === 'unhealthy') pill = `<span class="badge pill err"><i class="b-dot"></i>异常 (${esc(sl.lastOutcome || 'unfinished')})</span>`;
+
+          const titleText = sl.convTitle ? `${sl.convTitle} (${sl.convId})` : sl.convId;
+          return `
+            <div class="row">
+              <div class="who">
+                <div class="name mono">${esc(titleText)}</div>
+                <div class="sub">挂载 ${esc(sl.mountDir || '-')} · 累计 ${sl.turns || 0} 轮${sl.taskId ? ` · 任务 ${esc(sl.taskId)}` : ''}</div>
+              </div>
+              <div class="acts">
+                ${pill}
+                ${sl.status !== 'busy' ? `<button type="button" class="text ghost" data-dock-slot-act="followup" data-cid="${esc(sl.convId)}" data-dir="${esc(sl.mountDir || '')}">追问</button>` : ''}
+                ${(sl.status === 'reserved' || sl.status === 'unhealthy') ? `<button type="button" class="text ghost" data-dock-slot-act="reset" data-cid="${esc(sl.convId)}">释放回池</button>` : ''}
+                ${sl.status !== 'busy' ? `<button type="button" class="text ghost" data-dock-slot-act="remove" data-cid="${esc(sl.convId)}">移出池</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+
+    // 任务列表（排队 + 运行中 + 最近历史）
+    const tasksMeta = $('dock-tasks-meta');
+    if (tasksMeta) {
+      tasksMeta.innerHTML = `<span class="badge">共 ${queued.length + running.length + recent.length} 条</span>`;
+    }
+    const tasksHost = $('dock-tasks-list');
+    if (tasksHost) {
+      const combined = [
+        ...queued.map((t) => ({ ...t, _group: 'queued' })),
+        ...running.map((t) => ({ ...t, _group: 'running' })),
+        ...recent.map((t) => ({ ...t, _group: 'recent' })),
+      ];
+      if (combined.length === 0) {
+        tasksHost.innerHTML = renderEmptyState('暂无任务记录');
+      } else {
+        const nowSec = Date.now() / 1000;
+        tasksHost.innerHTML = combined.map((t) => {
+          const isRunning = t._group === 'running';
+          const isQueued = t._group === 'queued';
+          let badge = '<span class="badge">未知</span>';
+          if (isQueued) badge = '<span class="badge pill">排队中</span>';
+          else if (isRunning && t.app_state === 'needs_attention') badge = '<span class="badge pill warn"><i class="b-dot"></i>等待确认</span>';
+          else if (isRunning) badge = '<span class="badge pill accent"><i class="b-dot"></i>运行中</span>';
+          else if (t.status === 'done') badge = '<span class="badge pill ok"><i class="b-dot"></i>已完成</span>';
+          else if (t.status === 'timeout') badge = '<span class="badge pill warn">超时</span>';
+          else if (t.status === 'cancelled') badge = '<span class="badge">已取消</span>';
+          else badge = `<span class="badge pill err">失败${t.exit_code ? ` (${t.exit_code})` : ''}</span>`;
+
+          const durSec = t.elapsed_sec != null
+            ? t.elapsed_sec
+            : (isRunning || isQueued)
+              ? Math.max(0, nowSec - Number(t.dispatched_at || t.started_ts || nowSec))
+              : 0;
+          const extras = [];
+          if (t.conv_id) extras.push(`会话 ${t.conv_id}`);
+          if (t.continue_count > 0) extras.push(`续跑 ${t.continue_count}`);
+          if (t.steered > 0) extras.push(`插话 ${t.steered}`);
+          if (t.extended > 0) extras.push(`延时 ${t.extended}`);
+          if (t.error) extras.push(t.error);
+
+          return `
+            <div class="row">
+              <div class="who">
+                <div class="name">${esc(t.conv_title || t.task_id)} <span class="mono dock-task-id">${esc(t.task_id)}</span></div>
+                <div class="sub mono">${esc(t.dir || '')} · 耗时 ${fmtDockSec(durSec)}${extras.length ? ' · ' + esc(extras.join(' · ')) : ''}</div>
+              </div>
+              <div class="acts">
+                ${badge}
+                <button type="button" class="text ghost" data-dock-task-act="view" data-tid="${esc(t.task_id)}">查看结果</button>
+                ${isRunning ? `<button type="button" class="text ghost" data-dock-task-act="steer" data-tid="${esc(t.task_id)}" data-cid="${esc(t.conv_id || '')}">插话</button>` : ''}
+                ${(isRunning || isQueued) ? `<button type="button" class="text danger" data-dock-task-act="stop" data-tid="${esc(t.task_id)}" data-cid="${esc(t.conv_id || '')}">停止</button>` : ''}
+                ${(!isRunning && !isQueued && t.conv_id) ? `<button type="button" class="text ghost" data-dock-task-act="followup" data-cid="${esc(t.conv_id)}" data-dir="${esc(t.dir || '')}">继续追问</button>` : ''}
+              </div>
+            </div>
+          `;
+        }).join('');
+      }
+    }
+    syncActiveTipAfterRender();
+  }
+
+  function openDockDispatchModal(preset = {}) {
+    const modal = $('dock-dispatch-modal');
+    if (!modal) return;
+    $('dd-error').hidden = true;
+    $('dd-dir').value = preset.dir || (state.dock?.connectedFolders?.[0] || '');
+    $('dd-conv-id').value = preset.convId || '';
+    $('dd-conv-title').value = preset.convTitle || '';
+    $('dd-timeout').value = state.config?.dock?.defaultTimeoutMin || 15;
+    $('dd-brief').value = preset.briefText || '';
+    const mountHint = $('dd-mount-hint');
+    if (mountHint) {
+      mountHint.textContent = '';
+      mountHint.hidden = true;
+    }
+    $('dd-title').textContent = preset.convId ? `同一对话追问 (${preset.convId})` : '派发后台任务';
+    setSwitch('dd-quality-gate', false);
+    setSwitch('dd-allow-menu', false);
+    openModal(modal, preset.dir ? $('dd-brief') : $('dd-dir'));
+  }
+
+  function openDockPrepareModal(defaultDir = '') {
+    const modal = $('dock-prepare-modal');
+    if (!modal) return;
+    $('dp-error').hidden = true;
+    $('dp-dir').value = defaultDir || (state.dock?.connectedFolders?.[0] || '');
+    $('dp-count').value = 2;
+    openModal(modal, $('dp-dir'));
+  }
+
+  async function openDockTaskResult(taskId) {
+    try {
+      const art = await api('/api/dock/tasks/' + encodeURIComponent(taskId));
+      const t = art.task || {};
+      const bodyHtml = `
+        <div class="dtl-grid">
+          <div class="dtl-row"><span class="dtl-k">任务 ID</span><span class="dtl-val mono">${esc(t.task_id || taskId)}</span></div>
+          <div class="dtl-row"><span class="dtl-k">状态</span><span class="dtl-val">${esc(t.status || '-')} (${esc(t.app_state || '-')})</span></div>
+          <div class="dtl-row"><span class="dtl-k">会话 ID</span><span class="dtl-val mono">${esc(t.conv_id || '-')}</span></div>
+          <div class="dtl-row"><span class="dtl-k">目录</span><span class="dtl-val mono">${esc(t.dir || '-')}</span></div>
+          <div class="dtl-row"><span class="dtl-k">结果状态</span><span class="dtl-val">${art.resultDone ? '已完成 (DONE)' : esc(art.resultNote || '尚未生成')}</span></div>
+        </div>
+        <div class="dtl-block-gap">
+          <div class="dtl-section-title">result.md 输出</div>
+          <pre class="dock-pre">${esc(art.resultText || '（暂无 result.md 输出）')}</pre>
+        </div>
+        ${art.briefText ? `
+        <div class="dtl-block-gap">
+          <div class="dtl-section-title">brief.md 任务书</div>
+          <pre class="dock-pre">${esc(art.briefText)}</pre>
+        </div>` : ''}
+      `;
+      const actions = [];
+      if (art.resultText) {
+        actions.push({ label: '复制结果', onClick: () => copyText(art.resultText, 'result.md') });
+      }
+      if (t.result_path) {
+        actions.push({ label: '复制路径', onClick: () => copyText(t.result_path, '结果路径') });
+      }
+      if (t.conv_id) {
+        actions.push({
+          label: '继续追问',
+          cls: 'primary',
+          closeOnDone: true,
+          onClick: () => openDockDispatchModal({ dir: t.dir, convId: t.conv_id }),
+        });
+      }
+      openDetailModal({
+        title: t.conv_title || `任务 ${taskId}`,
+        sub: t.result_path || '',
+        bodyHtml,
+        actions,
+      });
+    } catch (err) {
+      showStatus('读取任务结果失败：' + humanizeError(err), 'err');
+    }
+  }
+
+  function openExternalLink(rawUrl) {
+    const url = String(rawUrl || '').trim();
+    if (!url) return;
+    if (qs.get('desktop') === '1') {
+      fetch('/_desktop/open-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+      }).catch(() => {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      });
+      return;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  // ---- 视图 3.6：算力 (Colab 云端模型工作台，吸收 colab-playground) ----
+  function syncColabNavBadge(wbSnap) {
+    const badge = $('badge-colab');
+    if (!badge) return;
+    if (!wbSnap) {
+      badge.hidden = true;
+      return;
+    }
+    const activeDeps = (wbSnap.deployments || []).filter((d) => ['provisioning', 'running', 'ready'].includes(d.state)).length;
+    const activeVMs = Number(wbSnap.pool?.assignmentsCount || 0) || (wbSnap.sessions || []).filter((s) => s.status === 'ready').length;
+    const n = Math.max(activeDeps, activeVMs);
+    if (n > 0) {
+      badge.textContent = String(n);
+      badge.className = 'opt-badge';
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+  }
+
+  async function loadColabWorkbench(refresh = false) {
+    try {
+      const data = await api(`/api/colab/workbench${refresh ? '?refresh=1' : ''}`);
+      state.colabWB = data;
+      renderColabWorkbench();
+    } catch (err) {
+      showStatus('加载 Colab 云算力工作台失败：' + humanizeError(err), 'err');
+    }
+  }
+
+  function fmtDeadlineCountdown(epoch) {
+    if (!epoch || epoch <= 0) return '--';
+    const sec = epoch - Math.floor(Date.now() / 1000);
+    if (sec <= 0) return '已到期';
+    const hrs = Math.floor(sec / 3600);
+    const mins = Math.floor((sec % 3600) / 60);
+    return hrs > 0 ? `${hrs}h ${mins}m` : `${Math.max(1, mins)}m`;
+  }
+
+  function renderColabInspectBox() {
+    const box = $('cw-inspect-result');
+    if (!box) return;
+    const insp = state.colabInspect;
+    if (!insp) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+    box.hidden = false;
+    const previews = (insp.previews || []).map((p) => {
+      if (p.fits && p.choice) {
+        const c = p.choice;
+        return `<div class="cw-fit-pill ok">
+          <div><b>${esc(p.profile)}</b> <span class="badge ok mono">${esc(c.quant)}</span></div>
+          <div class="sub mono">Ctx ${c.ctx} · KV ${esc(c.kv)} · ~${(c.estimateMib / 1024).toFixed(1)} GiB</div>
+        </div>`;
+      }
+      return `<div class="cw-fit-pill no">
+        <div><b>${esc(p.profile)}</b> <span class="badge">显存不足</span></div>
+        <div class="sub">建议换更大显存卡</div>
+      </div>`;
+    }).join('');
+    const mmNote = (insp.mmproj || []).length ? ` · 含视觉编码器 (${esc(insp.mmproj[0].path)})` : '';
+    box.innerHTML = `
+      <div><b>${esc(insp.repo)}</b> · 发现 ${(insp.variants || []).length} 个 GGUF 量化档位${mmNote}</div>
+      <div class="cw-inspect-grid">${previews}</div>`;
+  }
+
+  function renderColabWorkbench() {
+    const wb = state.colabWB;
+    if (!wb) return;
+    syncColabNavBadge(wb);
+
+    const cli = wb.cli || {};
+    const pool = wb.pool || {};
+    const sessions = wb.sessions || [];
+    const deps = wb.deployments || [];
+    const tunnels = wb.tunnels || [];
+    const presets = wb.presets || [];
+
+    const cliPill = $('colab-wb-cli-pill');
+    if (cliPill) {
+      if (cli.ready) {
+        cliPill.textContent = `colab ${cli.colabVersion || 'ok'} · SSH 就绪`;
+        cliPill.className = 'badge ok mono';
+      } else {
+        cliPill.textContent = cli.colabInstalled ? `colab ${cli.colabVersion || '?'} 待升级` : '未装 google-colab-cli';
+        cliPill.className = 'badge warn mono';
+      }
+    }
+
+    const banner = $('colab-cli-banner');
+    if (banner) {
+      if (!cli.ready) {
+        const hint = cli.installHint || "uv tool install 'google-colab-cli>=0.8.1'";
+        banner.hidden = false;
+        banner.innerHTML = `<div class="dock-alert warn">
+          <div class="dock-alert-text">
+            <b>云算力部署依赖 google-colab-cli (&gt;=0.8.1) 与 SSH 客户端</b>
+            <span>${esc(cli.error || '安装后在终端执行一次 colab login 即可用本地 127.0.0.1 挂载云端大模型')} · 命令：<code class="mono">${esc(hint)}</code></span>
+          </div>
+          <div class="dock-alert-acts">
+            <button type="button" class="text" data-copy-text="${esc(hint)}" data-copy-label="安装命令">复制安装命令</button>
+            <button type="button" class="text primary" id="btn-colab-banner-recheck">重新检测</button>
+          </div>
+        </div>`;
+        $('btn-colab-banner-recheck')?.addEventListener('click', () => loadColabWorkbench(true));
+      } else {
+        banner.hidden = true;
+        banner.innerHTML = '';
+      }
+    }
+
+    const activeVMs = Number(pool.assignmentsCount || 0);
+    const activeTunnels = tunnels.filter((t) => t.state === 'open' || t.state === 'starting').length;
+    const readyDeps = deps.filter((d) => d.state === 'ready' || d.state === 'done').length;
+    const kpiHost = $('colab-wb-kpis');
+    if (kpiHost) {
+      const balText = pool.ok ? `${Number(pool.currentBalance || 0).toFixed(1)} CCU` : '--';
+      const valSub = pool.ok ? `约 ${fmtMoney(pool.estimatedValueUsd || 0)} · 月基 ${Math.round(pool.monthlyAllowance || 2000)} CCU` : '未绑定账号';
+      const rateText = pool.ok ? `${Number(pool.consumptionRateHourly || 0).toFixed(2)}/h` : '--';
+      const rateSub = pool.hoursUntilEmpty > 0 ? `预计续航 ${pool.hoursUntilEmpty.toFixed(1)}h` : '当前空闲';
+      kpiHost.innerHTML = `
+        <div class="kpi"><div class="kpi-head"><span class="kpi-label">总 CCU 余额</span></div><div class="kpi-val"><b>${esc(balText)}</b></div><span class="kpi-sub">${esc(valSub)}</span></div>
+        <div class="kpi"><div class="kpi-head"><span class="kpi-label">实时燃速</span></div><div class="kpi-val"><b>${esc(rateText)}</b></div><span class="kpi-sub">${esc(rateSub)}</span></div>
+        <div class="kpi"><div class="kpi-head"><span class="kpi-label">活跃云端 GPU</span></div><div class="kpi-val"><b>${activeVMs}</b><span class="u">台</span></div><span class="kpi-sub">受管 ${sessions.filter((s) => s.status === 'ready').length} 台 · 孤儿 ${Number(pool.orphanCount || 0)} 台</span></div>
+        <div class="kpi"><div class="kpi-head"><span class="kpi-label">本地挂载端点</span></div><div class="kpi-val"><b>${activeTunnels}</b><span class="u">条</span></div><span class="kpi-sub">就绪部署 ${readyDeps} 个 · 127.0.0.1</span></div>`;
+    }
+
+    const presetBar = $('colab-presets-bar');
+    if (presetBar) {
+      presetBar.innerHTML = presets.map((p) => `
+        <button type="button" class="cw-preset-chip"
+          data-cw-preset-repo="${esc(p.repo)}"
+          data-cw-preset-gpu="${esc(p.recommendedGpu)}"
+          data-cw-preset-vram="${Number(p.minVramGib || 0)}"
+          data-cw-preset-ctx="${Number(p.defaultCtx || 0)}"
+          data-tip="${esc(p.description)}">
+          <span>${esc(p.name)}</span>
+          <span class="tag">${esc(p.recommendedGpu)} · ${esc(p.tag)}</span>
+        </button>`).join('');
+    }
+
+    renderColabInspectBox();
+
+    const depMeta = $('colab-deployments-meta');
+    if (depMeta) depMeta.innerHTML = `<span class="badge mono">${deps.length} 条记录</span>`;
+    const depList = $('colab-deployments-list');
+    if (depList) {
+      if (!deps.length) {
+        depList.innerHTML = renderEmptyState('暂无模型部署');
+      } else {
+        depList.innerHTML = deps.map((d) => {
+          const isReady = d.state === 'ready' || d.state === 'done';
+          const isFail = d.state === 'failed';
+          const isStop = d.state === 'stopped';
+          const cls = isReady ? 'ok' : isFail ? 'err' : isStop ? '' : 'warn';
+          const pct = Math.max(4, Math.min(100, Math.round(Number(d.progress || 0) * 100)));
+          const title = d.kind === 'notebook-job' ? (d.notebookUrl || d.id) : (d.repo || d.id);
+          const curlSnippet = d.openaiBaseUrl
+            ? `curl ${d.openaiBaseUrl}/chat/completions -H 'Content-Type: application/json' -d '{"model":"${d.alias || 'colab-gguf'}","messages":[{"role":"user","content":"Hello"}]}'`
+            : '';
+          const envSnippet = d.openaiBaseUrl
+            ? `export OPENAI_BASE_URL="${d.openaiBaseUrl}"\nexport OPENAI_API_KEY="${d.hasApiKey ? 'YOUR_KEY' : 'colab-local'}"`
+            : '';
+          const endpointHtml = isReady ? `
+            <div class="cw-endpoint-bar">
+              ${d.openaiBaseUrl ? `<span class="cw-endpoint-code">${esc(d.openaiBaseUrl)}</span>
+                <button type="button" class="text" data-copy-text="${esc(d.openaiBaseUrl)}" data-copy-label="OpenAI Base URL">复制 Base URL</button>
+                <button type="button" class="text" data-copy-text="${esc(envSnippet)}" data-copy-label="接入环境变量">复制配置</button>
+                <button type="button" class="text ghost" data-copy-text="${esc(curlSnippet)}" data-copy-label="curl 测试命令">复制 curl</button>` : ''}
+              ${d.webUiUrl ? `<button type="button" class="text ghost" data-open-ext="${esc(d.webUiUrl)}">${d.kind === 'notebook-job' ? '打开产物目录' : '打开 Web 对话'}</button>` : ''}
+            </div>` : '';
+          const stopBtn = (!isStop && !isFail)
+            ? `<button type="button" class="text danger-outline" data-cw-dep-stop="${esc(d.id)}">停止并释放 VM</button>`
+            : '';
+          return `<div class="row">
+            <div class="who">
+              <div class="name">
+                <span class="badge pill ${cls}">${esc(d.state)}${d.stage ? ' · ' + esc(d.stage) : ''}</span>
+                <span class="mono">${esc(title)}</span>
+                <span class="badge">${esc(d.gpu || 'GPU')}</span>
+                ${d.quant ? `<span class="badge mono">${esc(d.quant)}</span>` : ''}
+              </div>
+              <div class="sub">会话 <code class="mono">${esc(d.session)}</code> · ${esc(d.message || d.lastError || '')}</div>
+              ${!isStop ? `<div class="cw-prog-track"><div class="cw-prog-fill ${cls}" style="width:${pct}%"></div></div>` : ''}
+              ${endpointHtml}
+            </div>
+            <div class="acts">${stopBtn}</div>
+          </div>`;
+        }).join('');
+      }
+    }
+
+    const sessMeta = $('colab-sessions-meta');
+    const unmanaged = (pool.sessions || []).filter((ps) => !sessions.some((ms) => ms.name === ps.name && ms.status === 'ready'));
+    if (sessMeta) {
+      sessMeta.innerHTML = `<span class="badge mono">受管 ${sessions.filter((s) => s.status === 'ready').length} · 外部/孤儿 ${unmanaged.length}</span>`;
+    }
+    const sessList = $('colab-sessions-list');
+    if (sessList) {
+      const rows = [];
+      for (const s of sessions) {
+        const cls = s.status === 'ready' ? 'ok' : s.status === 'failed' ? 'err' : s.status === 'stopped' ? '' : 'warn';
+        const gpuLabel = s.actualGpu || s.requestedGpu || 'GPU';
+        const vramTxt = s.vramGib > 0 ? `${s.vramGib.toFixed(0)} GiB` : '';
+        const guardTxt = [
+          s.deadlineEpoch ? `看门狗余 ${fmtDeadlineCountdown(s.deadlineEpoch)}` : '',
+          s.idleTimeoutMin ? `空闲 ${s.idleTimeoutMin}m 释放` : '',
+          s.spendingCapCcu > 0 ? `上限 ${s.spendingCapCcu} CCU` : '',
+          s.balanceFloorCcu > 0 ? `底线 ${s.balanceFloorCcu} CCU` : '',
+        ].filter(Boolean).join(' · ');
+        rows.push(`<div class="row">
+          <div class="who">
+            <div class="name">
+              <span class="badge pill ${cls}">${esc(s.status)}</span>
+              <span class="mono">${esc(s.name)}</span>
+              <span class="badge accent">${esc(gpuLabel)}${vramTxt ? ' · ' + esc(vramTxt) : ''}</span>
+              ${s.region ? `<span class="badge mono">${esc(s.region)}</span>` : ''}
+            </div>
+            <div class="sub">${esc(guardTxt || s.lastError || '受管会话')}</div>
+          </div>
+          <div class="acts">
+            ${s.status === 'ready' ? `
+              <button type="button" class="text" data-cw-sess-extend="${esc(s.name)}">+2h 续时</button>
+              <button type="button" class="text" data-cw-sess-fwd="${esc(s.name)}">填转发</button>
+              <button type="button" class="text danger-outline" data-cw-sess-stop="${esc(s.name)}">停止计费</button>` : ''}
+          </div>
+        </div>`);
+      }
+      for (const ps of unmanaged) {
+        rows.push(`<div class="row">
+          <div class="who">
+            <div class="name">
+              <span class="badge pill ${ps.orphan ? 'err' : 'warn'}">${ps.orphan ? '孤儿 VM' : '外部运行中'}</span>
+              <span class="mono">${esc(ps.name || ps.endpoint)}</span>
+              <span class="badge">${esc(ps.accelerator || 'GPU')}</span>
+              ${ps.account ? `<span class="badge mono">${esc(ps.account)}</span>` : ''}
+            </div>
+            <div class="sub">非工作台托管实例 · 消耗 CCU 中</div>
+          </div>
+        </div>`);
+      }
+      sessList.innerHTML = rows.length ? rows.join('') : renderEmptyState('暂无运行中的 GPU');
+    }
+
+    const tunList = $('colab-tunnels-list');
+    if (tunList) {
+      if (!tunnels.length) {
+        tunList.innerHTML = renderEmptyState('暂无端口转发');
+      } else {
+        tunList.innerHTML = tunnels.map((t) => {
+          const cls = t.state === 'open' ? (t.healthy ? 'ok' : 'warn') : t.state === 'failed' ? 'err' : 'warn';
+          return `<div class="row">
+            <div class="who">
+              <div class="name">
+                <span class="badge pill ${cls}">${esc(t.state)}${t.healthy ? ' · 健康' : ''}</span>
+                <span class="mono">${esc(t.localUrl)} → ${esc(t.session)}:${t.remotePort}</span>
+                <span class="badge">proxy_guard</span>
+              </div>
+              <div class="sub">${esc(t.label || 'SSH 回环转发')}${t.reconnects > 0 ? ` · 重连 ${t.reconnects} 次` : ''}${t.lastError ? ' · ' + esc(t.lastError) : ''}</div>
+            </div>
+            <div class="acts">
+              <button type="button" class="text" data-copy-text="${esc(t.localUrl)}" data-copy-label="本地地址">复制地址</button>
+              <button type="button" class="text ghost" data-open-ext="${esc(t.localUrl)}">打开</button>
+              <button type="button" class="text danger-outline" data-cw-tun-stop="${esc(t.id)}">关闭隧道</button>
+            </div>
+          </div>`;
+        }).join('');
+      }
+    }
+  }
+
+  function openColabStartModal() {
+    const errBox = $('cs-error');
+    if (errBox) errBox.hidden = true;
+    openModal($('colab-start-modal'), $('cs-gpu'));
+  }
+
+  // ---- 视图 3.7：权益 (Google AI Ultra 全家桶权益宝库 + GCP/API 防反薅工作台) ----
+  function syncPerksNavBadge(snap) {
+    const badge = $('badge-perks');
+    if (!badge) return;
+    if (!snap || !snap.roi) {
+      badge.hidden = true;
+      return;
+    }
+    let todo = 0;
+    if (!snap.roi.gcpClaimedThisMonth) todo++;
+    if (!snap.gcloud?.hasBudgetGuard) todo++;
+    if (todo > 0) {
+      badge.textContent = String(todo);
+      badge.className = 'opt-badge warn';
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+  }
+
+  async function loadPerks(refresh = false) {
+    try {
+      const data = await api(`/api/perks${refresh ? '?refresh=1' : ''}`);
+      state.perks = data;
+      renderPerks();
+    } catch (err) {
+      showStatus('加载 Ultra 权益宝库失败：' + humanizeError(err), 'err');
+    }
+  }
+
+  function renderPerks() {
+    const snap = state.perks;
+    if (!snap) return;
+    syncPerksNavBadge(snap);
+
+    const roi = snap.roi || {};
+    const plan = snap.plan || {};
+    const gc = snap.gcloud || {};
+    const ak = snap.apiKey || {};
+
+    const tierBadge = $('perks-tier-badge');
+    if (tierBadge) tierBadge.textContent = plan.label || roi.effectiveTier || 'Ultra';
+    const tierSel = $('perks-tier-select');
+    if (tierSel) tierSel.value = roi.configuredTier || 'auto';
+
+    // 1. Combined ROI Hero Card
+    const hero = $('perks-roi-hero');
+    if (hero) {
+      const total = Math.max(0.01, Number(roi.totalExtractedUsd || 0));
+      const agW = Math.round((Number(roi.antigravityMonthUsd || 0) / total) * 100);
+      const colabW = Math.round((Number(roi.colabUsedValueUsd || 0) / total) * 100);
+      const gcpW = Math.round((Number(roi.gcpCreditClaimedUsd || 0) / total) * 100);
+      const dockW = Math.max(0, 100 - agW - colabW - gcpW);
+      const mult = Number(roi.roiMultiple || 0);
+      const multCls = mult >= 1.0 ? '' : 'warn';
+      const surplus = Number(roi.netSurplusUsd || 0);
+      const surplusTxt = surplus >= 0
+        ? `净赚 ${fmtMoney(surplus)} 超额回报`
+        : `距回本还差 ${fmtMoney(Math.abs(surplus))}`;
+
+      hero.innerHTML = `
+        <div class="perks-hero-top">
+          <div>
+            <div class="label">${esc(roi.monthKey || '本月')} 已用价值 · 余 ${Number(roi.monthDaysLeft || 0)} 天</div>
+            <div class="perks-hero-val">${esc(fmtMoney(roi.totalExtractedUsd || 0))} <span class="perks-hero-denom">/ ${esc(fmtMoney(roi.planMonthlyUsd || 0))}</span></div>
+          </div>
+          <div class="perks-hero-mult ${multCls}" data-tip="${esc(surplusTxt)}">${mult.toFixed(2)}x 回本</div>
+        </div>
+        <div class="perks-stack-bar" title="各独立权益池贡献占比">
+          ${agW > 0 ? `<div class="perks-seg-ag" style="width:${agW}%"></div>` : ''}
+          ${colabW > 0 ? `<div class="perks-seg-colab" style="width:${colabW}%"></div>` : ''}
+          ${gcpW > 0 ? `<div class="perks-seg-gcp" style="width:${gcpW}%"></div>` : ''}
+          ${dockW > 0 && Number(roi.dockEstimatedValueUsd || 0) > 0 ? `<div class="perks-seg-dock" style="width:${dockW}%"></div>` : ''}
+        </div>
+        <div class="perks-breakdown">
+          <div class="perks-bk-item">
+            <span class="k"><i class="perks-dot perks-seg-ag"></i>Antigravity 主力等值</span>
+            <span class="v">${esc(fmtMoney(roi.antigravityMonthUsd || 0))}</span>
+          </div>
+          <div class="perks-bk-item">
+            <span class="k"><i class="perks-dot perks-seg-colab"></i>Colab 云算力消耗</span>
+            <span class="v">${esc(fmtMoney(roi.colabUsedValueUsd || 0))} <span class="sub">余 ${Math.round(roi.colabBalanceCcu || 0)} CCU</span></span>
+          </div>
+          <div class="perks-bk-item">
+            <span class="k"><i class="perks-dot perks-seg-gcp"></i>GCP/API 月度赠金</span>
+            <span class="v">${esc(fmtMoney(roi.gcpCreditClaimedUsd || 0))} <span class="sub">/ ${esc(fmtMoney(roi.gcpCreditPotentialUsd || 0))}</span></span>
+          </div>
+          <div class="perks-bk-item">
+            <span class="k"><i class="perks-dot perks-seg-dock"></i>GeminiDock 后台分流</span>
+            <span class="v">${esc(fmtMoney(roi.dockEstimatedValueUsd || 0))} <span class="sub">${Number(roi.dockCompletedTasks || 0)} 次任务</span></span>
+          </div>
+        </div>`;
+    }
+
+    // 2. 7 Independent Quota Pools Matrix
+    const matrix = $('perks-matrix');
+    if (matrix) {
+      const statusLabel = { active: '已激活', action_needed: '待操作', partial: '待加护栏', available: '可启用' };
+      const statusCls = { active: 'ok', action_needed: 'warn', partial: 'warn', available: '' };
+      matrix.innerHTML = (snap.perks || []).map((p) => {
+        const navBtn = p.actionView
+          ? `<button type="button" class="text primary" data-perk-view="${esc(p.actionView)}">${esc(p.actionLabel || '前往')}</button>`
+          : (p.actionUrl ? `<button type="button" class="text" data-open-ext="${esc(p.actionUrl)}">${esc(p.actionLabel || '打开')}</button>` : '');
+        const checkBtn = p.checkKey
+          ? `<button type="button" class="text ${p.checked ? 'ghost' : 'primary'}" data-perk-check="${esc(p.checkKey)}" data-perk-val="${p.checked ? '0' : '1'}">${p.checked ? '✓ 已打卡' : (p.checkKey === 'gcp_current_month' ? '打卡本月已领' : '标记已用')}</button>`
+          : '';
+        return `<div class="perk-card ${esc(p.status)}"${p.summary ? ` data-tip="${esc(p.summary)}"` : ''}>
+          <div>
+            <div class="perk-card-head">
+              <div class="perk-card-title">${esc(p.title)}</div>
+              <span class="badge pill ${statusCls[p.status] || ''}">${esc(statusLabel[p.status] || p.status)}</span>
+            </div>
+            <div class="perk-card-metric perks-card-metric-gap">${esc(p.metricText)}</div>
+            ${p.expiresNote ? `<div class="sub perks-card-note-gap">${esc(p.expiresNote)}</div>` : ''}
+          </div>
+          <div class="perk-card-foot">
+            <span class="badge">${esc(p.poolBadge || '独立池')}</span>
+            <div class="acts">${checkBtn}${navBtn}</div>
+          </div>
+        </div>`;
+      }).join('');
+    }
+
+    // 3. 4-Step GCP Claim & Anti-Overcharge Checklist + gcloud Audit
+    const gcpMeta = $('perks-gcp-meta');
+    if (gcpMeta) {
+      gcpMeta.innerHTML = `<span class="badge ${gc.hasBudgetGuard ? 'ok' : 'warn'}">${gc.hasBudgetGuard ? '预算护栏已生效' : `建议设 $${Math.round(gc.recommendedBudgetUsd || 95)} 预算护栏`}</span>`;
+    }
+    const stepsHost = $('perks-claim-steps');
+    if (stepsHost) {
+      stepsHost.innerHTML = (snap.claimSteps || []).map((st) => {
+        const canToggle = st.checkKey === 'auto_apply' || st.checkKey === 'prepay_activated';
+        const toggleBtn = canToggle
+          ? `<button type="button" class="text ${st.done ? 'ghost' : ''}" data-perk-check="${esc(st.checkKey)}" data-perk-val="${st.done ? '0' : '1'}">${st.done ? '✓ 已确认' : '标记完成'}</button>`
+          : '';
+        const linkBtn = st.actionUrl
+          ? `<button type="button" class="text" data-open-ext="${esc(st.actionUrl)}">${esc(st.actionLabel || '打开')}</button>`
+          : '';
+        return `<div class="row"${st.description ? ` data-tip="${esc(st.description)}"` : ''}>
+          <div class="who">
+            <div class="name">
+              <span class="badge pill ${st.done ? 'ok' : 'warn'}">${st.done ? '✓ ' : ''}#${st.step}</span>
+              <span>${esc(st.title)}</span>
+            </div>
+          </div>
+          <div class="acts">${toggleBtn}${linkBtn}</div>
+        </div>`;
+      }).join('');
+    }
+
+    const gcCard = $('perks-gcloud-card');
+    if (gcCard) {
+      const targetBilling = gc.projectBillingAccount || gc.primaryBillingId || '';
+      const budgetsHtml = (gc.budgets || []).length
+        ? (gc.budgets || []).map((b) => `<span class="badge ok mono">${esc(b.displayName || 'Budget')} · $${Number(b.amountUsd || 0).toFixed(0)}</span>`).join(' ')
+        : '<span class="badge warn">暂未检测到低水位预算告警</span>';
+      const canCreate = gc.installed && targetBilling;
+      gcCard.innerHTML = `
+        <div class="row-head perks-meta-row">
+          <span class="label">本机 gcloud 预算体检</span>
+          <div class="acts">
+            <button type="button" class="text" data-copy-text="${esc(gc.budgetCreateCmd || '')}" data-copy-label="预算创建命令">复制命令</button>
+            ${canCreate ? `<button type="button" class="text primary" id="btn-perks-create-budget">创建 $${Math.round(gc.recommendedBudgetUsd || 95)} 预算护栏</button>` : ''}
+            <button type="button" class="text ghost" data-open-ext="${esc(gc.budgetSetupUrl || 'https://console.cloud.google.com/billing/budgets')}">打开 Console</button>
+          </div>
+        </div>
+        <div class="sub perks-meta-row">
+          CLI: <code class="mono">${gc.installed ? esc(gc.binaryPath) : '未安装'}</code> ·
+          账号: <code class="mono">${esc(gc.activeAccount || '未登录')}</code> ·
+          项目: <code class="mono">${esc(gc.activeProject || '未设置')}</code> ·
+          结算: <b>${gc.projectBillingLinked ? '已绑定 (' + esc(gc.projectBillingAccount) + ')' : (targetBilling ? '开放号 ' + esc(targetBilling) : '未检测到')}</b>
+        </div>
+        <div class="perks-meta-row">${budgetsHtml}</div>
+        ${gc.error ? `<div class="sub warn-text perks-key-row">${esc(gc.error)}</div>` : ''}
+        <pre class="dock-pre perks-gcloud-pre">${esc(gc.budgetCreateCmd || '')}</pre>`;
+
+      $('btn-perks-create-budget')?.addEventListener('click', () => {
+        const amt = Math.round(gc.recommendedBudgetUsd || 95);
+        openConfirmModal({
+          title: `创建 $${amt} 防反薅预算告警？`,
+          desc: `将调用本机 gcloud 在结算账号 ${targetBilling} 上创建 $${amt} USD 预算（50%/80%/95%/100% 触发告警，不限制服务但第一时间邮件预警）。`,
+          okText: '立即创建',
+          danger: false,
+          onConfirm: async () => {
+            const res = await api('/api/perks/budget-create', {
+              method: 'POST',
+              body: JSON.stringify({
+                billingAccountId: targetBilling,
+                projectId: gc.activeProject || '',
+                amountUsd: amt,
+              }),
+            });
+            state.perks = res.perks || state.perks;
+            renderPerks();
+            showStatus(`已在 GCP 创建 $${amt} 预算告警护栏`, 'ok');
+          },
+        });
+      });
+    }
+
+    // 4. GEMINI_API_KEY verification & export snippets
+    const keyMeta = $('perks-key-meta');
+    if (keyMeta) {
+      if (ak.verified) {
+        keyMeta.innerHTML = `<span class="badge ok mono">验活通过 · ${ak.modelCount} 模型 · ${ak.latencyMs}ms</span>`;
+      } else if (ak.configured) {
+        keyMeta.innerHTML = `<span class="badge warn mono">${esc(ak.masked || '已配置')} · 待验活</span>`;
+      } else {
+        keyMeta.innerHTML = '<span class="badge">未配置</span>';
+      }
+    }
+    const keyStatusHost = $('perks-apikey-status');
+    if (keyStatusHost) {
+      const pills = (ak.sampleModels || []).map((m) => `<span class="badge mono">${esc(m)}</span>`).join('');
+      const srcTxt = ak.source === 'env' ? `环境变量 ${ak.envVarName || 'GEMINI_API_KEY'}` : ak.source === 'file' ? '本地 0600 密钥文件' : '未配置';
+      keyStatusHost.innerHTML = `
+        <div class="sub perks-key-row">
+          当前密钥: <code class="mono">${esc(ak.masked || '未设置')}</code> · 来源: ${esc(srcTxt)}
+          ${ak.error ? ` · <span class="danger-text">${esc(ak.error)}</span>` : ''}
+        </div>
+        ${pills ? `<div class="perks-models-pills">${pills}</div>` : ''}`;
+    }
+
+    const snipsHost = $('perks-snippets-list');
+    if (snipsHost) {
+      snipsHost.innerHTML = (snap.exportSnippets || []).map((sn) => `
+        <div class="perks-snip">
+          <div class="perks-snip-head">
+            <b>${esc(sn.label)}</b>
+            <button type="button" class="text" data-copy-text="${esc(sn.content)}" data-copy-label="${esc(sn.label)}">复制</button>
+          </div>
+          <pre>${esc(sn.content)}</pre>
+        </div>`).join('');
+    }
+
+    // 5. Third-party coding agents pilot scanner
+    const pilotMeta = $('perks-pilot-meta');
+    if (pilotMeta) {
+      pilotMeta.textContent = `试点至 ${snap.pilotEndsDate || '2027-01-09'}`;
+    }
+    const agentsHost = $('perks-agents-list');
+    if (agentsHost) {
+      agentsHost.innerHTML = (snap.thirdPartyAgents || []).map((ag) => `
+        <div class="row">
+          <div class="who">
+            <div class="name">
+              <span class="badge pill ${ag.installed ? 'ok' : ''}">${ag.installed ? '已安装' : '未安装'}</span>
+              <span>${esc(ag.name)}</span>
+              <code class="badge mono">${esc(ag.command)}</code>
+              ${ag.eligiblePilot ? '<span class="badge accent">Ultra 试点池</span>' : ''}
+            </div>
+            <div class="sub">${esc(ag.note)}${ag.path ? ' · ' + esc(ag.path) : ''}</div>
+          </div>
+        </div>`).join('');
+    }
   }
 
   function flushPendingOnVisible(forceCheck = false) {
@@ -2581,20 +3759,20 @@
     if (!detail?.restored) return '';
     const chunks = detail.restoredChunks || [];
     if (!chunks.length) {
-      return '<div style="font-size:11.5px;color:var(--muted);padding:6px 0">该会话正文未进入全文索引，仅保留标题与元数据。</div>';
+      return '<div class="transcript-empty">该会话正文未进入全文索引，仅保留标题与元数据。</div>';
     }
     const blocks = chunks.map((c) => `
-      ${c.user ? `<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:color-mix(in srgb, var(--accent) 7%, transparent);border:1px solid color-mix(in srgb, var(--accent) 18%, transparent)">
-        <div style="font-size:10.5px;color:var(--muted);margin-bottom:3px">用户 · 分块 ${c.index}</div>
-        <pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:12px;line-height:1.55">${esc(c.user)}</pre>
+      ${c.user ? `<div class="transcript-bubble user">
+        <div class="transcript-head">用户 · 分块 ${c.index}</div>
+        <pre class="transcript-pre">${esc(c.user)}</pre>
       </div>` : ''}
-      ${c.agent ? `<div style="margin:6px 0;padding:8px 10px;border-radius:8px;background:color-mix(in srgb, var(--fg) 4%, transparent);border:1px solid color-mix(in srgb, var(--fg) 10%, transparent)">
-        <div style="font-size:10.5px;color:var(--muted);margin-bottom:3px">助手 · 分块 ${c.index}</div>
-        <pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:inherit;font-size:12px;line-height:1.55">${esc(c.agent)}</pre>
+      ${c.agent ? `<div class="transcript-bubble agent">
+        <div class="transcript-head">助手 · 分块 ${c.index}</div>
+        <pre class="transcript-pre">${esc(c.agent)}</pre>
       </div>` : ''}
     `).join('');
-    return `<div class="dtl-section-title">已从全文索引还原（原始 transcript 已不在本地 · ${chunks.length} 个分块）</div>
-      <div style="max-height:360px;overflow:auto;padding-right:4px">${blocks}</div>`;
+    return `<div class="dtl-section-title">全文索引还原 · ${chunks.length} 个分块</div>
+      <div class="tone-scrollbar transcript-scroll">${blocks}</div>`;
   }
 
   function localizeBustReason(reason) {
@@ -2743,11 +3921,11 @@
     if (!turns.length) return exportBar;
     const forensicsHtml = renderForensicsHTML(detail);
     const W = 440;
-    const H = 92;
+    const H = 98;
     const padL = 6;
     const padR = 8;
     const padT = 8;
-    const padB = 16;
+    const padB = 20;
     const maxY = Math.max(maxTok ? maxTok * 0.25 : 0, ...turns.map((t) => t.promptTokens || 0), 1000);
     const pts = turns.map((t, i) => {
       const x = padL + (i / Math.max(1, turns.length - 1)) * (W - padL - padR);
@@ -2776,8 +3954,8 @@
           <polygon points="${area}" fill="color-mix(in srgb, var(--accent) 16%, transparent)"></polygon>
           <polyline fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" points="${poly}"></polyline>
           ${dots}
-          <text x="${padL}" y="${H - 3}" font-size="9.5" fill="var(--muted)">Turn ${turns[0].turn}</text>
-          <text x="${W - padR}" y="${H - 3}" font-size="9.5" text-anchor="end" fill="var(--muted)">Turn ${turns[turns.length - 1].turn} · 均速 ${detail.avgTps || '--'} t/s · 峰值 ${detail.peakTps || '--'} t/s</text>
+          <text x="${padL}" y="${H - 3}" font-size="12" font-family="var(--tone-font-sans)" fill="var(--muted)">Turn ${turns[0].turn}</text>
+          <text x="${W - padR}" y="${H - 3}" font-size="12" font-family="var(--tone-font-sans)" text-anchor="end" fill="var(--muted)">Turn ${turns[turns.length - 1].turn} · 均速 ${detail.avgTps || '--'} t/s · 峰值 ${detail.peakTps || '--'} t/s</text>
         </svg>
       </div>` : '';
 
@@ -2804,22 +3982,22 @@
             isBust ? `<span class="turn-tag bust">断崖 · ${esc(localizeBustReason(t.cacheBustReason))}</span>` : '',
             t.compacted ? '<span class="turn-tag compact">压缩</span>' : '',
           ].filter(Boolean).join('');
-          const toolsHtml = (t.tools || []).map((tl) => `<div style="display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted)"><span class="mono" style="color:var(--fg)">${esc(tl.name)}</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(tl.summary || '')}</span><span class="mono">${tl.tokens ? fmtTokens(tl.tokens) : ''}</span></div>`).join('');
+          const toolsHtml = (t.tools || []).map((tl) => `<div class="dtl-tool-row"><span class="mono dtl-tool-name">${esc(tl.name)}</span><span class="dtl-tool-sum">${esc(tl.summary || '')}</span><span class="tabular">${tl.tokens ? fmtTokens(tl.tokens) : ''}</span></div>`).join('');
           return `
             <details class="turn-acc" data-t-spike="${t.spike ? '1' : '0'}" data-t-bust="${isBust ? '1' : '0'}" data-t-compact="${t.compacted ? '1' : '0'}">
               <summary>
-                <span class="mono" style="color:var(--muted)">#${t.turn}</span>
-                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(t.userSnippet || t.modelName || '模型生成')}${tagsHtml}</span>
-                <span class="mono" style="color:${t.spike ? 'var(--tone-warning-ink)' : 'var(--muted)'}">${esc(delta)}</span>
-                <span class="mono" style="color:var(--accent);font-weight:600">${t.tps > 0 ? `${t.tps.toFixed(1)} t/s` : '--'}</span>
-                <span class="mono" style="color:var(--muted)">${fmtMsShort(t.ttftMs)}</span>
+                <span class="mono muted-text">#${t.turn}</span>
+                <span class="dtl-turn-title">${esc(t.userSnippet || t.modelName || '模型生成')}${tagsHtml}</span>
+                <span class="mono ${t.spike ? 'warn-text' : 'muted-text'}">${esc(delta)}</span>
+                <span class="mono dtl-turn-tps">${t.tps > 0 ? `${t.tps.toFixed(1)} t/s` : '--'}</span>
+                <span class="mono muted-text">${fmtMsShort(t.ttftMs)}</span>
               </summary>
               <div class="t-body">
-                <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px;color:var(--muted)">
-                  <span>输入/缓存：<b style="color:var(--fg)">${fmtTokens(t.inputTokens)} / ${fmtTokens(t.cacheTokens)}</b>（命中 ${Math.round(t.cacheHitPct || 0)}%）</span>
-                  <span>输出(思/答)：<b style="color:var(--fg)">${fmtTokens(t.thinkingTokens)} / ${fmtTokens(t.responseTokens)}</b></span>
-                  <span>TTFT/流式：<b style="color:var(--fg)">${fmtMsShort(t.ttftMs)} / ${fmtMsShort(t.streamMs)}</b></span>
-                  <span>费用：<b style="color:var(--green)">${fmtMoney(t.costUsd)}</b>${t.wastedUsd >= 0.01 ? ` · 浪费 <b style="color:var(--tone-danger)">${fmtMoney(t.wastedUsd)}</b>` : ''}</span>
+                <div class="dtl-turn-meta">
+                  <span>输入/缓存：<b>${fmtTokens(t.inputTokens)} / ${fmtTokens(t.cacheTokens)}</b>（命中 ${Math.round(t.cacheHitPct || 0)}%）</span>
+                  <span>输出(思/答)：<b>${fmtTokens(t.thinkingTokens)} / ${fmtTokens(t.responseTokens)}</b></span>
+                  <span>TTFT/流式：<b>${fmtMsShort(t.ttftMs)} / ${fmtMsShort(t.streamMs)}</b></span>
+                  <span>费用：<b class="ok">${fmtMoney(t.costUsd)}</b>${t.wastedUsd >= 0.01 ? ` · 浪费 <b class="err">${fmtMoney(t.wastedUsd)}</b>` : ''}</span>
                 </div>
                 ${toolsHtml}
               </div>
@@ -2912,7 +4090,7 @@
         </div>
         ${gridHtml}
         ${barsHtml}
-        <div id="dtl-turns-slot"><div style="font-size:11.5px;color:var(--muted);padding:4px 0">加载中…</div></div>
+        <div id="dtl-turns-slot"><div class="dtl-loading">加载中…</div></div>
         ${c.cascadeId ? `
           <div class="dtl-codebox">
             <div class="dtl-codebox-head">
@@ -2929,7 +4107,7 @@
         const res = await api('/api/conversation?' + new URLSearchParams({ cascadeId: c.cascadeId, instance: entry.instanceId || '' }).toString());
         const slot = $('dtl-turns-slot');
         if (slot && res?.ok) {
-          slot.innerHTML = renderTurnCurveAndListHTML(res.detail, res.context?.maxContextTokens || maxTok) || '<div style="font-size:11px;color:var(--muted)">暂无多轮记录</div>';
+          slot.innerHTML = renderTurnCurveAndListHTML(res.detail, res.context?.maxContextTokens || maxTok) || '<div class="dtl-loading">暂无多轮记录</div>';
         }
       } catch {
         const slot = $('dtl-turns-slot');
@@ -2957,7 +4135,7 @@
             <div class="dtl-codebox-head"><span>匹配内容摘要</span></div>
             <code>${esc(h.snippet)}</code>
           </div>` : ''}
-        <div id="dtl-hit-turns-slot"><div style="font-size:11.5px;color:var(--muted);padding:4px 0">加载中…</div></div>
+        <div id="dtl-hit-turns-slot"><div class="dtl-loading">加载中…</div></div>
         ${h.cascadeId ? `
           <div class="dtl-codebox">
             <div class="dtl-codebox-head">
@@ -3002,12 +4180,12 @@
           <div class="dtl-row"><span class="dtl-k">中文汉化</span><span class="dtl-val">${t.zhInjected ? '已成功注入' : '未注入'}</span></div>
         </div>
         ${hasErr ? `
-          <div class="dtl-codebox" style="border-color:color-mix(in srgb, var(--red) 35%, var(--line))">
+          <div class="dtl-codebox is-err">
             <div class="dtl-codebox-head">
-              <span style="color:var(--red)">最近异常信息</span>
+              <span>最近异常信息</span>
               <button type="button" class="text" data-copy-text="${esc(t.lastError)}" data-copy-label="异常信息">复制</button>
             </div>
-            <code style="color:var(--red)">${esc(t.lastError)}</code>
+            <code>${esc(t.lastError)}</code>
           </div>` : ''}
         ${t.url ? `
           <div class="dtl-codebox">
@@ -3053,6 +4231,9 @@
       { id: 'overview', label: '总览', meta: '视图', run: () => switchView('overview') },
       { id: 'telemetry', label: '账单', meta: '视图', run: () => switchView('telemetry') },
       { id: 'sessions', label: '会话', meta: '视图', run: () => switchView('sessions') },
+      { id: 'dock', label: '子代理', meta: '视图', run: () => switchView('dock') },
+      { id: 'colab', label: '算力 · Colab 云模型工作台', meta: '视图', run: () => switchView('colab') },
+      { id: 'perks', label: '权益 · Ultra 全家桶与防反薅', meta: '视图', run: () => switchView('perks') },
       { id: 'doctor', label: '体检', meta: '视图', run: () => switchView('doctor') },
       { id: 'storage', label: '缓存', meta: '视图', run: () => switchView('storage') },
       { id: 'settings', label: '设置', meta: '视图', run: () => switchView('settings') },
@@ -3073,6 +4254,9 @@
     if (accts.length) groups.push({ title: '账号', items: accts });
 
     const actions = [
+      { label: '一键部署云端 GGUF 模型', meta: '算力', run: () => { switchView('colab'); $('cw-repo')?.focus(); } },
+      { label: 'Ultra 权益与 GCP 防反薅体检', meta: '权益', run: () => { switchView('perks'); loadPerks(true); } },
+      { label: '派发后台任务', meta: '子代理', run: () => { switchView('dock'); openDockDispatchModal(); } },
       { label: '新建实例', meta: '操作', run: () => openCreateModal() },
       { label: '同步窗口浮窗', meta: '操作', run: () => $('btn-cdp-now')?.click() },
       { label: '刷新数据', meta: '操作', run: () => loadOverview(true) },
@@ -3375,6 +4559,10 @@
       if (colabBtn) {
         const cact = colabBtn.dataset.colabAct;
         const email = colabBtn.dataset.email || '';
+        if (cact === 'workbench') {
+          switchView('colab');
+          return;
+        }
         if (cact === 'relogin') {
           colabBtn.disabled = true;
           try {
@@ -3464,6 +4652,92 @@
         }
       }
 
+      // 客户端自动更新后的实例收敛操作
+      const vBtn = e.target.closest('button[data-version-act]');
+      if (vBtn) {
+        const vact = vBtn.dataset.versionAct;
+        const vu = state.overview?.versionUpdate || {};
+        if (vact === 'ack') {
+          try {
+            await api('/api/instances/version-ack', { method: 'POST', body: '{}' });
+            showStatus('已关闭更新提示', 'ok');
+            await loadOverview(false);
+          } catch (err) {
+            showStatus('操作失败：' + humanizeError(err), 'err');
+          }
+          return;
+        }
+        if (vact === 'resume') {
+          const resumeCount = Array.isArray(vu.resumeCandidates) ? vu.resumeCandidates.length : 0;
+          openConfirmModal({
+            title: '恢复更新前窗口',
+            sub: `${resumeCount} 个实例将在更新后重新打开`,
+            desc: '自动更新会关闭所有隔离窗口。恢复会按间隔依次启动这些窗口，不会影响主客户端与登录态。',
+            tone: 'accent',
+            danger: false,
+            okLabel: '恢复窗口',
+            busyLabel: '恢复中…',
+            meta: [
+              { k: '待恢复', v: `${resumeCount} 个实例` },
+              { k: '客户端版本', v: state.overview?.appVersion || '未知' },
+            ],
+            onConfirm: async () => {
+              const res = await api('/api/instances/resume', { method: 'POST', body: '{}' });
+              const started = res?.started || [];
+              const errs = res?.errors || [];
+              showStatus(`已恢复 ${started.length} 个窗口${errs.length ? `，${errs.length} 个失败` : ''}`, errs.length ? 'err' : 'ok', 6000);
+              setTimeout(() => loadOverview(true), 1800);
+              setTimeout(() => loadOverview(true), 5000);
+            },
+          });
+          return;
+        }
+        if (vact === 'sync' || vact === 'sync-restart') {
+          const restart = vact === 'sync-restart';
+          const run = async () => {
+            vBtn.disabled = true;
+            try {
+              const res = await api('/api/instances/sync', {
+                method: 'POST',
+                body: JSON.stringify({ restart }),
+              });
+              const rep = res?.report || {};
+              const failed = (rep.errors || []).length;
+              showStatus(
+                `实例同步完成：已同步 ${rep.synced || 0} 个${rep.restarted ? `，重启 ${rep.restarted} 个` : ''}${failed ? `，失败 ${failed} 个` : ''}`,
+                failed ? 'err' : 'ok',
+                6000,
+              );
+              setTimeout(() => loadOverview(true), 1200);
+              if (restart) setTimeout(() => loadOverview(true), 5000);
+            } catch (err) {
+              showStatus('同步失败：' + humanizeError(err), 'err');
+            } finally {
+              vBtn.disabled = false;
+            }
+          };
+          if (restart) {
+            openConfirmModal({
+              title: '同步并重启运行中窗口',
+              sub: '按当前客户端版本收敛所有隔离实例',
+              desc: '已停止实例会清理旧版本缓存并记录新版本；运行中窗口会依次优雅重启以加载新版本。不会影响主客户端与登录态。',
+              tone: 'warn',
+              danger: false,
+              okLabel: '同步并重启',
+              busyLabel: '处理中…',
+              meta: [
+                { k: '客户端版本', v: state.overview?.appVersion || '未知' },
+                { k: '待重启', v: `${(state.overview?.pendingRestart || []).length} 个窗口` },
+              ],
+              onConfirm: run,
+            });
+            return;
+          }
+          await run();
+          return;
+        }
+      }
+
       // 客户端实例生命周期操作
       const btn = e.target.closest('button[data-act]');
       if (!btn) return;
@@ -3522,6 +4796,34 @@
             flashEl(card);
             setTimeout(() => loadOverview(true), 1600);
             setTimeout(() => loadOverview(true), 4200);
+          },
+        });
+        return;
+      }
+
+      if (act === 'restart-update') {
+        const hasBusy = instObj && (instObj.liveState === 'running' || instObj.liveState === 'waiting_approval');
+        openConfirmModal({
+          title: '重启并加载新版本',
+          sub: instLabel,
+          desc: hasBusy
+            ? '当前仍有活跃任务。优雅重启会先关闭该窗口再重新打开以加载新版本（不会影响其他实例窗口与登录态）。'
+            : '将优雅重启该窗口以加载新版本，并在重启前清理旧版本缓存。',
+          tone: hasBusy ? 'danger' : 'warn',
+          danger: hasBusy,
+          okLabel: '重启更新',
+          busyLabel: '重启中…',
+          meta: [
+            { k: '实例', v: instLabel },
+            { k: '客户端版本', v: instObj?.appVersion || '未知' },
+            { k: '当前内核', v: instObj?.runtimeVersion || instObj?.recordedAppVersion || '旧版' },
+          ],
+          onConfirm: async () => {
+            await api(`/api/instances/${encodeURIComponent(id)}/restart`, { method: 'POST', body: '{}' });
+            showStatus(`正在重启并加载新版本：${id}`, 'ok');
+            flashEl(card);
+            setTimeout(() => loadOverview(true), 1600);
+            setTimeout(() => loadOverview(true), 4500);
           },
         });
         return;
@@ -3771,7 +5073,65 @@
       }
     });
 
-    // Tone UI (TN-BRAND-111, v12.0) 账单分享卡片模态框
+    // Tone UI (TN-BRAND-111, v12.0) 账单分享卡片模态框（动态读取实时 Tone CSS Token，零硬编码色值）
+    const readRecapPalette = (dark) => {
+      const root = document.documentElement;
+      const prevDark = root.classList.contains('dark');
+      const prevTheme = root.dataset.theme;
+      const prevToneMode = root.dataset.toneMode;
+      const probe = document.createElement('div');
+      probe.setAttribute('aria-hidden', 'true');
+      probe.style.position = 'fixed';
+      probe.style.visibility = 'hidden';
+      probe.style.pointerEvents = 'none';
+      probe.style.width = '0';
+      probe.style.height = '0';
+      document.body.appendChild(probe);
+      try {
+        if (prevDark !== dark) {
+          root.classList.toggle('dark', dark);
+          root.dataset.theme = dark ? 'dark' : 'light';
+          root.dataset.toneMode = dark ? 'dark' : 'light';
+        }
+        const pick = (varExpr) => {
+          probe.style.color = varExpr;
+          return getComputedStyle(probe).color;
+        };
+        const rootStyle = getComputedStyle(root);
+        return {
+          bg: pick('var(--tone-bg)'),
+          cardBg: pick('var(--tone-bg-surface)'),
+          recessed: pick('var(--tone-bg-recessed)'),
+          border: pick('var(--tone-border)'),
+          ink: pick('var(--tone-ink)'),
+          inkSub: pick('var(--tone-ink-secondary)'),
+          inkMuted: pick('var(--tone-ink-muted)'),
+          accent: pick('var(--tone-accent-ink)'),
+          dotColor: pick('var(--brand-dot)'),
+          success: pick('var(--tone-success-ink)'),
+          heat: [
+            pick('var(--hm-0)'),
+            pick('var(--hm-1)'),
+            pick('var(--hm-2)'),
+            pick('var(--hm-3)'),
+            pick('var(--hm-4)'),
+          ],
+          fontDisplay: rootStyle.getPropertyValue('--tone-font-display').trim() || '"Tone Display", sans-serif',
+          fontSans: rootStyle.getPropertyValue('--tone-font-sans').trim() || '"Tone Sans", sans-serif',
+          fontMono: rootStyle.getPropertyValue('--tone-font-mono').trim() || '"Tone Mono", monospace',
+        };
+      } finally {
+        probe.remove();
+        if (prevDark !== dark) {
+          root.classList.toggle('dark', prevDark);
+          if (prevTheme == null) delete root.dataset.theme;
+          else root.dataset.theme = prevTheme;
+          if (prevToneMode == null) delete root.dataset.toneMode;
+          else root.dataset.toneMode = prevToneMode;
+        }
+      }
+    };
+
     const buildRecapSVG = () => {
       const rep = state.telemetry?.report || {};
       const sum = rep.summary || {};
@@ -3780,20 +5140,8 @@
       const hideProj = !!state.recapRedact;
       const en = isEnglishUI();
 
-      const bg = dark ? '#09090b' : '#ffffff';
-      const cardBg = dark ? '#121215' : '#ffffff';
-      const recessed = dark ? '#242429' : '#f4f4f5';
-      const border = dark ? 'rgba(255,255,255,0.1)' : 'rgba(9,9,11,0.095)';
-      const ink = dark ? '#fafafa' : '#09090b';
-      const inkSub = dark ? '#d4d4d8' : '#3f3f46';
-      const inkMuted = dark ? '#a1a1aa' : '#52525b';
-      const accent = dark ? '#4099ff' : '#0b7fff';
-      const success = dark ? '#6ee7b7' : '#15803d';
-      const fontSans = 'Geist, -apple-system, BlinkMacSystemFont, PingFang SC, HarmonyOS Sans SC, sans-serif';
-      const fontMono = 'Geist Mono, ui-monospace, SFMono-Regular, Menlo, monospace';
-      const heat = dark
-        ? ['#242429', 'rgba(64,153,255,0.22)', 'rgba(64,153,255,0.46)', 'rgba(64,153,255,0.72)', '#4099ff']
-        : ['#f4f4f5', '#dbeafe', '#93c5fd', '#3b82f6', '#0b7fff'];
+      const pal = readRecapPalette(dark);
+      const { bg, cardBg, recessed, border, ink, inkSub, inkMuted, accent, dotColor, heat, success, fontDisplay, fontSans, fontMono } = pal;
 
       const W = 800;
       const H = 460;
@@ -3819,10 +5167,10 @@
       const kpiCards = kpis.map((item, idx) => {
         const x = 36 + idx * 184;
         return `
-          <rect x="${x}" y="96" width="172" height="92" rx="12" fill="${cardBg}" stroke="${border}" stroke-width="1"/>
-          <text x="${x + 14}" y="118" font-family="${fontSans}" font-size="11" font-weight="500" fill="${inkMuted}">${esc(item.k)}</text>
-          <text x="${x + 14}" y="152" font-family="${fontSans}" font-size="24" font-weight="600" letter-spacing="-0.025em" fill="${item.accent}">${esc(item.v)}</text>
-          <text x="${x + 14}" y="174" font-family="${fontSans}" font-size="11" fill="${inkSub}">${esc(item.sub)}</text>`;
+          <rect x="${x}" y="96" width="172" height="92" rx="14" fill="${cardBg}" stroke="${border}" stroke-width="1"/>
+          <text x="${x + 14}" y="118" font-family="${fontSans}" font-size="12" font-weight="500" fill="${inkMuted}">${esc(item.k)}</text>
+          <text x="${x + 14}" y="152" font-family="${fontDisplay}" font-size="24" font-weight="600" letter-spacing="-0.02em" fill="${item.accent}">${esc(item.v)}</text>
+          <text x="${x + 14}" y="174" font-family="${fontSans}" font-size="12" fill="${inkSub}">${esc(item.sub)}</text>`;
       }).join('');
 
       const days = (state.heatmap?.days || []).slice(-182);
@@ -3844,8 +5192,8 @@
         const pct = Math.max(4, Math.min(100, Math.round(m.sharePct || 0)));
         const name = (m.modelName || '--').slice(0, 26);
         return `
-          <text x="412" y="${y}" font-family="${fontSans}" font-size="11.5" font-weight="500" fill="${ink}">${esc(name)}</text>
-          <text x="762" y="${y}" text-anchor="end" font-family="${fontMono}" font-size="11.5" fill="${inkSub}">${esc(fmtMoney(m.totalUsd || 0))}</text>
+          <text x="412" y="${y}" font-family="${fontSans}" font-size="12" font-weight="500" fill="${ink}">${esc(name)}</text>
+          <text x="762" y="${y}" text-anchor="end" font-family="${fontSans}" font-size="12" font-weight="500" fill="${inkSub}">${esc(fmtMoney(m.totalUsd || 0))}</text>
           <rect x="412" y="${y + 7}" width="350" height="5" rx="2.5" fill="${recessed}"/>
           <rect x="412" y="${y + 7}" width="${Math.round(350 * pct / 100)}" height="5" rx="2.5" fill="${idx === 0 ? accent : ink}"/>`;
       }).join('');
@@ -3856,7 +5204,7 @@
         : (en ? 'Privacy-safe summary · No account emails or local paths included' : '隐私脱敏摘要 · 不含账号邮箱与本机路径');
 
       return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-        <rect width="${W}" height="${H}" rx="16" fill="${bg}" stroke="${border}" stroke-width="1"/>
+        <rect width="${W}" height="${H}" rx="18" fill="${bg}" stroke="${border}" stroke-width="1"/>
         <rect x="36" y="30" width="28" height="28" rx="8" fill="${ink}"/>
         <g transform="translate(38, 32)" stroke="${bg}" stroke-width="2" stroke-linecap="round">
           <line x1="12" y1="3" x2="12" y2="7.5"/>
@@ -3865,20 +5213,20 @@
           <line x1="15.9" y1="14.25" x2="19.8" y2="16.5"/>
           <line x1="19.8" y1="7.5" x2="15.9" y2="9.75"/>
           <line x1="8.1" y1="14.25" x2="4.2" y2="16.5"/>
-          <circle cx="12" cy="12" r="1.65" fill="${accent}" stroke="none"/>
+          <circle cx="12" cy="12" r="1.65" fill="${dotColor}" stroke="none"/>
         </g>
-        <text x="74" y="48" font-family="${fontSans}" font-size="20" font-weight="600" letter-spacing="-0.025em" fill="${ink}">${esc(titleTxt)}</text>
+        <text x="74" y="48" font-family="${fontDisplay}" font-size="20" font-weight="600" letter-spacing="-0.015em" fill="${ink}">${esc(titleTxt)}</text>
         <text x="74" y="68" font-family="${fontSans}" font-size="12" fill="${inkMuted}">${esc(subTxt)}</text>
-        <text x="764" y="48" text-anchor="end" font-family="${fontSans}" font-size="14" font-weight="600" letter-spacing="-0.015em" fill="${inkSub}">AgyMate</text>
-        <text x="764" y="66" text-anchor="end" font-family="${fontMono}" font-size="11" fill="${inkMuted}">${esc(new Date().toISOString().slice(0, 10))}</text>
+        <text x="764" y="48" text-anchor="end" font-family="${fontDisplay}" font-size="14" font-weight="600" letter-spacing="-0.01em" fill="${inkSub}">AgyMate</text>
+        <text x="764" y="66" text-anchor="end" font-family="${fontMono}" font-size="12" fill="${inkMuted}">${esc(new Date().toISOString().slice(0, 10))}</text>
         ${kpiCards}
-        <text x="36" y="216" font-family="${fontSans}" font-size="11.5" font-weight="600" fill="${inkMuted}">${en ? '26-WEEK ACTIVITY' : '26 周活跃热力'}</text>
+        <text x="36" y="216" font-family="${fontSans}" font-size="12" font-weight="600" fill="${inkMuted}">${en ? '26-Week Activity' : '26 周活跃热力'}</text>
         ${hmCells || `<text x="36" y="264" font-family="${fontSans}" font-size="12" fill="${inkMuted}">${en ? 'No activity data yet' : '暂无热力数据'}</text>`}
-        <text x="412" y="216" font-family="${fontSans}" font-size="11.5" font-weight="600" fill="${inkMuted}">${en ? 'TOP MODELS' : '主力模型'}</text>
+        <text x="412" y="216" font-family="${fontSans}" font-size="12" font-weight="600" fill="${inkMuted}">${en ? 'Top Models' : '主力模型'}</text>
         ${modelRows || `<text x="412" y="252" font-family="${fontSans}" font-size="12" fill="${inkMuted}">${en ? 'No model usage in this period' : '当前区间暂无模型记录'}</text>`}
         <line x1="36" y1="398" x2="764" y2="398" stroke="${border}" stroke-width="1"/>
-        <text x="36" y="426" font-family="${fontSans}" font-size="11.5" fill="${inkSub}">${esc(projLine.slice(0, 86))}</text>
-        <text x="764" y="426" text-anchor="end" font-family="${fontMono}" font-size="11" fill="${inkMuted}">github.com/realchendahuang/AgyMate</text>
+        <text x="36" y="426" font-family="${fontSans}" font-size="12" fill="${inkSub}">${esc(projLine.slice(0, 86))}</text>
+        <text x="764" y="426" text-anchor="end" font-family="${fontMono}" font-size="12" fill="${inkMuted}">github.com/realchendahuang/AgyMate</text>
       </svg>`;
     };
 
@@ -4184,6 +5532,17 @@
           warnActiveMinutes: Number($('cfg-colab-warnmin').value || 30),
           lowBalanceCcu: Number($('cfg-colab-lowccu').value ?? 200),
         },
+        dock: {
+          enabled: getSwitch('cfg-dock-enabled'),
+          stateDir: $('cfg-dock-statedir')?.value.trim() || '',
+          parentRoots: base.dock?.parentRoots || [],
+          maxIdlePerMount: Number($('cfg-dock-maxidle')?.value || 3),
+          defaultTimeoutMin: Number($('cfg-dock-timeout')?.value || 15),
+          autoRestart: getSwitch('cfg-dock-autorestart'),
+          notifyOnDone: getSwitch('cfg-dock-ndone'),
+          notifyOnAttention: getSwitch('cfg-dock-nattn'),
+          notifyOnFailure: getSwitch('cfg-dock-nfail'),
+        },
       };
       try {
         state.config = await api('/api/config', { method: 'PUT', body: JSON.stringify(next) });
@@ -4197,6 +5556,616 @@
         showStatus('保存设置失败：' + humanizeError(err), 'err');
       } finally {
         setBtnBusy(saveBtn, false);
+      }
+    });
+
+    // 子代理（GeminiDock）操作事件绑定
+    $('btn-dock-check')?.addEventListener('click', () => loadDock(true));
+    $('btn-dock-dispatch')?.addEventListener('click', () => openDockDispatchModal());
+    $('btn-dock-prepare')?.addEventListener('click', () => openDockPrepareModal());
+
+    $('btn-dock-connect')?.addEventListener('click', async () => {
+      const dir = $('dock-connect-dir')?.value.trim();
+      if (!dir) {
+        showStatus('请输入要关联的父目录路径', 'warn');
+        return;
+      }
+      const btn = $('btn-dock-connect');
+      setBtnBusy(btn, true, '关联中…');
+      try {
+        const res = await api('/api/dock/connect-folder', { method: 'POST', body: JSON.stringify({ dir }) });
+        state.dock = res.dock || state.dock;
+        $('dock-connect-dir').value = '';
+        renderDock();
+        showStatus('父目录已关联就绪', 'ok');
+      } catch (err) {
+        showStatus('关联目录失败：' + humanizeError(err), 'err');
+      } finally {
+        setBtnBusy(btn, false);
+      }
+    });
+
+    $('dock-alert-banner')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-dock-banner]');
+      if (!btn) return;
+      const act = btn.dataset.dockBanner;
+      if (act === 'recheck') {
+        loadDock(true);
+      } else if (act === 'resume') {
+        setBtnBusy(btn, true, '恢复中…');
+        try {
+          const res = await api('/api/dock/resume', { method: 'POST' });
+          state.dock = res.dock || state.dock;
+          renderDock();
+          showStatus('已解除停工熔断', 'ok');
+        } catch (err) {
+          showStatus('恢复失败：' + humanizeError(err), 'err');
+        } finally {
+          setBtnBusy(btn, false);
+        }
+      } else if (act === 'build-helper') {
+        setBtnBusy(btn, true, '编译中…');
+        try {
+          const res = await api('/api/dock/build-helper', { method: 'POST' });
+          state.dock = res.dock || state.dock;
+          renderDock();
+          showStatus('内置 Swift 助手编译完成', 'ok');
+        } catch (err) {
+          showStatus('编译失败：' + humanizeError(err), 'err');
+        } finally {
+          setBtnBusy(btn, false);
+        }
+      }
+    });
+
+    $('dock-folders-list')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-dock-folder-act]');
+      if (!btn) return;
+      const act = btn.dataset.dockFolderAct;
+      const dir = btn.dataset.dir || '';
+      if (act === 'prepare') openDockPrepareModal(dir);
+      else if (act === 'dispatch') openDockDispatchModal({ dir });
+    });
+
+    $('dock-pool-list')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-dock-slot-act]');
+      if (!btn) return;
+      const act = btn.dataset.dockSlotAct;
+      const cid = btn.dataset.cid || '';
+      const dir = btn.dataset.dir || '';
+      if (act === 'followup') {
+        openDockDispatchModal({ dir, convId: cid });
+      } else if (act === 'reset') {
+        setBtnBusy(btn, true, '释放中…');
+        try {
+          const res = await api(`/api/dock/pool/${encodeURIComponent(cid)}/reset`, { method: 'POST' });
+          state.dock = res.dock || state.dock;
+          renderDock();
+          showStatus(`槽位 ${cid} 已释放回池`, 'ok');
+        } catch (err) {
+          showStatus('释放失败：' + humanizeError(err), 'err');
+        } finally {
+          setBtnBusy(btn, false);
+        }
+      } else if (act === 'remove') {
+        setBtnBusy(btn, true, '移除中…');
+        try {
+          const res = await api(`/api/dock/pool/${encodeURIComponent(cid)}/remove`, { method: 'POST' });
+          state.dock = res.dock || state.dock;
+          renderDock();
+          showStatus(`槽位 ${cid} 已移出复用池`, 'ok');
+        } catch (err) {
+          showStatus('移除失败：' + humanizeError(err), 'err');
+        } finally {
+          setBtnBusy(btn, false);
+        }
+      }
+    });
+
+    $('dock-tasks-list')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-dock-task-act]');
+      if (!btn) return;
+      const act = btn.dataset.dockTaskAct;
+      const tid = btn.dataset.tid || '';
+      const cid = btn.dataset.cid || '';
+      const dir = btn.dataset.dir || '';
+      if (act === 'view') {
+        openDockTaskResult(tid);
+      } else if (act === 'followup') {
+        openDockDispatchModal({ dir, convId: cid });
+      } else if (act === 'stop') {
+        openConfirmModal({
+          title: '停止子代理任务',
+          sub: tid,
+          desc: '将向 Gemini.app 发送停止指令并释放对应会话槽位，已落盘的中间结果会保留在 .gemini-task 目录中。',
+          okLabel: '确认停止',
+          onConfirm: async () => {
+            const res = await api(`/api/dock/tasks/${encodeURIComponent(tid)}/stop`, {
+              method: 'POST',
+              body: JSON.stringify({ convId: cid }),
+            });
+            state.dock = res.dock || state.dock;
+            renderDock();
+            showStatus(`已发送停止指令 (${tid})`, 'ok');
+          },
+        });
+      } else if (act === 'steer') {
+        openDetailModal({
+          title: '运行中插话改派',
+          sub: `任务 ${tid}`,
+          bodyHtml: `
+            <div class="dock-brief-block" style="border-top:none;padding:0">
+              <label class="label" for="dock-steer-input">输入新的修正或改派指令</label>
+              <textarea id="dock-steer-input" class="dock-textarea" rows="5" placeholder="例如：跳过文档修改，优先补齐单元测试并跑通 go test。"></textarea>
+            </div>
+          `,
+          actions: [
+            {
+              label: '发送插话指令',
+              cls: 'primary',
+              closeOnDone: true,
+              onClick: async () => {
+                const msg = $('dock-steer-input')?.value.trim() || '';
+                if (!msg) {
+                  showStatus('插话内容不能为空', 'warn');
+                  return;
+                }
+                await api(`/api/dock/tasks/${encodeURIComponent(tid)}/steer`, {
+                  method: 'POST',
+                  body: JSON.stringify({ convId: cid, message: msg }),
+                });
+                showStatus('已下发中途插话指令', 'ok');
+                loadDock(false);
+              },
+            },
+          ],
+        });
+      }
+    });
+
+    // 派发模态框事件
+    $('dd-close-btn')?.addEventListener('click', () => closeModal($('dock-dispatch-modal')));
+    $('dd-cancel-btn')?.addEventListener('click', () => closeModal($('dock-dispatch-modal')));
+    $('dd-check-mount')?.addEventListener('click', async () => {
+      const dir = $('dd-dir')?.value.trim();
+      if (!dir) return;
+      const hint = $('dd-mount-hint');
+      hint.hidden = false;
+      hint.textContent = '校验挂载中…';
+      try {
+        const res = await api('/api/dock/resolve-mount', { method: 'POST', body: JSON.stringify({ dir }) });
+        const r = res.result || {};
+        if (r.folder_mode === 'exact' || r.folder_mode === 'parent') {
+          hint.textContent = `✓ 已命中（${r.folder_mode}）→ ${r.mount_dir}`;
+        } else {
+          hint.textContent = '⚠ 未在当前账号的已连接父目录内，请先关联父目录';
+        }
+      } catch (err) {
+        hint.textContent = '校验失败：' + humanizeError(err);
+      }
+    });
+    $('dock-dispatch-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = $('dd-error');
+      const submitBtn = $('dd-submit-btn');
+      errBox.hidden = true;
+      const body = {
+        dir: $('dd-dir').value.trim(),
+        briefText: $('dd-brief').value,
+        convId: $('dd-conv-id').value.trim(),
+        convTitle: $('dd-conv-title').value.trim(),
+        timeoutMin: Number($('dd-timeout').value || 15),
+        qualityGate: getSwitch('dd-quality-gate'),
+        allowFolderMenu: getSwitch('dd-allow-menu'),
+      };
+      setBtnBusy(submitBtn, true, '派发中…');
+      try {
+        const res = await api('/api/dock/dispatch', { method: 'POST', body: JSON.stringify(body) });
+        state.dock = res.dock || state.dock;
+        closeModal($('dock-dispatch-modal'));
+        renderDock();
+        showStatus(`后台任务已入队 (${res.taskId || 'ok'})`, 'ok');
+      } catch (err) {
+        errBox.textContent = humanizeError(err);
+        errBox.hidden = false;
+      } finally {
+        setBtnBusy(submitBtn, false);
+      }
+    });
+
+    // 预建槽位模态框事件
+    $('dp-close-btn')?.addEventListener('click', () => closeModal($('dock-prepare-modal')));
+    $('dp-cancel-btn')?.addEventListener('click', () => closeModal($('dock-prepare-modal')));
+    $('dock-prepare-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = $('dp-error');
+      const submitBtn = $('dp-submit-btn');
+      errBox.hidden = true;
+      setBtnBusy(submitBtn, true, '预建中…');
+      try {
+        const res = await api('/api/dock/pool/prepare', {
+          method: 'POST',
+          body: JSON.stringify({
+            dir: $('dp-dir').value.trim(),
+            count: Number($('dp-count').value || 2),
+          }),
+        });
+        state.dock = res.dock || state.dock;
+        closeModal($('dock-prepare-modal'));
+        renderDock();
+        showStatus(`已预建 ${(res.created || []).length} 个复用槽位`, 'ok');
+      } catch (err) {
+        errBox.textContent = humanizeError(err);
+        errBox.hidden = false;
+      } finally {
+        setBtnBusy(submitBtn, false);
+      }
+    });
+
+    // ---- Colab 云算力工作台事件 ----
+    $('btn-colab-wb-check')?.addEventListener('click', () => loadColabWorkbench(true));
+    $('btn-colab-wb-login')?.addEventListener('click', (e) => openColabLoginPicker(e.currentTarget));
+    $('btn-colab-vm-start')?.addEventListener('click', () => openColabStartModal());
+    $('btn-colab-wb-nuke')?.addEventListener('click', () => {
+      openConfirmModal({
+        title: '一键强制清场所有活跃 Colab VM？',
+        desc: '将立即销毁所有绑定账号下正在运行的云端 Colab GPU 实例（含孤儿实例），停止 CCU 计费。',
+        okText: '确认清场',
+        danger: true,
+        onConfirm: async () => {
+          await api('/api/colab/nuke', { method: 'POST', body: '{}' });
+          showStatus('Colab 云端实例已全部清场', 'ok');
+          loadColabWorkbench(true);
+          loadOverview(true);
+        },
+      });
+    });
+
+    $('btn-cw-inspect')?.addEventListener('click', async () => {
+      const repo = $('cw-repo')?.value.trim() || '';
+      if (!repo) {
+        showStatus('请先输入 Hugging Face 仓库名（如 unsloth/Qwen3-30B-A3B-GGUF）', 'warn');
+        return;
+      }
+      const btn = $('btn-cw-inspect');
+      setBtnBusy(btn, true, '检测中…');
+      try {
+        const headers = {};
+        const tok = $('cw-hftoken')?.value.trim();
+        if (tok) headers['X-HF-Token'] = tok;
+        const res = await api(`/api/colab/hf/inspect?repo=${encodeURIComponent(repo)}`, { headers });
+        state.colabInspect = res.inspection || null;
+        renderColabInspectBox();
+        showStatus(`已解析 ${res.inspection?.variants?.length || 0} 个 GGUF 量化档位`, 'ok');
+      } catch (err) {
+        showStatus('检测仓库失败：' + humanizeError(err), 'err');
+      } finally {
+        setBtnBusy(btn, false);
+      }
+    });
+
+    $('colab-deploy-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('btn-cw-deploy');
+      setBtnBusy(btn, true, '提交中…');
+      try {
+        const body = {
+          repo: $('cw-repo').value.trim(),
+          gpu: $('cw-gpu').value,
+          quant: $('cw-quant').value.trim() || 'auto',
+          minVramGib: Number($('cw-min-vram').value || 0),
+          localPort: Number($('cw-local-port').value || 0),
+          maxHours: Number($('cw-max-hours').value || 4),
+          idleTimeoutMin: Number($('cw-idle-min').value || 30),
+          spendingCapCcu: Number($('cw-spend-cap').value || 0),
+          ctx: Number($('cw-ctx')?.value || 0),
+          alias: $('cw-alias')?.value.trim() || '',
+          session: $('cw-session')?.value.trim() || '',
+          apiKey: $('cw-apikey')?.value.trim() || '',
+          hfToken: $('cw-hftoken')?.value.trim() || '',
+        };
+        const res = await api('/api/colab/deploy', { method: 'POST', body: JSON.stringify(body) });
+        state.colabWB = res.workbench || state.colabWB;
+        renderColabWorkbench();
+        showStatus(`已提交云端模型部署 (${res.deployment?.id || 'ok'})，进度将实时推送`, 'ok');
+      } catch (err) {
+        showStatus('提交部署失败：' + humanizeError(err), 'err');
+      } finally {
+        setBtnBusy(btn, false);
+      }
+    });
+
+    $('colab-tunnel-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('btn-ct-start');
+      setBtnBusy(btn, true, '开启中…');
+      try {
+        const res = await api('/api/colab/tunnels/start', {
+          method: 'POST',
+          body: JSON.stringify({
+            session: $('ct-session').value.trim(),
+            remotePort: Number($('ct-remote').value || 8000),
+            localPort: Number($('ct-local').value || 0),
+          }),
+        });
+        state.colabWB = res.workbench || state.colabWB;
+        renderColabWorkbench();
+        showStatus(`回环隧道已开启：${res.tunnel?.localUrl || 'ok'}`, 'ok');
+      } catch (err) {
+        showStatus('开启转发失败：' + humanizeError(err), 'err');
+      } finally {
+        setBtnBusy(btn, false);
+      }
+    });
+
+    $('colab-notebook-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('btn-nb-run');
+      setBtnBusy(btn, true, '提交中…');
+      try {
+        const res = await api('/api/colab/notebook/run', {
+          method: 'POST',
+          body: JSON.stringify({
+            notebookUrl: $('nb-url').value.trim(),
+            parametersJson: $('nb-params').value.trim(),
+            gpu: $('nb-gpu').value,
+          }),
+        });
+        state.colabWB = res.workbench || state.colabWB;
+        renderColabWorkbench();
+        showStatus(`离线 Notebook 作业已提交 (${res.deployment?.id || 'ok'})`, 'ok');
+      } catch (err) {
+        showStatus('提交 Notebook 失败：' + humanizeError(err), 'err');
+      } finally {
+        setBtnBusy(btn, false);
+      }
+    });
+
+    $('view-colab')?.addEventListener('click', async (e) => {
+      const presetBtn = e.target.closest('[data-cw-preset-repo]');
+      if (presetBtn) {
+        $('cw-repo').value = presetBtn.dataset.cwPresetRepo || '';
+        if (presetBtn.dataset.cwPresetGpu) $('cw-gpu').value = presetBtn.dataset.cwPresetGpu;
+        if ($('cw-min-vram')) $('cw-min-vram').value = presetBtn.dataset.cwPresetVram || '0';
+        if ($('cw-ctx')) $('cw-ctx').value = presetBtn.dataset.cwPresetCtx || '0';
+        showStatus(`已填充预置模型 ${presetBtn.dataset.cwPresetRepo}`, 'ok');
+        return;
+      }
+      const extBtn = e.target.closest('[data-open-ext]');
+      if (extBtn) {
+        openExternalLink(extBtn.dataset.openExt);
+        return;
+      }
+      const depStop = e.target.closest('[data-cw-dep-stop]');
+      if (depStop) {
+        const depId = depStop.dataset.cwDepStop;
+        openConfirmModal({
+          title: '停止部署并释放云端 GPU？',
+          desc: `将先关闭本地 SSH 隧道，再释放部署 ${depId} 关联的 Colab VM 停止计费。`,
+          okText: '确认停止',
+          danger: true,
+          onConfirm: async () => {
+            const res = await api(`/api/colab/deploy/${encodeURIComponent(depId)}/stop`, {
+              method: 'POST',
+              body: JSON.stringify({ stopSession: true }),
+            });
+            state.colabWB = res.workbench || state.colabWB;
+            renderColabWorkbench();
+            showStatus('部署与关联 VM 已释放', 'ok');
+          },
+        });
+        return;
+      }
+      const extSess = e.target.closest('[data-cw-sess-extend]');
+      if (extSess) {
+        const name = extSess.dataset.cwSessExtend;
+        setBtnBusy(extSess, true, '续时中…');
+        try {
+          const res = await api(`/api/colab/sessions/${encodeURIComponent(name)}/extend`, {
+            method: 'POST',
+            body: JSON.stringify({ addHours: 2 }),
+          });
+          state.colabWB = res.workbench || state.colabWB;
+          renderColabWorkbench();
+          showStatus(`已为 ${name} 延长看门狗 +2h`, 'ok');
+        } catch (err) {
+          showStatus('续时失败：' + humanizeError(err), 'err');
+        } finally {
+          setBtnBusy(extSess, false);
+        }
+        return;
+      }
+      const fwdSess = e.target.closest('[data-cw-sess-fwd]');
+      if (fwdSess) {
+        const name = fwdSess.dataset.cwSessFwd;
+        if ($('ct-session')) {
+          $('ct-session').value = name;
+          $('ct-session').focus();
+        }
+        return;
+      }
+      const stopSess = e.target.closest('[data-cw-sess-stop]');
+      if (stopSess) {
+        const name = stopSess.dataset.cwSessStop;
+        openConfirmModal({
+          title: `释放 Colab VM「${name}」？`,
+          desc: '将先关闭所有关联回环隧道，再释放云端运行时停止计费。',
+          okText: '立即释放',
+          danger: true,
+          onConfirm: async () => {
+            const res = await api(`/api/colab/sessions/${encodeURIComponent(name)}/stop`, { method: 'POST', body: '{}' });
+            state.colabWB = res.workbench || state.colabWB;
+            renderColabWorkbench();
+            showStatus(`VM ${name} 已停止计费`, 'ok');
+          },
+        });
+        return;
+      }
+      const tunStop = e.target.closest('[data-cw-tun-stop]');
+      if (tunStop) {
+        const tid = tunStop.dataset.cwTunStop;
+        const res = await api(`/api/colab/tunnels/${encodeURIComponent(tid)}/stop`, { method: 'POST', body: '{}' });
+        state.colabWB = res.workbench || state.colabWB;
+        renderColabWorkbench();
+        showStatus('本地回环隧道已关闭', 'ok');
+      }
+    });
+
+    $('cs-close-btn')?.addEventListener('click', () => closeModal($('colab-start-modal')));
+    $('cs-cancel-btn')?.addEventListener('click', () => closeModal($('colab-start-modal')));
+    $('colab-start-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const errBox = $('cs-error');
+      const submitBtn = $('cs-submit-btn');
+      errBox.hidden = true;
+      setBtnBusy(submitBtn, true, '分配 GPU 中…');
+      try {
+        const res = await api('/api/colab/sessions/start', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: $('cs-name').value.trim(),
+            gpu: $('cs-gpu').value,
+            minVramGib: Number($('cs-min-vram').value || 0),
+            highMem: getSwitch('cs-highmem'),
+            maxHours: Number($('cs-max-hours').value || 4),
+            idleTimeoutMin: Number($('cs-idle-min').value || 30),
+            spendingCapCcu: Number($('cs-spend-cap').value || 0),
+            balanceFloorCcu: Number($('cs-bal-floor').value || 0),
+          }),
+        });
+        state.colabWB = res.workbench || state.colabWB;
+        closeModal($('colab-start-modal'));
+        renderColabWorkbench();
+        showStatus(`GPU 会话 ${res.session?.name || ''} 已就绪`, 'ok');
+      } catch (err) {
+        errBox.textContent = humanizeError(err);
+        errBox.hidden = false;
+      } finally {
+        setBtnBusy(submitBtn, false);
+      }
+    });
+
+    // ---- Ultra 权益宝库事件 ----
+    $('perks-tier-select')?.addEventListener('change', async (e) => {
+      try {
+        const res = await api('/api/perks/checkin', {
+          method: 'POST',
+          body: JSON.stringify({ planTier: e.target.value }),
+        });
+        state.perks = res.perks || state.perks;
+        renderPerks();
+        showStatus('已更新订阅套餐核算口径', 'ok');
+      } catch (err) {
+        showStatus('切换套餐失败：' + humanizeError(err), 'err');
+      }
+    });
+
+    $('btn-perks-probe')?.addEventListener('click', async () => {
+      const btn = $('btn-perks-probe');
+      setBtnBusy(btn, true, '体检中…');
+      try {
+        const res = await api('/api/perks/probe', { method: 'POST', body: '{}' });
+        state.perks = res.perks || state.perks;
+        renderPerks();
+        showStatus('已完成本机 gcloud 预算护栏、API Key 与第三方代理体检', 'ok');
+      } catch (err) {
+        showStatus('权益体检失败：' + humanizeError(err), 'err');
+      } finally {
+        setBtnBusy(btn, false);
+      }
+    });
+
+    $('perks-apikey-form')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const raw = $('perks-apikey-input')?.value.trim() || '';
+      if (!raw) {
+        showStatus('请粘贴 GEMINI_API_KEY 后再保存', 'warn');
+        return;
+      }
+      const btn = $('btn-perks-key-save');
+      setBtnBusy(btn, true, '验活中…');
+      try {
+        const res = await api('/api/perks/apikey', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'save', apiKey: raw, verifyNow: true }),
+        });
+        $('perks-apikey-input').value = '';
+        state.perks = res.perks || state.perks;
+        renderPerks();
+        if (res.apiKey?.verified) {
+          showStatus(`密钥已加密落盘 (0600) 且验活通过（${res.apiKey.modelCount} 个模型）`, 'ok');
+        } else {
+          showStatus('密钥已保存，但验活未通过：' + (res.apiKey?.error || '请检查 Key'), 'warn');
+        }
+      } catch (err) {
+        showStatus('保存密钥失败：' + humanizeError(err), 'err');
+      } finally {
+        setBtnBusy(btn, false);
+      }
+    });
+
+    $('btn-perks-key-verify')?.addEventListener('click', async () => {
+      const btn = $('btn-perks-key-verify');
+      setBtnBusy(btn, true, '验活中…');
+      try {
+        const res = await api('/api/perks/apikey/verify', { method: 'POST', body: '{}' });
+        state.perks = res.perks || state.perks;
+        renderPerks();
+        if (res.ok) {
+          showStatus(`GEMINI_API_KEY 验活通过 (${res.apiKey?.latencyMs || 0}ms)`, 'ok');
+        } else {
+          showStatus('验活未通过：' + (res.apiKey?.error || ''), 'warn');
+        }
+      } catch (err) {
+        showStatus('验活失败：' + humanizeError(err), 'err');
+      } finally {
+        setBtnBusy(btn, false);
+      }
+    });
+
+    $('btn-perks-key-clear')?.addEventListener('click', () => {
+      openConfirmModal({
+        title: '清除本地保存的 GEMINI_API_KEY？',
+        desc: '将删除 ~/.config/agymate/gemini_api_key 文件（不会影响系统环境变量）。',
+        okText: '确认清除',
+        danger: true,
+        onConfirm: async () => {
+          const res = await api('/api/perks/apikey', { method: 'POST', body: JSON.stringify({ action: 'clear' }) });
+          state.perks = res.perks || state.perks;
+          renderPerks();
+          showStatus('已清除本地保存的 GEMINI_API_KEY', 'ok');
+        },
+      });
+    });
+
+    $('view-perks')?.addEventListener('click', async (e) => {
+      const navBtn = e.target.closest('[data-perk-view]');
+      if (navBtn) {
+        switchView(navBtn.dataset.perkView);
+        return;
+      }
+      const extBtn = e.target.closest('[data-open-ext]');
+      if (extBtn) {
+        openExternalLink(extBtn.dataset.openExt);
+        return;
+      }
+      const chkBtn = e.target.closest('[data-perk-check]');
+      if (chkBtn) {
+        const key = chkBtn.dataset.perkCheck;
+        const val = chkBtn.dataset.perkVal === '1';
+        let body = {};
+        if (key === 'gcp_current_month') body = { claimCurrentMonth: val };
+        else if (key === 'auto_apply') body = { autoApplyEnabled: val };
+        else if (key === 'prepay_activated') body = { prepayActivated: val };
+        else body = { manualChecks: { [key]: val } };
+        try {
+          const res = await api('/api/perks/checkin', { method: 'POST', body: JSON.stringify(body) });
+          state.perks = res.perks || state.perks;
+          renderPerks();
+          showStatus(val ? '已更新打卡状态' : '已取消标记', 'ok');
+        } catch (err) {
+          showStatus('更新状态失败：' + humanizeError(err), 'err');
+        }
       }
     });
 
@@ -4305,6 +6274,7 @@
   requestAnimationFrame(() => syncAllSegs(true));
   connectSSE();
   loadOverview(false);
+  api('/api/perks').then((p) => { state.perks = p; syncPerksNavBadge(p); }).catch(() => {});
   const initialRoute = parseHashRoute();
   if (initialRoute) {
     if (initialRoute.view === 'telemetry' && initialRoute.workspace) {

@@ -76,23 +76,25 @@ type HealOptions struct {
 
 // HealReport summarizes repairs performed on a profile.
 type HealReport struct {
-	Profile           string   `json:"profile"`
-	SkippedRunning    bool     `json:"skippedRunning"`
-	LocksCleaned      []string `json:"locksCleaned,omitempty"`
-	VersionChanged    bool     `json:"versionChanged"`
-	OldVersion        string   `json:"oldVersion,omitempty"`
-	NewVersion        string   `json:"newVersion,omitempty"`
-	CachesPurged      []string `json:"cachesPurged,omitempty"`
+	Profile            string   `json:"profile"`
+	SkippedRunning     bool     `json:"skippedRunning"`
+	LocksCleaned       []string `json:"locksCleaned,omitempty"`
+	VersionChanged     bool     `json:"versionChanged"`
+	OldVersion         string   `json:"oldVersion,omitempty"`
+	NewVersion         string   `json:"newVersion,omitempty"`
+	CachesPurged       []string `json:"cachesPurged,omitempty"`
 	SymlinksRepaired   []string `json:"symlinksRepaired,omitempty"`
 	SymlinksRemoved    []string `json:"symlinksRemoved,omitempty"`
 	SymlinksMigrated   []string `json:"symlinksMigrated,omitempty"`
 	ShellBridgeUpdated []string `json:"shellBridgeUpdated,omitempty"`
 	BackupDir          string   `json:"backupDir,omitempty"`
-	PolicyBefore      string   `json:"policyBefore,omitempty"`
-	PolicyAfter       string   `json:"policyAfter,omitempty"`
-	PolicyUpgraded    bool     `json:"policyUpgraded,omitempty"`
-	GeminiSynced      []string `json:"geminiSynced,omitempty"`
-	UpdaterSuppressed bool     `json:"updaterSuppressed"`
+	PolicyBefore       string   `json:"policyBefore,omitempty"`
+	PolicyAfter        string   `json:"policyAfter,omitempty"`
+	PolicyUpgraded     bool     `json:"policyUpgraded,omitempty"`
+	GeminiSynced       []string `json:"geminiSynced,omitempty"`
+	UpdaterSuppressed  bool     `json:"updaterSuppressed"`
+	AppVersion         string   `json:"appVersion,omitempty"`
+	NeedsRestart       bool     `json:"needsRestart,omitempty"`
 }
 
 // CreateProfileOpts configures creation of a new isolated Antigravity profile.
@@ -650,22 +652,32 @@ func HealProfileWithOptions(cfg config.Config, name string, opts HealOptions) (H
 	// without touching data/ locks or killing running processes.
 	realHome := ResolveHostHome()
 	meta := readProfileMeta(profileDir)
+	metaDirty := false
+	if meta.Name == "" {
+		meta.Name = name
+		metaDirty = true
+	}
+	if meta.Version == 0 {
+		meta.Version = 1
+		metaDirty = true
+	}
+	if !running && strings.TrimSpace(meta.CreatedAt) == "" {
+		meta.CreatedAt = time.Now().Format(time.RFC3339)
+		metaDirty = true
+	}
 	report.PolicyBefore = meta.SymlinkPolicy
 	report.PolicyAfter = meta.SymlinkPolicy
 
 	if opts.UpgradePolicy != "" && opts.UpgradePolicy != meta.SymlinkPolicy {
 		meta.SymlinkPolicy = opts.UpgradePolicy
-		if meta.Name == "" {
-			meta.Name = name
-		}
-		if meta.Version == 0 {
-			meta.Version = 1
-		}
-		if err := writeProfileMeta(profileDir, meta); err != nil {
-			return HealReport{}, fmt.Errorf("更新实例策略失败: %w", err)
-		}
+		metaDirty = true
 		report.PolicyAfter = meta.SymlinkPolicy
 		report.PolicyUpgraded = true
+	}
+	if metaDirty {
+		if err := writeProfileMeta(profileDir, meta); err != nil {
+			return HealReport{}, fmt.Errorf("更新实例元数据失败: %w", err)
+		}
 	}
 
 	backup := newBackupSession(profileDir)
@@ -692,6 +704,12 @@ func HealProfileWithOptions(cfg config.Config, name string, opts HealOptions) (H
 
 	if running {
 		report.SkippedRunning = true
+		curVer := ReadAppBundleVersion(config.ExpandPath(cfg.Paths.MainAppPath))
+		report.AppVersion = curVer
+		// LastAppVersion only advances on a clean stopped heal. If it lags the installed
+		// bundle, the window is still executing the pre-update binary and must be
+		// gracefully restarted before old caches can be purged.
+		report.NeedsRestart = curVer != "" && !sameAppVersion(meta.LastAppVersion, curVer)
 		return report, nil
 	}
 
@@ -712,9 +730,10 @@ func HealProfileWithOptions(cfg config.Config, name string, opts HealOptions) (H
 	}
 
 	curVer := ReadAppBundleVersion(config.ExpandPath(cfg.Paths.MainAppPath))
+	report.AppVersion = curVer
 	report.OldVersion = meta.LastAppVersion
 	report.NewVersion = curVer
-	report.VersionChanged = curVer != "" && meta.LastAppVersion != curVer
+	report.VersionChanged = curVer != "" && !sameAppVersion(meta.LastAppVersion, curVer)
 
 	if (report.VersionChanged || opts.Force) && dirExists(dataDir) {
 		for _, cdir := range ephemeralCacheDirs {
@@ -725,9 +744,14 @@ func HealProfileWithOptions(cfg config.Config, name string, opts HealOptions) (H
 				}
 			}
 		}
-		if curVer != "" {
-			meta.LastAppVersion = curVer
-			_ = writeProfileMeta(profileDir, meta)
+	}
+	if curVer != "" && !sameAppVersion(meta.LastAppVersion, curVer) {
+		meta.LastAppVersion = curVer
+		metaDirty = true
+	}
+	if metaDirty {
+		if err := writeProfileMeta(profileDir, meta); err != nil {
+			return report, fmt.Errorf("记录实例版本失败: %w", err)
 		}
 	}
 

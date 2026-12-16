@@ -13,7 +13,26 @@ Third-Party Notices & Attributions
    Users may override it at any time via `AGYMATE_COLAB_CLIENT_ID` and
    `AGYMATE_COLAB_CLIENT_SECRET`.
 
-2. Direct Go & JS Open-Source Dependencies
+2. GeminiDock (MIT License)
+   AgyMate's native Pure Go Gemini.app Task mode background subagent engine in
+   `internal/dock/` embeds `ax_helper.swift` and adapts the zero-popup
+   conversation pool scheduling architecture from `hejingzhouai/geminidock`
+   (Copyright (c) 2026 GeminiDock contributors, licensed under the MIT License).
+
+3. Colab Playground (MIT License)
+   AgyMate's Google Colab cloud model workbench in `internal/colab/` embeds
+   `watchdog.py`, `proxy_guard.py`, `llama_worker.py`, and `notebook_worker.py`
+   and ports the GGUF VRAM/KV quantization estimator from `scarletkc/colab-playground`
+   (Copyright (c) 2026 ScarletKc, licensed under the MIT License).
+
+4. Tone UI Design System & Bundled Open-Source Typefaces
+   - Tone UI (`TN-BRAND-111`, v12.0) design tokens and specifications from
+     `realchendahuang/tonenote` (https://tonenote.chendahuang.com, MIT License).
+   - Instrument Sans Variable, Inter v4.1 Variable, and IBM Plex Mono bundled
+     under `frontend/fonts/` (SIL Open Font License 1.1; full texts in
+     `frontend/fonts/licenses/`).
+
+5. Direct Go & JS Open-Source Dependencies
    - github.com/spf13/cobra (Apache-2.0)
    - github.com/coder/websocket (ISC)
    - modernc.org/sqlite (BSD-3-Clause)

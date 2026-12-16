@@ -136,6 +136,30 @@
         "warnActiveMinutes": { "type": "integer", "minimum": 1, "default": 30 },
         "lowBalanceCcu": { "type": "number", "minimum": 0, "default": 200 }
       }
+    },
+    "dock": {
+      "type": "object",
+      "description": "Built-in Pure Go Gemini.app Task mode background subagent engine (Apple Silicon macOS 15+).",
+      "properties": {
+        "enabled": { "type": "boolean", "default": false },
+        "stateDir": {
+          "type": "string",
+          "default": "",
+          "description": "Persistent state directory for conversation pool, tasks, and locks (defaults to ~/.local/share/agymate/dock/state)."
+        },
+        "parentRoots": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "description": "Optional default parent project roots to pre-connect in Gemini.app."
+        },
+        "maxIdlePerMount": { "type": "integer", "minimum": 1, "default": 3 },
+        "defaultTimeoutMin": { "type": "number", "exclusiveMinimum": 0, "default": 15 },
+        "autoRestart": { "type": "boolean", "default": true },
+        "notifyOnDone": { "type": "boolean", "default": true },
+        "notifyOnAttention": { "type": "boolean", "default": true },
+        "notifyOnFailure": { "type": "boolean", "default": true }
+      }
     }
   }
 }

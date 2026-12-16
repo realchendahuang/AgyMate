@@ -1,16 +1,20 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
   <defs>
-    <linearGradient id="agPluginBg" x1="16" y1="14" x2="112" y2="114" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#114647"/>
-      <stop offset="100%" stop-color="#0b1f29"/>
-    </linearGradient>
-    <linearGradient id="agPluginMint" x1="34" y1="28" x2="94" y2="98" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5eead4"/>
-      <stop offset="100%" stop-color="#14b8a6"/>
+    <linearGradient id="tone-rim" x1="12" y1="12" x2="116" y2="116" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fdfdfc" stop-opacity="0.22"/>
+      <stop offset="50%" stop-color="#fdfdfc" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#fdfdfc" stop-opacity="0.14"/>
     </linearGradient>
   </defs>
-  <rect x="13" y="13" width="102" height="102" rx="26" fill="url(#agPluginBg)" stroke="#5eead4" stroke-opacity="0.28" stroke-width="2"/>
-  <ellipse cx="64" cy="67" rx="37" ry="17.5" transform="rotate(-22 64 67)" stroke="#5eead4" stroke-opacity="0.42" stroke-width="3.8"/>
-  <path d="M64 30L90.5 92H77.8L71.5 76.4H56.5L50.2 92H37.5L64 30ZM64 48L59.7 66.2H68.3L64 48Z" fill="url(#agPluginMint)"/>
-  <circle cx="93" cy="39" r="6" fill="#34d399"/>
+  <rect x="8" y="8" width="112" height="112" rx="28" fill="#1a1a17"/>
+  <rect x="9.5" y="9.5" width="109" height="109" rx="26.5" stroke="url(#tone-rim)" stroke-width="3"/>
+  <g stroke="#f0f0ec" stroke-width="7.2" stroke-linecap="round">
+    <line x1="64" y1="26" x2="64" y2="46"/>
+    <line x1="64" y1="82" x2="64" y2="102"/>
+    <line x1="31" y1="45" x2="48.4" y2="55"/>
+    <line x1="79.6" y1="73" x2="97" y2="83"/>
+    <line x1="97" y1="45" x2="79.6" y2="55"/>
+    <line x1="48.4" y1="73" x2="31" y2="83"/>
+  </g>
+  <circle cx="64" cy="64" r="5.5" fill="#a1a09a"/>
 </svg>

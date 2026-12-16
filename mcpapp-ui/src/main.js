@@ -29,7 +29,59 @@ const state = {
   canOpenLinks: false,
 };
 
-const app = new App({ name: "AgyMate", version: "0.5.1" }, {});
+let hostThemeLocked = false;
+const app = new App({ name: "AgyMate", version: "0.6.1" }, {});
+
+const SVG_ICONS = {
+  check:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M5.5 8.1l1.7 1.7 3.3-3.5"/></svg>',
+  warn:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5L14 13H2L8 2.5Z"/><path d="M8 6.5v3"/><path d="M8 11.4h.01"/></svg>',
+  error:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M6 6l4 4M10 6l-4 4"/></svg>',
+  offline:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M5.5 8h5"/></svg>',
+  key:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="5.5" cy="8.5" r="2.5"/><path d="M7.6 7.1L13.5 2.5M11.5 4.1l1.5 1.5"/></svg>',
+  cpu:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="8" height="8" rx="1.5"/><path d="M6.5 2v2M9.5 2v2M6.5 12v2M9.5 12v2M2 6.5h2M2 9.5h2M12 6.5h2M12 9.5h2"/></svg>',
+  disk:
+    '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3.5" width="11" height="9" rx="1.75"/><path d="M2.5 9h11M10.5 10.75h.01"/></svg>',
+};
+
+function applyThemeMode(theme) {
+  const mode = theme === "dark" ? "dark" : "light";
+  applyDocumentTheme(mode);
+  document.documentElement.classList.toggle("dark", mode === "dark");
+  document.documentElement.setAttribute("data-tone-mode", mode);
+}
+
+function syncInitialTheme() {
+  if (hostThemeLocked) return;
+  const doc = document.documentElement;
+  const existing =
+    doc.getAttribute("data-theme") ||
+    doc.getAttribute("data-tone-mode") ||
+    (doc.classList.contains("dark") ? "dark" : "");
+  if (existing === "dark" || existing === "light") {
+    applyThemeMode(existing);
+    return;
+  }
+  const prefersDark = Boolean(
+    window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+  );
+  applyThemeMode(prefersDark ? "dark" : "light");
+}
+
+if (window.matchMedia) {
+  const mq = window.matchMedia("(prefers-color-scheme: dark)");
+  const onMediaChange = (e) => {
+    if (!hostThemeLocked) applyThemeMode(e.matches ? "dark" : "light");
+  };
+  if (typeof mq.addEventListener === "function") {
+    mq.addEventListener("change", onMediaChange);
+  }
+}
 
 function resolveActiveLang() {
   const pref = String(state.lang || "auto").toLowerCase();
@@ -42,9 +94,9 @@ function resolveActiveLang() {
 const EN_EXACT = {
   "Hub 实时": "Live",
   "直连模式": "Direct",
+  "直连": "Direct",
   "Web 控制台": "Web Console",
   "刷新": "Refresh",
-  "刷新中…": "Refreshing…",
   "总览": "Overview",
   "账单": "Billing",
   "会话": "Sessions",
@@ -52,6 +104,8 @@ const EN_EXACT = {
   "体检": "Doctor",
   "今日消费": "Today",
   "缓存节省": "Cache Saved",
+  "缓存读取节省": "Cache Saved",
+  "总 Token 吞吐": "Total Tokens",
   "本月回本": "Monthly ROI",
   "本月累计": "This Month",
   "客户端在线": "Online",
@@ -61,8 +115,11 @@ const EN_EXACT = {
   "空闲": "Idle",
   "离线": "Offline",
   "缓存": "Cached",
+  "系统默认": "System",
   "主客户端": "Main",
+  "IDE": "IDE",
   "IDE客户端": "IDE",
+  "独立空间": "Profile",
   "隔离沙盒": "Isolated",
   "外部实例": "External",
   "凭证有效": "Valid",
@@ -75,6 +132,7 @@ const EN_EXACT = {
   "不足1分钟": "<1m",
   "暂无配额数据": "No quota data",
   "加载中…": "Loading…",
+  "正在连接 AgyMate 服务…": "Connecting to AgyMate…",
   "暂无账号": "No accounts",
   "自动修复": "Auto Fix",
   "今日": "Today",
@@ -83,6 +141,9 @@ const EN_EXACT = {
   "近7天": "7d",
   "本月": "Month",
   "全部": "All",
+  "标准+缓存": "Std + Cache",
+  "优惠+缓存": "Promo + Cache",
+  "标准无缓存": "No Cache",
   "标准": "Std",
   "优惠": "Promo",
   "无缓存": "No Cache",
@@ -92,10 +153,15 @@ const EN_EXACT = {
   "启动": "Launch",
   "停止": "Stop",
   "自愈": "Heal",
+  "开启浮窗": "Enable HUD",
+  "无浮窗": "No HUD",
+  "账号串号": "Account Mismatch",
+  "共享钥匙串": "Shared Keychain",
   "进行中": "Active",
   "历史检索": "History",
   "暂无进行中会话": "No active sessions",
   "暂无历史会话": "No sessions",
+  "暂无调用记录": "No model calls",
   "暂无实例": "No profiles",
   "环境体检": "Health Check",
   "总占用": "Total",
@@ -112,6 +178,19 @@ const EN_EXACT = {
   "离线快照": "Cached snapshot",
   "操作完成": "Done",
   "查询失败": "Query failed",
+  "模型": "Model",
+  "调用": "Calls",
+  "输入": "Input",
+  "输出": "Output",
+  "等值账单": "Est. Cost",
+  "切换语言": "Switch language",
+  "切换货币": "Switch currency",
+  "时间范围": "Time range",
+  "计费口径": "Pricing mode",
+  "视图切换": "Views",
+  "无法连接 MCP App 宿主": "Failed to connect to MCP App host",
+  "未开启 CDP 端口，重启后启用浮窗": "CDP port disabled; relaunch to enable HUD",
+  "沙盒软链宿主钥匙串，请先执行自愈修复": "Sandbox linked to host keychain; run Heal first",
 };
 
 function translateMcpText(raw) {
@@ -122,7 +201,13 @@ function translateMcpText(raw) {
     out = trimmed
       .replace(/^([\d,]+) 次$/, "$1 calls")
       .replace(/^(\d+) 账号$/, "$1 accounts")
+      .replace(/^(\d+) 条$/, "$1 items")
+      .replace(/^运行 (\d+)$/, "Running $1")
       .replace(/^命中 ([\d.]+%)$/, "Hit $1")
+      .replace(/^命中 (.+) \(([\d.]+%)\)$/, "Hit $1 ($2)")
+      .replace(/^输入 (.+) · 输出 (.+)$/, "In $1 · Out $2")
+      .replace(/^(\d+) 次调用 · 耗时 (\d+)ms$/, "$1 calls · $2ms")
+      .replace(/^(.+)账单$/, "$1 Cost")
       .replace(/^Gemini 周$/, "Gemini W")
       .replace(/^Claude 周$/, "Claude W")
       .replace(/^Gemini 日$/, "Gemini D")
@@ -132,10 +217,16 @@ function translateMcpText(raw) {
       .replace(/^本月 (.+) \/ (.+)$/, "Month $1 / $2")
       .replace(/^(\d+) 个 Google 账号$/, "$1 Google account(s)")
       .replace(/^(\d+) 条记录$/, "$1 items")
+      .replace(/^(\d+) 步$/, "$1 steps")
       .replace(/^上下文水位/, "Context")
       .replace(/^环境健康体检/, "Health Audit")
       .replace(/受上级窗口限制，暂不适用/g, "Limited by parent quota window")
-      .replace(/后台守护服务未连接，已自动切换直连采集。恢复实时守护请运行/g, "Local Hub daemon offline; using direct mode. To restore, run")
+      .replace(/Hub 未连接，已切至直连采集 · 运行/g, "Hub offline; using direct mode · Run")
+      .replace(/恢复$/g, "to restore")
+      .replace(/可释放/g, "Reclaimable")
+      .replace(/实时读到 /g, "Detected ")
+      .replace(/，期望 /g, ", expected ")
+      .replace(/；请先修复再重启/g, "; repair before relaunch")
       .replace(/可安全回收（保留最近 (\d+) 条）：/g, "Reclaimable (keeping latest $1): ")
       .replace(/后重置/g, " to reset")
       .replace(/预计\s*([\d.]+h)\s*耗尽/g, "empty in ~$1")
@@ -147,7 +238,10 @@ function translateMcpText(raw) {
       .replace(/天/g, "d ")
       .replace(/小时/g, "h ")
       .replace(/分钟/g, "m")
-      .replace(/分/g, "m");
+      .replace(/分/g, "m")
+      .replace(/(\d+) 步/g, "$1 steps")
+      .replace(/调用失败：/g, "Request failed: ")
+      .replace(/操作异常：/g, "Action error: ");
   }
   const lead = raw.match(/^\s*/)[0];
   const trail = raw.match(/\s*$/)[0];
@@ -161,11 +255,19 @@ function localizeMcpDOM(root) {
   while ((node = walker.nextNode())) {
     if (node.nodeType === 3) {
       const parent = node.parentElement;
-      if (parent && (parent.tagName === "CODE" || parent.tagName === "SCRIPT" || parent.tagName === "STYLE")) continue;
+      if (
+        parent &&
+        (parent.tagName === "CODE" ||
+          parent.tagName === "SCRIPT" ||
+          parent.tagName === "STYLE" ||
+          parent.closest("svg"))
+      ) {
+        continue;
+      }
       const next = translateMcpText(node.nodeValue || "");
       if (next !== node.nodeValue) node.nodeValue = next;
     } else if (node.nodeType === 1) {
-      for (const attr of ["title", "placeholder"]) {
+      for (const attr of ["title", "placeholder", "aria-label"]) {
         if (node.hasAttribute(attr)) {
           const cur = node.getAttribute(attr) || "";
           const next = translateMcpText(cur);
@@ -178,7 +280,10 @@ function localizeMcpDOM(root) {
 
 function applyHostCtx(ctx) {
   if (!ctx) return;
-  if (ctx.theme) applyDocumentTheme(ctx.theme);
+  if (ctx.theme) {
+    hostThemeLocked = true;
+    applyThemeMode(ctx.theme);
+  }
   if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 }
 
@@ -188,6 +293,17 @@ function esc(v) {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;");
+}
+
+function renderToneBadge(label, tone = "neutral", opts = {}) {
+  const { iconic = false, icon = "", title = "" } = opts;
+  const titleAttr = title ? ` title="${esc(title)}"` : "";
+  if (iconic || tone !== "neutral") {
+    const iconSvg = SVG_ICONS[icon] || "";
+    const iconHTML = iconSvg ? `<span class="tone-badge-icon" aria-hidden="true">${iconSvg}</span>` : "";
+    return `<span class="tone-badge" data-tone="${esc(tone)}" data-iconic="true"${titleAttr}>${iconHTML}${esc(label)}</span>`;
+  }
+  return `<span class="tone-badge" data-tone="neutral"${titleAttr}>${esc(label)}</span>`;
 }
 
 function fmtTokens(n) {
@@ -275,13 +391,17 @@ function shortBucketLabel(b) {
     : grpRaw.includes("claude") || grpRaw.includes("gpt") || grpRaw.includes("3p")
       ? "Claude"
       : String(b.groupName || "").replace(/\s+models$/i, "").trim();
-  const win = winRaw.includes("5h") || winRaw.includes("5小时") || winRaw.includes("five hour") || winRaw.includes("5-hour")
-    ? "5h"
-    : winRaw.includes("week") || winRaw.includes("7d") || winRaw.includes("周")
-      ? "周"
-      : winRaw.includes("day") || winRaw.includes("daily") || winRaw.includes("日")
-        ? "日"
-        : "";
+  const win =
+    winRaw.includes("5h") ||
+    winRaw.includes("5小时") ||
+    winRaw.includes("five hour") ||
+    winRaw.includes("5-hour")
+      ? "5h"
+      : winRaw.includes("week") || winRaw.includes("7d") || winRaw.includes("周")
+        ? "周"
+        : winRaw.includes("day") || winRaw.includes("daily") || winRaw.includes("日")
+          ? "日"
+          : "";
   if (grp && win) return `${grp} ${win}`;
   return grp || win || "配额";
 }
@@ -289,13 +409,13 @@ function shortBucketLabel(b) {
 function liveStateBadge(liveState) {
   switch (String(liveState || "").toLowerCase()) {
     case "waiting_approval":
-      return '<span class="badge warn"><i class="b-dot"></i>待确认</span>';
+      return renderToneBadge("待确认", "warning", { iconic: true, icon: "warn" });
     case "running":
-      return '<span class="badge ok"><i class="b-dot"></i>运行</span>';
+      return renderToneBadge("运行", "success", { iconic: true, icon: "check" });
     case "idle":
-      return '<span class="badge ok"><i class="b-dot"></i>空闲</span>';
+      return renderToneBadge("空闲", "success", { iconic: true, icon: "check" });
     default:
-      return '<span class="badge">离线</span>';
+      return renderToneBadge("离线", "neutral", { iconic: true, icon: "offline" });
   }
 }
 
@@ -315,16 +435,20 @@ function kindLabel(kind) {
 function authLabel(auth) {
   switch (auth) {
     case "ok":
-      return '<span class="badge ok">凭证有效</span>';
+      return renderToneBadge("凭证有效", "success", { iconic: true, icon: "check" });
     case "keychain_managed":
-      return '<span class="badge info">钥匙串托管</span>';
+      return renderToneBadge("钥匙串托管", "info", { iconic: true, icon: "key" });
     case "expired":
-      return '<span class="badge warn">访问令牌过期</span>';
+      return renderToneBadge("访问令牌过期", "warning", { iconic: true, icon: "warn" });
     case "no_refresh_token":
-      return '<span class="badge warn">无刷新令牌</span>';
+      return renderToneBadge("无刷新令牌", "warning", { iconic: true, icon: "warn" });
     default:
-      return '<span class="badge">未登录</span>';
+      return renderToneBadge("未登录", "neutral", { iconic: true, icon: "offline" });
   }
+}
+
+function renderEmpty(title) {
+  return `<div class="tone-empty-state"><p class="tone-empty-state-title">${esc(title)}</p></div>`;
 }
 
 function showToast(msg, isErr = false) {
@@ -410,17 +534,17 @@ function renderRingItem({ pct, label, sub = "", subWarn = false, tone = "", tip 
   const arcCls = [tone, p <= 0.1 ? "empty" : ""].filter(Boolean).join(" ");
   const pctCls = tone === "danger" || tone === "warn" ? tone : "";
   return `
-    <div class="ring-item" title="${esc(tip)}">
-      <div class="ring-wrap">
-        <svg class="ring-svg" viewBox="0 0 56 56" aria-hidden="true">
-          <circle class="ring-track" cx="28" cy="28" r="23"></circle>
-          <circle class="ring-arc ${arcCls}" cx="28" cy="28" r="23" stroke-dasharray="${RING_C.toFixed(2)}" stroke-dashoffset="${offset}"></circle>
+    <div class="mcp-ring-item" title="${esc(tip)}">
+      <div class="mcp-ring-wrap">
+        <svg class="mcp-ring-svg" viewBox="0 0 56 56" aria-hidden="true">
+          <circle class="mcp-ring-track" cx="28" cy="28" r="23"></circle>
+          <circle class="mcp-ring-arc ${arcCls}" cx="28" cy="28" r="23" stroke-dasharray="${RING_C.toFixed(2)}" stroke-dashoffset="${offset}"></circle>
         </svg>
-        <span class="ring-pct ${pctCls}">${p.toFixed(0)}%</span>
+        <span class="mcp-ring-pct tone-tabular ${pctCls}">${p.toFixed(0)}%</span>
       </div>
-      <div class="ring-meta">
-        <span class="ring-lbl">${esc(label)}</span>
-        ${sub ? `<span class="ring-sub${subWarn ? " warn" : ""}">${esc(sub)}</span>` : ""}
+      <div class="mcp-ring-meta">
+        <span class="mcp-ring-lbl">${esc(label)}</span>
+        ${sub ? `<span class="mcp-ring-sub tone-tabular${subWarn ? " warn" : ""}">${esc(sub)}</span>` : ""}
       </div>
     </div>`;
 }
@@ -444,8 +568,10 @@ function renderQuotaRings(buckets, ctx, cachedQuota) {
     });
   const items = active.slice(0, 4).map((b) => {
     const pct = Math.max(0, Math.min(100, Number(b.remainingPct || 0)));
-    const exhaustSoon = Boolean(b.exhaustsBeforeReset && b.hoursUntilEmpty > 0 && (pct <= 50 || b.hoursUntilEmpty <= 6));
-    const tone = pct <= 15 ? "danger" : (pct <= 35 || exhaustSoon) ? "warn" : "";
+    const exhaustSoon = Boolean(
+      b.exhaustsBeforeReset && b.hoursUntilEmpty > 0 && (pct <= 50 || b.hoursUntilEmpty <= 6)
+    );
+    const tone = pct <= 15 ? "danger" : pct <= 35 || exhaustSoon ? "warn" : "";
     const resetLong = fmtResetLeft(b.resetUnix);
     const resetShort = fmtResetShort(b.resetUnix);
     const sub = exhaustSoon
@@ -484,13 +610,15 @@ function renderQuotaRings(buckets, ctx, cachedQuota) {
     );
   }
 
-  return items.length ? `<div class="ring-row">${items.join("")}</div>` : '<div class="sub-text">暂无配额数据</div>';
+  return items.length
+    ? `<div class="mcp-ring-row">${items.join("")}</div>`
+    : '<div class="mcp-muted-note">暂无配额数据</div>';
 }
 
 function renderOverviewTab(isInline) {
   const ov = state.overview;
   if (!ov) {
-    return '<div class="empty">加载中…</div>';
+    return renderEmpty("加载中…");
   }
   const pricing = ov.pricing;
   const sum = ov.todaySummary || {};
@@ -499,30 +627,32 @@ function renderOverviewTab(isInline) {
   const insts = ov.instances || [];
   const runningCount = insts.filter((i) => i.running).length;
 
-  const roiTxt = roi.subUsd > 0 ? `${Number(roi.roiMultiple || 0).toFixed(1)}×` : fmtMoney(roi.allMonthUsd, pricing);
-  const roiSub = roi.subUsd > 0 ? `${fmtMoney(roi.allMonthUsd, pricing)} / ${fmtMoney(roi.subUsd, pricing)}` : "本月累计";
+  const roiTxt =
+    roi.subUsd > 0 ? `${Number(roi.roiMultiple || 0).toFixed(1)}×` : fmtMoney(roi.allMonthUsd, pricing);
+  const roiSub =
+    roi.subUsd > 0 ? `${fmtMoney(roi.allMonthUsd, pricing)} / ${fmtMoney(roi.subUsd, pricing)}` : "";
 
   const kpisHTML = `
-    <div class="kpis">
-      <div class="kpi">
-        <div class="kpi-k">今日消费</div>
-        <div class="kpi-v">${esc(fmtMoney(sum.totalUsd, pricing))}</div>
-        <div class="kpi-sub">${(sum.calls || 0).toLocaleString()} 次</div>
+    <div class="mcp-kpis">
+      <div class="tone-card mcp-kpi">
+        <div class="mcp-kpi-label">今日消费</div>
+        <div class="mcp-kpi-value tone-tabular">${esc(fmtMoney(sum.totalUsd, pricing))}</div>
+        <div class="mcp-kpi-sub tone-tabular">${(sum.calls || 0).toLocaleString()} 次</div>
       </div>
-      <div class="kpi">
-        <div class="kpi-k">缓存节省</div>
-        <div class="kpi-v">${esc(fmtMoney(sum.savedByCacheUsd, pricing))}</div>
-        <div class="kpi-sub">命中 ${Number(sum.cacheHitRate || 0).toFixed(1)}%</div>
+      <div class="tone-card mcp-kpi">
+        <div class="mcp-kpi-label">缓存节省</div>
+        <div class="mcp-kpi-value tone-tabular">${esc(fmtMoney(sum.savedByCacheUsd, pricing))}</div>
+        <div class="mcp-kpi-sub tone-tabular">命中 ${Number(sum.cacheHitRate || 0).toFixed(1)}%</div>
       </div>
-      <div class="kpi">
-        <div class="kpi-k">${roi.subUsd > 0 ? "本月回本" : "本月累计"}</div>
-        <div class="kpi-v">${esc(roiTxt)}</div>
-        <div class="kpi-sub">${esc(roiSub)}</div>
+      <div class="tone-card mcp-kpi">
+        <div class="mcp-kpi-label">${roi.subUsd > 0 ? "本月回本" : "本月累计"}</div>
+        <div class="mcp-kpi-value tone-tabular">${esc(roiTxt)}</div>
+        ${roiSub ? `<div class="mcp-kpi-sub tone-tabular">${esc(roiSub)}</div>` : ""}
       </div>
-      <div class="kpi">
-        <div class="kpi-k">在线</div>
-        <div class="kpi-v">${runningCount} / ${insts.length}</div>
-        <div class="kpi-sub">${accounts.length} 账号</div>
+      <div class="tone-card mcp-kpi">
+        <div class="mcp-kpi-label">在线</div>
+        <div class="mcp-kpi-value tone-tabular">${runningCount} / ${insts.length}</div>
+        <div class="mcp-kpi-sub tone-tabular">${accounts.length} 账号</div>
       </div>
     </div>`;
 
@@ -540,45 +670,50 @@ function renderOverviewTab(isInline) {
   };
 
   const acctCards = shownAccounts.length
-    ? `<div class="grid">${shownAccounts
+    ? `<div class="mcp-grid">${shownAccounts
         .map((acct) => {
           const isOnline = (acct.onlineCount || 0) > 0;
           const sp = shortPlan(acct.planName);
-          const plan = sp ? `<span class="plan-tag" title="${esc(acct.planName)}">${esc(sp)}</span>` : "";
-          const headTip = [acct.displayName, acct.planName, `今日 ${fmtMoney(acct.todayUsd, pricing)}`].filter(Boolean).join(" · ");
+          const plan = sp ? renderToneBadge(sp, "neutral", { title: acct.planName }) : "";
+          const headTip = [acct.displayName, acct.planName, `今日 ${fmtMoney(acct.todayUsd, pricing)}`]
+            .filter(Boolean)
+            .join(" · ");
           return `
-            <article class="card ${isOnline ? "" : "is-offline"}">
-              <div class="card-head">
-                <div class="card-title" title="${esc(headTip)}">${esc(shortAcctName(acct.displayName))}</div>
-                <div class="card-head-right">${plan}${liveStateBadge(acct.liveState)}</div>
+            <article class="tone-card mcp-account-card${isOnline ? "" : " is-offline"}"${isOnline ? "" : ' data-variant="subtle"'}>
+              <div class="mcp-card-head">
+                <h3 class="mcp-card-title" title="${esc(headTip)}">${esc(shortAcctName(acct.displayName))}</h3>
+                <div class="mcp-card-head-right">${plan}${liveStateBadge(acct.liveState)}</div>
               </div>
               ${renderQuotaRings(acct.buckets, acct.context, acct.cachedQuota)}
             </article>`;
         })
         .join("")}</div>`
-    : '<div class="empty">暂无账号</div>';
+    : renderEmpty("暂无账号");
 
   let colabHTML = "";
   const colab = ov.colab;
   if (colab && colab.enabled) {
-    const cBadge = colab.assignmentsCount > 0 ? `<span class="badge warn">运行 ${colab.assignmentsCount}</span>` : '<span class="badge ok">空闲</span>';
+    const cBadge =
+      colab.assignmentsCount > 0
+        ? renderToneBadge(`运行 ${colab.assignmentsCount}`, "warning", { iconic: true, icon: "warn" })
+        : renderToneBadge("空闲", "success", { iconic: true, icon: "check" });
     colabHTML = `
-      <div class="banner">
-        <div>
-          <strong>Colab</strong> · <strong>${Number(colab.currentBalance || 0).toFixed(1)} CCU</strong>
-          · ${Number(colab.consumptionRateHourly || 0).toFixed(2)}/h
-        </div>
+      <div class="tone-alert mcp-summary-bar" data-tone="neutral">
+        <span class="mcp-summary-main">
+          <span class="tone-alert-icon" aria-hidden="true">${SVG_ICONS.cpu}</span>
+          <span class="mcp-summary-text tone-tabular"><span class="mcp-strong">Colab</span> · <span class="mcp-strong">${Number(colab.currentBalance || 0).toFixed(1)} CCU</span> · ${Number(colab.consumptionRateHourly || 0).toFixed(2)}/h</span>
+        </span>
         ${cBadge}
       </div>`;
   }
 
-  return kpisHTML + acctCards + colabHTML;
+  return `<div class="mcp-stack">${kpisHTML}${acctCards}${colabHTML}</div>`;
 }
 
 function renderTelemetryTab() {
   const rep = state.telemetry;
   if (!rep) {
-    return '<div class="empty">正在加载账单数据…</div>';
+    return renderEmpty("加载中…");
   }
   const pricing = state.overview?.pricing;
   const sum = rep.summary || {};
@@ -597,56 +732,65 @@ function renderTelemetryTab() {
   ];
 
   const filterBar = `
-    <div class="filter-bar">
-      ${presets
-        .map(([k, lbl]) => `<button type="button" class="chip-btn ${state.preset === k ? "active" : ""}" data-preset="${k}">${lbl}</button>`)
-        .join("")}
-      <span style="flex:1"></span>
-      ${modes
-        .map(([k, lbl]) => `<button type="button" class="chip-btn ${state.mode === k ? "active" : ""}" data-mode="${k}">${lbl}</button>`)
-        .join("")}
+    <div class="tone-toolbar mcp-filter-bar">
+      <div class="tone-segmented" role="radiogroup" aria-label="时间范围">
+        ${presets
+          .map(([k, lbl]) => {
+            const active = state.preset === k;
+            return `<button type="button" class="tone-segmented-item tone-focus tone-touch-target" role="radio" aria-checked="${active}" data-state="${active ? "active" : "inactive"}" tabindex="${active ? "0" : "-1"}" data-preset="${k}">${lbl}</button>`;
+          })
+          .join("")}
+      </div>
+      <div class="tone-segmented" role="radiogroup" aria-label="计费口径">
+        ${modes
+          .map(([k, lbl]) => {
+            const active = state.mode === k;
+            return `<button type="button" class="tone-segmented-item tone-focus tone-touch-target" role="radio" aria-checked="${active}" data-state="${active ? "active" : "inactive"}" tabindex="${active ? "0" : "-1"}" data-mode="${k}">${lbl}</button>`;
+          })
+          .join("")}
+      </div>
     </div>`;
 
   const kpis = `
-    <div class="kpis">
-      <div class="kpi">
-        <div class="kpi-k">${esc(rep.presetLabel || "当前区间")}账单</div>
-        <div class="kpi-v">${esc(fmtMoney(sum.totalUsd, pricing))}</div>
-        <div class="kpi-sub">${sum.calls || 0} 次调用 · 耗时 ${Number(rep.scanMs || 0).toFixed(0)}ms</div>
+    <div class="mcp-kpis mcp-kpis-3">
+      <div class="tone-card mcp-kpi">
+        <div class="mcp-kpi-label">${esc(rep.presetLabel || "当前区间")}账单</div>
+        <div class="mcp-kpi-value tone-tabular">${esc(fmtMoney(sum.totalUsd, pricing))}</div>
+        <div class="mcp-kpi-sub tone-tabular">${sum.calls || 0} 次调用 · 耗时 ${Number(rep.scanMs || 0).toFixed(0)}ms</div>
       </div>
-      <div class="kpi">
-        <div class="kpi-k">总 Token 吞吐</div>
-        <div class="kpi-v">${fmtTokens(sum.totalTokens)}</div>
-        <div class="kpi-sub">输入 ${fmtTokens(sum.inputTokens)} · 输出 ${fmtTokens(sum.outputTokens)}</div>
+      <div class="tone-card mcp-kpi">
+        <div class="mcp-kpi-label">总 Token 吞吐</div>
+        <div class="mcp-kpi-value tone-tabular">${fmtTokens(sum.totalTokens)}</div>
+        <div class="mcp-kpi-sub tone-tabular">输入 ${fmtTokens(sum.inputTokens)} · 输出 ${fmtTokens(sum.outputTokens)}</div>
       </div>
-      <div class="kpi">
-        <div class="kpi-k">缓存读取节省</div>
-        <div class="kpi-v">${esc(fmtMoney(sum.savedByCacheUsd, pricing))}</div>
-        <div class="kpi-sub">命中 ${fmtTokens(sum.cacheTokens)} (${Number(sum.cacheHitRate || 0).toFixed(1)}%)</div>
+      <div class="tone-card mcp-kpi">
+        <div class="mcp-kpi-label">缓存读取节省</div>
+        <div class="mcp-kpi-value tone-tabular">${esc(fmtMoney(sum.savedByCacheUsd, pricing))}</div>
+        <div class="mcp-kpi-sub tone-tabular">命中 ${fmtTokens(sum.cacheTokens)} (${Number(sum.cacheHitRate || 0).toFixed(1)}%)</div>
       </div>
     </div>`;
 
   const models = rep.byModel || [];
   const modelTable = models.length
-    ? `<div class="table-wrap"><table>
-        <thead><tr><th>模型</th><th class="num">调用</th><th class="num">输入</th><th class="num">缓存</th><th class="num">输出</th><th class="num">等值账单</th></tr></thead>
+    ? `<div class="tone-table-wrap"><table class="tone-table">
+        <thead><tr><th>模型</th><th class="mcp-num">调用</th><th class="mcp-num">输入</th><th class="mcp-num">缓存</th><th class="mcp-num">输出</th><th class="mcp-num">等值账单</th></tr></thead>
         <tbody>${models
           .slice(0, 20)
           .map(
             (m) => `<tr>
-              <td>${esc(m.modelName)}</td>
-              <td class="num">${m.calls}</td>
-              <td class="num">${fmtTokens(m.inputTokens)}</td>
-              <td class="num">${fmtTokens(m.cacheTokens)}</td>
-              <td class="num">${fmtTokens(m.outputTokens)}</td>
-              <td class="num">${esc(fmtMoney(m.totalUsd, pricing))}</td>
+              <td class="mcp-model-cell" title="${esc(m.modelName)}">${esc(m.modelName)}</td>
+              <td class="mcp-num tone-tabular">${m.calls}</td>
+              <td class="mcp-num tone-tabular">${fmtTokens(m.inputTokens)}</td>
+              <td class="mcp-num tone-tabular">${fmtTokens(m.cacheTokens)}</td>
+              <td class="mcp-num tone-tabular">${fmtTokens(m.outputTokens)}</td>
+              <td class="mcp-num tone-tabular">${esc(fmtMoney(m.totalUsd, pricing))}</td>
             </tr>`
           )
           .join("")}</tbody>
       </table></div>`
-    : '<div class="empty">该时间段暂无模型调用记录</div>';
+    : renderEmpty("暂无调用记录");
 
-  return filterBar + kpis + modelTable;
+  return `<div class="mcp-stack">${filterBar}${kpis}${modelTable}</div>`;
 }
 
 function renderSessionsTab() {
@@ -655,95 +799,137 @@ function renderSessionsTab() {
   const hits = data.hits || [];
 
   const liveHTML = live.length
-    ? `<div class="list-wrap">${live
+    ? `<div class="tone-settings-group">${live
         .slice(0, 8)
         .map(
           (ls) => `
-        <div class="list-item">
-          <div class="list-main">
-            <div class="list-title">${esc(ls.title || ls.conversationId)}</div>
-            <div class="list-sub"><span class="mono">${esc(ls.instanceId)}</span>${ls.model ? ` · ${esc(ls.model)}` : ""}${ls.workspace ? ` · ${esc(ls.workspace)}` : ""}</div>
+        <div class="tone-settings-row">
+          <div class="mcp-row-main">
+            <div class="mcp-row-title">${esc(ls.title || ls.conversationId)}</div>
+            <div class="mcp-row-sub"><span class="tone-mono">${esc(ls.instanceId)}</span>${ls.model ? ` · ${esc(ls.model)}` : ""}${ls.workspace ? ` · ${esc(ls.workspace)}` : ""}</div>
           </div>
           ${liveStateBadge(ls.state)}
         </div>`
         )
         .join("")}</div>`
-    : '<div class="empty">暂无进行中会话</div>';
+    : renderEmpty("暂无进行中会话");
 
   const searchForm = `
-    <form class="search-row" id="mcp-search-form">
-      <input class="input" id="mcp-search-input" type="search" value="${esc(state.searchQuery)}" placeholder="搜索会话…">
-      <button type="submit" class="btn primary">搜索</button>
+    <form class="mcp-search-row" id="mcp-search-form">
+      <input class="tone-input tone-focus" id="mcp-search-input" type="search" value="${esc(state.searchQuery)}" placeholder="搜索会话…">
+      <button type="submit" class="tone-btn tone-focus tone-touch-target" data-variant="primary" data-size="md">搜索</button>
     </form>`;
 
   const hitsHTML = hits.length
-    ? `<div class="list-wrap">${hits
+    ? `<div class="tone-settings-group">${hits
         .map(
           (h) => `
-        <div class="list-item">
-          <div class="list-main">
-            <div class="list-title">${esc(h.title || h.cascadeId)}</div>
-            <div class="list-sub"><span class="mono">${esc(h.instanceId)}</span> · ${esc(h.workspace || "-")} · ${h.stepCount || 0} 步</div>
-            ${h.snippet ? `<div class="list-sub">${esc(h.snippet)}</div>` : ""}
+        <div class="tone-settings-row">
+          <div class="mcp-row-main">
+            <div class="mcp-row-title">${esc(h.title || h.cascadeId)}</div>
+            <div class="mcp-row-sub tone-tabular"><span class="tone-mono">${esc(h.instanceId)}</span> · ${esc(h.workspace || "—")} · ${h.stepCount || 0} 步</div>
+            ${h.snippet ? `<div class="mcp-row-sub">${esc(h.snippet)}</div>` : ""}
           </div>
         </div>`
         )
         .join("")}</div>`
-    : '<div class="empty">暂无历史会话</div>';
+    : renderEmpty("暂无历史会话");
 
   return `
-    <div class="section-head"><span class="section-title">进行中</span></div>
-    ${liveHTML}
-    <div class="section-head"><span class="section-title">历史检索</span></div>
-    ${searchForm}
-    ${hitsHTML}`;
+    <div class="mcp-stack">
+      <section class="mcp-section-block">
+        <div class="tone-section-header"><h2>进行中</h2></div>
+        ${liveHTML}
+      </section>
+      <section class="mcp-section-block">
+        <div class="tone-section-header"><h2>历史检索</h2></div>
+        ${searchForm}
+        ${hitsHTML}
+      </section>
+    </div>`;
 }
 
 function renderProfilesTab() {
   const insts = state.overview?.instances || [];
   if (!insts.length) {
-    return '<div class="empty">暂无实例</div>';
+    return renderEmpty("暂无实例");
   }
-  return `<div class="list-wrap">${insts
+  const busyAttr = state.actionBusy ? " disabled" : "";
+  return `<div class="tone-settings-group">${insts
     .map((inst) => {
       const protectedSlot = !!inst.readOnlyLifecycle;
       const isBuiltinSlot = inst.kind === "main" || inst.kind === "ide";
       const canLaunch = !protectedSlot || isBuiltinSlot;
       const acts = [];
       if (inst.running) {
-        acts.push(`<button type="button" class="btn ghost" data-act="profile_focus" data-id="${esc(inst.id)}">聚焦</button>`);
+        acts.push(
+          `<button type="button" class="tone-btn tone-focus tone-touch-target" data-variant="ghost" data-size="sm" data-act="profile_focus" data-id="${esc(inst.id)}"${busyAttr}>聚焦</button>`
+        );
         if (!inst.cdpPort && canLaunch) {
-          acts.push(`<button type="button" class="btn soft-blue" data-act="relaunch_cdp" data-id="${esc(inst.id)}" title="优雅重启该窗口以启用悬浮窗与汉化">开启浮窗</button>`);
+          acts.push(
+            `<button type="button" class="tone-btn tone-focus tone-touch-target" data-variant="secondary" data-size="sm" data-act="relaunch_cdp" data-id="${esc(inst.id)}" title="未开启 CDP 端口，重启后启用浮窗"${busyAttr}>开启浮窗</button>`
+          );
         }
       } else if (canLaunch) {
-        acts.push(`<button type="button" class="btn soft-blue" data-act="profile_launch" data-id="${esc(inst.id)}">启动</button>`);
+        acts.push(
+          `<button type="button" class="tone-btn tone-focus tone-touch-target" data-variant="secondary" data-size="sm" data-act="profile_launch" data-id="${esc(inst.id)}"${busyAttr}>启动</button>`
+        );
       }
       if (!protectedSlot) {
         if (inst.running) {
-          acts.push(`<button type="button" class="btn danger" data-act="profile_stop" data-id="${esc(inst.id)}">停止</button>`);
+          acts.push(
+            `<button type="button" class="tone-btn tone-focus tone-touch-target mcp-btn-danger" data-variant="ghost" data-size="sm" data-act="profile_stop" data-id="${esc(inst.id)}"${busyAttr}>停止</button>`
+          );
         } else {
-          acts.push(`<button type="button" class="btn ghost" data-act="profile_heal" data-id="${esc(inst.id)}">自愈</button>`);
+          acts.push(
+            `<button type="button" class="tone-btn tone-focus tone-touch-target" data-variant="ghost" data-size="sm" data-act="profile_heal" data-id="${esc(inst.id)}"${busyAttr}>自愈</button>`
+          );
         }
       }
-      const noCdpHint = "当前窗口未开启 CDP 调试端口，点击「开启浮窗」即可优雅重启并启用浮窗与汉化";
-      const cdpBadge = inst.running && !inst.cdpPort
-        ? ` <span class="badge warn" title="${esc(noCdpHint)}">无浮窗</span>`
-        : "";
-      const isoBadge = inst.accountMismatch
-        ? ` <span class="badge danger" title="${esc(`当前读到 ${inst.accountMismatch}（期望 ${inst.sandboxAccount || inst.account || "-"}），请勿在该窗口内退出登录，先执行安全修复再重启实例`)}">账号串号</span>`
-        : inst.hostKeychainLinked
-          ? ` <span class="badge warn" title="沙盒仍软链宿主钥匙串，Antigravity >= 2.36 启动后会串号，请执行自愈或安全修复">共享钥匙串</span>`
+      const cdpBadge =
+        inst.running && !inst.cdpPort
+          ? renderToneBadge("无浮窗", "warning", {
+              iconic: true,
+              icon: "warn",
+              title: "未开启 CDP 端口，重启后启用浮窗",
+            })
           : "";
-      const mismatchSub = inst.accountMismatch
-        ? ` · 实时读到 ${esc(inst.accountMismatch)}`
-        : "";
+      const isoBadge = inst.accountMismatch
+        ? renderToneBadge("账号串号", "destructive", {
+            iconic: true,
+            icon: "error",
+            title: `实时读到 ${inst.accountMismatch}，期望 ${inst.sandboxAccount || inst.account || "—"}；请先修复再重启`,
+          })
+        : inst.hostKeychainLinked
+          ? renderToneBadge("共享钥匙串", "warning", {
+              iconic: true,
+              icon: "warn",
+              title: "沙盒软链宿主钥匙串，请先执行自愈修复",
+            })
+          : "";
+      const runBadge = inst.running
+        ? renderToneBadge("运行中", "success", { iconic: true, icon: "check" })
+        : renderToneBadge("离线", "neutral", { iconic: true, icon: "offline" });
+      const mismatchSub = inst.accountMismatch ? ` · 实时读到 ${esc(inst.accountMismatch)}` : "";
       return `
-        <div class="list-item">
-          <div class="list-main">
-            <div class="list-title">${esc(inst.label || inst.id)} <span class="badge">${esc(kindLabel(inst.kind))}</span> ${inst.running ? '<span class="badge ok">运行中</span>' : '<span class="badge">离线</span>'}${isoBadge}${cdpBadge}</div>
-            <div class="list-sub"><span class="mono">${esc(inst.id)}</span> · ${esc(inst.account || "-")} · ${authLabel(inst.authState)}${mismatchSub}</div>
+        <div class="tone-settings-row">
+          <div class="mcp-row-main">
+            <div class="mcp-row-title">
+              <span>${esc(inst.label || inst.id)}</span>
+              ${renderToneBadge(kindLabel(inst.kind), "neutral")}
+              ${runBadge}
+              ${isoBadge}
+              ${cdpBadge}
+            </div>
+            <div class="mcp-row-sub">
+              <span class="tone-mono">${esc(inst.id)}</span>
+              <span>·</span>
+              <span>${esc(inst.account || "—")}</span>
+              <span>·</span>
+              ${authLabel(inst.authState)}${mismatchSub}
+            </div>
           </div>
-          <div class="row-acts">${acts.join("")}</div>
+          <div class="mcp-row-acts">${acts.join("")}</div>
         </div>`;
     })
     .join("")}</div>`;
@@ -753,20 +939,21 @@ function renderDoctorTab() {
   const doc = state.doctor;
   const cache = state.cache;
   if (!doc) {
-    return '<div class="empty">加载中…</div>';
+    return renderEmpty("加载中…");
   }
-  const checksHTML = `<div class="list-wrap">${(doc.checks || [])
+  const checksHTML = `<div class="tone-settings-group">${(doc.checks || [])
     .map((c) => {
-      const cls = c.status === "ok" ? "ok" : c.status === "error" ? "danger" : "warn";
+      const tone = c.status === "ok" ? "success" : c.status === "error" ? "destructive" : "warning";
+      const icon = c.status === "ok" ? "check" : c.status === "error" ? "error" : "warn";
       const lbl = c.status === "ok" ? "正常" : c.status === "error" ? "异常" : "警告";
       return `
-        <div class="list-item">
-          <div class="list-main">
-            <div class="list-title">${esc(c.title)}</div>
-            <div class="list-sub">${esc(c.summary)}</div>
-            ${c.detail ? `<div class="list-sub">${esc(c.detail)}</div>` : ""}
+        <div class="tone-settings-row">
+          <div class="mcp-row-main">
+            <div class="mcp-row-title">${esc(c.title)}</div>
+            <div class="mcp-row-sub">${esc(c.summary)}</div>
+            ${c.detail ? `<div class="mcp-row-sub">${esc(c.detail)}</div>` : ""}
           </div>
-          <span class="badge ${cls}">${lbl}</span>
+          ${renderToneBadge(lbl, tone, { iconic: true, icon })}
         </div>`;
     })
     .join("")}</div>`;
@@ -774,41 +961,49 @@ function renderDoctorTab() {
   let cacheHTML = "";
   if (cache) {
     cacheHTML = `
-      <div class="banner">
-        <div>
-          <strong>本地缓存</strong> · ${fmtBytes(cache.totalBytes)} · 可释放 <strong>${fmtBytes(cache.reclaimableBytes)}</strong>
-        </div>
-        <span class="badge info">${(cache.items || []).length} 条</span>
+      <div class="tone-alert mcp-summary-bar" data-tone="neutral">
+        <span class="mcp-summary-main">
+          <span class="tone-alert-icon" aria-hidden="true">${SVG_ICONS.disk}</span>
+          <span class="mcp-summary-text tone-tabular"><span class="mcp-strong">本地缓存</span> · ${fmtBytes(cache.totalBytes)} · 可释放 <span class="mcp-strong">${fmtBytes(cache.reclaimableBytes)}</span></span>
+        </span>
+        ${renderToneBadge(`${(cache.items || []).length} 条`, "neutral")}
       </div>`;
   }
 
+  const verTxt = `${doc.mainVersion || "—"}${doc.ideVersion ? ` · ${doc.ideVersion}` : ""}`;
   return `
-    <div class="section-head">
-      <span class="section-title">环境体检 (${esc(doc.mainVersion || "-")}${doc.ideVersion ? ` · ${esc(doc.ideVersion)}` : ""})</span>
-      <button type="button" class="btn primary" id="mcp-doc-fix" ${state.actionBusy ? "disabled" : ""}>自动修复</button>
-    </div>
-    ${checksHTML}
-    ${cacheHTML}`;
+    <div class="mcp-stack">
+      <div class="tone-section-header">
+        <h2>环境体检<span class="mcp-section-ver tone-mono">${esc(verTxt)}</span></h2>
+        <button type="button" class="tone-btn tone-focus tone-touch-target" data-variant="primary" data-size="sm" id="mcp-doc-fix" data-loading="${state.actionBusy ? "true" : "false"}" ${state.actionBusy ? "disabled" : ""}>
+          <span class="tone-btn-label">自动修复</span>
+          ${state.actionBusy ? '<span class="tone-btn-spinner" aria-hidden="true"><span class="tone-spinner" data-size="sm"></span></span>' : ""}
+        </button>
+      </div>
+      ${checksHTML}
+      ${cacheHTML}
+    </div>`;
 }
 
 function render() {
   const isInline = state.view === "inline";
+  const activeLang = resolveActiveLang();
+  document.documentElement.lang = activeLang === "en" ? "en" : "zh-CN";
   rootEl.className = "shell" + (isInline ? " is-inline" : "");
 
-  const srcBadge = state.hubOnline
-    ? '<span class="src-dot" title="Hub 实时"></span>'
-    : '<span class="src-dot fallback" title="直连模式"></span>';
+  const srcBadge = !state.hubOnline
+    ? renderToneBadge("直连", "warning", { iconic: true, icon: "warn", title: "直连模式" })
+    : "";
 
   const openWebBtn = state.canOpenLinks
-    ? `<button type="button" class="btn" id="mcp-open-web">控制台</button>`
+    ? `<button type="button" class="tone-btn tone-focus tone-touch-target" data-variant="secondary" data-size="sm" id="mcp-open-web">控制台</button>`
     : "";
 
   const curNext = String(state.currency).toUpperCase() === "CNY" ? "USD" : "CNY";
-  const activeLang = resolveActiveLang();
   const topbar = `
-    <header class="topbar">
-      <div class="brand-row">
-        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+    <header class="mcp-topbar">
+      <div class="mcp-brand-row">
+        <svg class="mcp-brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <g stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
             <line x1="12" y1="2.5" x2="12" y2="7.5"/>
             <line x1="12" y1="16.5" x2="12" y2="21.5"/>
@@ -818,18 +1013,26 @@ function render() {
             <line x1="8.1" y1="14.3" x2="3.8" y2="16.8"/>
           </g>
         </svg>
-        <span class="brand-title">AgyMate</span>
+        <span class="mcp-brand-title">AgyMate</span>
         ${srcBadge}
       </div>
-      <div class="actions">
-        <button type="button" class="btn ghost" id="mcp-lang-btn">${activeLang === "en" ? "中" : "EN"}</button>
-        <button type="button" class="btn ghost" id="mcp-cur-btn">${String(state.currency).toUpperCase() === "CNY" ? "¥" : "$"}</button>
-        <button type="button" class="btn ghost" id="mcp-refresh-btn" ${state.loading ? "disabled" : ""}>${state.loading ? "刷新中…" : "刷新"}</button>
+      <div class="mcp-actions">
+        <button type="button" class="tone-btn tone-focus tone-touch-target" data-variant="ghost" data-size="sm" id="mcp-lang-btn" aria-label="切换语言">${activeLang === "en" ? "中" : "EN"}</button>
+        <button type="button" class="tone-btn tone-focus tone-touch-target" data-variant="ghost" data-size="sm" id="mcp-cur-btn" aria-label="切换货币">${String(state.currency).toUpperCase() === "CNY" ? "¥" : "$"}</button>
+        <button type="button" class="tone-btn tone-focus tone-touch-target" data-variant="ghost" data-size="sm" id="mcp-refresh-btn" data-loading="${state.loading ? "true" : "false"}" ${state.loading ? "disabled" : ""}>
+          <span class="tone-btn-label">刷新</span>
+          ${state.loading ? '<span class="tone-btn-spinner" aria-hidden="true"><span class="tone-spinner" data-size="sm"></span></span>' : ""}
+        </button>
         ${openWebBtn}
       </div>
     </header>`;
 
-  const toastHTML = state.toast ? `<div class="toast ${state.toastErr ? "err" : ""}">${esc(state.toast)}</div>` : "";
+  const toastHTML = state.toast
+    ? `<div class="tone-alert mcp-toast" role="${state.toastErr ? "alert" : "status"}" data-tone="${state.toastErr ? "destructive" : "success"}">
+        <span class="tone-alert-icon" aria-hidden="true">${state.toastErr ? SVG_ICONS.error : SVG_ICONS.check}</span>
+        <span class="mcp-toast-body">${esc(state.toast)}</span>
+      </div>`
+    : "";
 
   if (isInline) {
     rootEl.innerHTML = topbar + toastHTML + renderOverviewTab(true);
@@ -846,10 +1049,15 @@ function render() {
     ["doctor", "体检"],
   ];
   const tabsHTML = `
-    <nav class="tabs" role="tablist">
-      ${tabs
-        .map(([k, lbl]) => `<button type="button" class="tab-btn ${state.tab === k ? "active" : ""}" data-tab="${k}">${lbl}</button>`)
-        .join("")}
+    <nav class="mcp-tabs-nav" aria-label="视图切换">
+      <div class="tone-tabs-list tone-no-scrollbar" role="tablist">
+        ${tabs
+          .map(([k, lbl]) => {
+            const active = state.tab === k;
+            return `<button type="button" class="tone-tabs-trigger tone-focus tone-touch-target" role="tab" aria-selected="${active}" data-state="${active ? "active" : "inactive"}" tabindex="${active ? "0" : "-1"}" data-tab="${k}">${lbl}</button>`;
+          })
+          .join("")}
+      </div>
     </nav>`;
 
   let bodyHTML = "";
@@ -872,12 +1080,43 @@ function render() {
   }
 
   const offlineHint = !state.hubOnline
-    ? `<div class="banner"><span>后台守护服务未连接，已自动切换直连采集。恢复实时守护请运行 <code class="mono">agymate service restart</code></span></div>`
+    ? `<div class="tone-alert mcp-summary-bar" role="status" data-tone="warning">
+        <span class="mcp-summary-main">
+          <span class="tone-alert-icon" aria-hidden="true">${SVG_ICONS.warn}</span>
+          <span class="mcp-summary-text">Hub 未连接，已切至直连采集 · 运行 <code class="mcp-code-inline">agymate service restart</code> 恢复</span>
+        </span>
+      </div>`
     : "";
 
   rootEl.innerHTML = topbar + tabsHTML + toastHTML + bodyHTML + offlineHint;
   localizeMcpDOM(rootEl);
   bindEvents(curNext);
+}
+
+function bindRovingFocus(container, itemSelector) {
+  if (!container) return;
+  container.addEventListener("keydown", (e) => {
+    const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+    if (!keys.includes(e.key)) return;
+    const items = Array.from(container.querySelectorAll(itemSelector));
+    if (!items.length) return;
+    const idx = items.indexOf(document.activeElement);
+    if (idx < 0) return;
+    e.preventDefault();
+    let next = idx;
+    if (e.key === "ArrowRight") next = (idx + 1) % items.length;
+    else if (e.key === "ArrowLeft") next = (idx - 1 + items.length) % items.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = items.length - 1;
+    const target = items[next];
+    const focusAttr = ["data-tab", "data-preset", "data-mode"].find((a) => target.hasAttribute(a));
+    const focusVal = focusAttr ? target.getAttribute(focusAttr) : null;
+    target.click();
+    if (focusAttr && focusVal) {
+      const nextEl = rootEl.querySelector(`[${focusAttr}="${CSS.escape(focusVal)}"]`);
+      if (nextEl) nextEl.focus();
+    }
+  });
 }
 
 function bindEvents(curNext) {
@@ -888,13 +1127,22 @@ function bindEvents(curNext) {
       render();
     });
   }
+
   const refreshBtn = document.getElementById("mcp-refresh-btn");
   if (refreshBtn) {
     refreshBtn.addEventListener("click", () => {
       if (state.tab === "telemetry") {
-        void querySection("telemetry", { preset: state.preset, mode: state.mode, instance: state.instanceFilter });
+        void querySection("telemetry", {
+          preset: state.preset,
+          mode: state.mode,
+          instance: state.instanceFilter,
+        });
       } else if (state.tab === "sessions") {
-        void querySection("sessions", { query: state.searchQuery, instance: state.instanceFilter, limit: 25 });
+        void querySection("sessions", {
+          query: state.searchQuery,
+          instance: state.instanceFilter,
+          limit: 25,
+        });
       } else if (state.tab === "doctor") {
         void Promise.all([querySection("doctor"), querySection("cache", { keep: 20 })]);
       } else {
@@ -919,15 +1167,28 @@ function bindEvents(curNext) {
     });
   }
 
+  bindRovingFocus(rootEl.querySelector(".tone-tabs-list"), "[data-tab]");
+  for (const seg of rootEl.querySelectorAll(".tone-segmented")) {
+    bindRovingFocus(seg, ".tone-segmented-item");
+  }
+
   for (const el of rootEl.querySelectorAll("[data-tab]")) {
     el.addEventListener("click", () => {
       const tab = el.getAttribute("data-tab");
       state.tab = tab;
       render();
       if (tab === "telemetry" && !state.telemetry) {
-        void querySection("telemetry", { preset: state.preset, mode: state.mode, instance: state.instanceFilter });
+        void querySection("telemetry", {
+          preset: state.preset,
+          mode: state.mode,
+          instance: state.instanceFilter,
+        });
       } else if (tab === "sessions" && !state.sessions) {
-        void querySection("sessions", { query: state.searchQuery, instance: state.instanceFilter, limit: 25 });
+        void querySection("sessions", {
+          query: state.searchQuery,
+          instance: state.instanceFilter,
+          limit: 25,
+        });
       } else if (tab === "doctor" && (!state.doctor || !state.cache)) {
         void Promise.all([querySection("doctor"), querySection("cache", { keep: 20 })]);
       } else if ((tab === "overview" || tab === "profiles") && !state.overview) {
@@ -939,24 +1200,51 @@ function bindEvents(curNext) {
   for (const el of rootEl.querySelectorAll("[data-preset]")) {
     el.addEventListener("click", () => {
       state.preset = el.getAttribute("data-preset") || "today";
-      void querySection("telemetry", { preset: state.preset, mode: state.mode, instance: state.instanceFilter });
+      void querySection("telemetry", {
+        preset: state.preset,
+        mode: state.mode,
+        instance: state.instanceFilter,
+      });
     });
   }
 
   for (const el of rootEl.querySelectorAll("[data-mode]")) {
     el.addEventListener("click", () => {
       state.mode = el.getAttribute("data-mode") || "std";
-      void querySection("telemetry", { preset: state.preset, mode: state.mode, instance: state.instanceFilter });
+      void querySection("telemetry", {
+        preset: state.preset,
+        mode: state.mode,
+        instance: state.instanceFilter,
+      });
     });
   }
 
   const searchForm = document.getElementById("mcp-search-form");
+  const searchInp = document.getElementById("mcp-search-input");
+  let isComposingSearch = false;
+  if (searchInp) {
+    searchInp.addEventListener("compositionstart", () => {
+      isComposingSearch = true;
+    });
+    searchInp.addEventListener("compositionend", () => {
+      isComposingSearch = false;
+    });
+    searchInp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (isComposingSearch || e.isComposing || e.keyCode === 229)) {
+        e.preventDefault();
+      }
+    });
+  }
   if (searchForm) {
     searchForm.addEventListener("submit", (e) => {
       e.preventDefault();
-      const inp = document.getElementById("mcp-search-input");
-      state.searchQuery = inp ? inp.value.trim() : "";
-      void querySection("sessions", { query: state.searchQuery, instance: state.instanceFilter, limit: 25 });
+      if (isComposingSearch) return;
+      state.searchQuery = searchInp ? searchInp.value.trim() : "";
+      void querySection("sessions", {
+        query: state.searchQuery,
+        instance: state.instanceFilter,
+        limit: 25,
+      });
     });
   }
 
@@ -995,6 +1283,7 @@ app.onhostcontextchanged = (ctx) => {
 };
 
 async function boot() {
+  syncInitialTheme();
   try {
     await app.connect();
     applyHostCtx(app.getHostContext());
@@ -1006,7 +1295,17 @@ async function boot() {
       render();
     }
   } catch (err) {
-    rootEl.innerHTML = `<div class="toast err">连接 Antigravity MCP App 宿主失败：${esc(err?.message || String(err))}</div>`;
+    const activeLang = resolveActiveLang();
+    document.documentElement.lang = activeLang === "en" ? "en" : "zh-CN";
+    rootEl.innerHTML = `
+      <div class="tone-alert" role="alert" data-tone="destructive">
+        <span class="tone-alert-icon" aria-hidden="true">${SVG_ICONS.error}</span>
+        <div>
+          <p class="tone-alert-title">无法连接 MCP App 宿主</p>
+          <p class="tone-alert-body">${esc(err?.message || String(err))}</p>
+        </div>
+      </div>`;
+    localizeMcpDOM(rootEl);
   }
 }
 

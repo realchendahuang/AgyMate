@@ -2,6 +2,18 @@
 
 All notable changes to AgyMate are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Smooth Antigravity Auto-Update Convergence**: AgyMate now records the installed bundle version and the set of running sandbox windows on every poll. When Antigravity's Squirrel updater replaces `/Applications/Antigravity.app` (which kills every isolated window sharing that bundle), the Hub detects the version bump, automatically heals every stopped sandbox in the background (purges stale Chromium/Electron caches, repairs home symlinks and shell bridges, refreshes `.gemini` shared assets, stamps the new version and re-suppresses the sandbox updater), and exposes the update in `GET /api/overview` (`appVersion`, `pendingRestart`, `versionUpdate`).
+- **Post-Update Window Restore & One-Click Sync**: `POST /api/instances/resume` relaunches the windows that were running immediately before the update (with spacing), `POST /api/instances/sync` converges all profiles (`restart=true` gracefully restarts running windows), `POST /api/instances/{id}/restart` handles a single window, and `POST /api/instances/version-ack` dismisses the banner. The dashboard shows a version-update banner with **一键同步 / 同步并重启 / 恢复更新前窗口** actions, and account cards expose `待同步` / `待重启` badges.
+- **`agymate profile sync [name...] [--restart]`**: CLI convergence pass with a JSON report, plus a new `客户端版本` column in `agymate profile list` and version hints in `agymate status`.
+- **Doctor `profile_app_version` Check**: Flags stopped profiles whose recorded version lags the installed bundle (fixable via `doctor --fix`) and running windows still executing the pre-update binary (need a graceful restart).
+
+### Fixed
+- **Stale `run.pid` PID-Reuse False Positives**: `findProfilePID` no longer accepts a recycled PID merely because its command contains "Antigravity"; it now requires the process command line to still carry that profile's `--user-data-dir`, so a post-update main-window relaunch cannot make a dead sandbox look "running" and block its relaunch.
+- **Profile Metadata Backfill**: Healing a profile without `profile.json` (or with an empty `name`/`version`) now writes complete metadata instead of repeatedly reporting a spurious version change.
+
 ## [0.6.1] - 2026-12-02
 
 ### Fixed

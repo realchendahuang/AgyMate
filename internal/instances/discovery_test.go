@@ -3,6 +3,7 @@ package instances
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -335,5 +336,80 @@ func TestCountBrokenSymlinksIncludesLibrarySubdirsAndSkipsKeychains(t *testing.T
 	}
 	if got := countBrokenSymlinks(dir); got != 1 {
 		t.Fatalf("countBrokenSymlinks() = %d, want 1", got)
+	}
+}
+
+func TestFindProfilePIDSkipsRecycledRunPID(t *testing.T) {
+	profileDir := t.TempDir()
+	dataDir := filepath.Join(profileDir, "data")
+	if err := os.MkdirAll(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profileDir, "run.pid"), []byte("4242"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	marker := "--user-data-dir=" + dataDir
+	procs := []procEntry{
+		// The auto-updater relaunched the main window and the OS recycled the stale PID.
+		{PID: 4242, PPID: 1, Command: "/Applications/Antigravity.app/Contents/MacOS/Antigravity"},
+		// The real sandbox window carries this profile's user-data-dir.
+		{PID: 5151, PPID: 1, Command: "/Applications/Antigravity.app/Contents/MacOS/Antigravity " + marker},
+	}
+	if got := findProfilePID(profileDir, dataDir, procs); got != 5151 {
+		t.Fatalf("expected real sandbox PID 5151, got %d", got)
+	}
+
+	// Without a matching user-data-dir process the stale run.pid must not be trusted.
+	onlyStale := []procEntry{{PID: 4242, PPID: 1, Command: "/Applications/Antigravity.app/Contents/MacOS/Antigravity"}}
+	if got := findProfilePID(profileDir, dataDir, onlyStale); got != 0 {
+		t.Fatalf("expected stale run.pid to be ignored, got %d", got)
+	}
+}
+
+func TestDiscoverProfileVersionStaleness(t *testing.T) {
+	profileDir := t.TempDir()
+	homeDir := filepath.Join(profileDir, "home")
+	if err := os.MkdirAll(filepath.Join(homeDir, ".gemini"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(profileDir, "data"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profileDir, "profile.json"),
+		[]byte(`{"name":"box","symlink_policy":"none","last_app_version":"2.40.0"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Stopped profile recorded an older version -> pending sync.
+	stopped := discoverProfileWithAppVersion(profileDir, "box", "", "2.41.1", nil)
+	if !stopped.VersionStale || stopped.RuntimeStale {
+		t.Fatalf("expected stopped VersionStale=true, got %+v", stopped)
+	}
+	if stopped.RecordedAppVersion != "2.40.0" || stopped.AppVersion != "2.41.1" {
+		t.Fatalf("unexpected versions: recorded=%q app=%q", stopped.RecordedAppVersion, stopped.AppVersion)
+	}
+
+	// Running window still reports the old kernel through its live hub -> needs restart.
+	daemonDir := filepath.Join(homeDir, ".gemini", "antigravity", "daemon")
+	if err := os.MkdirAll(daemonDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hubJSON := fmt.Sprintf(`{"pid":%d,"httpsPort":4443,"httpPort":4444,"lsVersion":"2.40.0","csrfToken":"tok"}`, os.Getpid())
+	if err := os.WriteFile(filepath.Join(daemonDir, "hub_4444.json"), []byte(hubJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	running := discoverProfileWithAppVersion(profileDir, "box", "", "2.41.1", nil)
+	if !running.Running || !running.RuntimeStale || running.VersionStale {
+		t.Fatalf("expected running RuntimeStale=true, got %+v", running)
+	}
+	if running.RuntimeVersion != "2.40.0" {
+		t.Fatalf("expected runtime version 2.40.0, got %q", running.RuntimeVersion)
+	}
+
+	// Same version on both sides is not stale.
+	upToDate := discoverProfileWithAppVersion(profileDir, "box", "", "2.40.0", nil)
+	if upToDate.VersionStale || upToDate.RuntimeStale {
+		t.Fatalf("expected no staleness for matching versions, got %+v", upToDate)
 	}
 }

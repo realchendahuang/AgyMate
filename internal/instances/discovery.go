@@ -76,6 +76,19 @@ type Instance struct {
 	// AgyMate shell HOME bridge (.zshenv/.bashrc/.bash_profile/.profile), leaving
 	// agent commands and terminals stuck on sandbox HOME without macOS Keychain access.
 	ShellBridgeMissing bool `json:"shellBridgeMissing,omitempty"`
+	// AppVersion is the official Antigravity bundle version currently installed on disk.
+	AppVersion string `json:"appVersion,omitempty"`
+	// RecordedAppVersion is profile.json's last_app_version for isolated profiles.
+	RecordedAppVersion string `json:"recordedAppVersion,omitempty"`
+	// VersionStale reports a stopped profile whose recorded app version differs from the
+	// installed bundle. Its old Chromium/Electron caches must be purged before relaunch.
+	VersionStale bool `json:"versionStale,omitempty"`
+	// RuntimeVersion is the language_server version reported by the live hub for a running window.
+	RuntimeVersion string `json:"runtimeVersion,omitempty"`
+	// RuntimeStale reports a running window whose live kernel predates the installed
+	// bundle (the app was replaced underneath it); it needs a graceful restart to pick
+	// up the new binary, HUD and localization.
+	RuntimeStale bool `json:"runtimeStale,omitempty"`
 }
 
 type procEntry struct {
@@ -104,6 +117,11 @@ func DiscoverAll(cfg config.Config) []Instance {
 	mainPID := findMainAppPID(procs, mainAppPath, mainDataDir)
 	idePID := findIDEAppPID(procs, ideAppPath, ideDataDir)
 
+	// Read the installed bundle versions once per scan; every profile compares against
+	// this so an auto-update can be detected without spawning PlistBuddy per profile.
+	mainAppVersion := ReadAppBundleVersion(mainAppPath)
+	ideAppVersion := ReadAppBundleVersion(ideAppPath)
+
 	var ideGeminiDirs []string
 	if dirExists(ideGemini) {
 		ideGeminiDirs = []string{ideGemini}
@@ -129,6 +147,7 @@ func DiscoverAll(cfg config.Config) []Instance {
 		CDPPort:           readDevToolsPort(mainDataDir),
 		Account:           mainEmail,
 		AuthState:         "keychain_managed",
+		AppVersion:        mainAppVersion,
 	}
 
 	ideInst := Instance{
@@ -145,6 +164,7 @@ func DiscoverAll(cfg config.Config) []Instance {
 		CDPPort:           readDevToolsPort(ideDataDir),
 		Account:           ideEmail,
 		AuthState:         "keychain_managed",
+		AppVersion:        ideAppVersion,
 	}
 
 	var profileInsts []Instance
@@ -165,7 +185,7 @@ func DiscoverAll(cfg config.Config) []Instance {
 		sort.Strings(names)
 		for _, name := range names {
 			pdir := filepath.Join(profilesDir, name)
-			profileInsts = append(profileInsts, discoverProfile(pdir, name, mainAppPath, procs))
+			profileInsts = append(profileInsts, discoverProfileWithAppVersion(pdir, name, mainAppPath, mainAppVersion, procs))
 		}
 	}
 
@@ -234,6 +254,10 @@ func defaultUserDataDirs(realHome string) (mainDir, ideDir string) {
 }
 
 func discoverProfile(profileDir, name, appPath string, procs []procEntry) Instance {
+	return discoverProfileWithAppVersion(profileDir, name, appPath, ReadAppBundleVersion(appPath), procs)
+}
+
+func discoverProfileWithAppVersion(profileDir, name, appPath, appVersion string, procs []procEntry) Instance {
 	homeDir := filepath.Join(profileDir, "home")
 	dataDir := filepath.Join(profileDir, "data")
 	meta := readProfileMeta(profileDir)
@@ -274,6 +298,16 @@ func discoverProfile(profileDir, name, appPath string, procs []procEntry) Instan
 	realHome := ResolveHostHome()
 	missingDev, shadowedDev := inspectProfileDevSync(realHome, homeDir, meta.SymlinkPolicy, runtime.GOOS)
 
+	runtimeVersion := ""
+	if hub != nil {
+		runtimeVersion = strings.TrimSpace(hub.LSVersion)
+	}
+	versionMismatch := appVersion != "" && !sameAppVersion(meta.LastAppVersion, appVersion)
+	versionStale := !running && versionMismatch
+	runtimeStale := running && appVersion != "" &&
+		((runtimeVersion != "" && !sameAppVersion(runtimeVersion, appVersion)) ||
+			(meta.LastAppVersion != "" && versionMismatch))
+
 	return Instance{
 		ID:                 name,
 		Label:              label,
@@ -302,7 +336,35 @@ func discoverProfile(profileDir, name, appPath string, procs []procEntry) Instan
 		ShadowedDevDirs:    shadowedDev,
 		EnvDriftCount:      len(missingDev) + len(shadowedDev),
 		ShellBridgeMissing: isShellBridgeMissing(realHome, homeDir, meta.SymlinkPolicy, runtime.GOOS),
+		AppVersion:         appVersion,
+		RecordedAppVersion: strings.TrimSpace(meta.LastAppVersion),
+		VersionStale:       versionStale,
+		RuntimeVersion:     runtimeVersion,
+		RuntimeStale:       runtimeStale,
 	}
+}
+
+// sameAppVersion compares Antigravity version strings tolerantly (leading v, build
+// suffixes, whitespace). An empty side never matches, because "unknown" must not be
+// treated as up to date.
+func sameAppVersion(a, b string) bool {
+	na := normalizeAppVersion(a)
+	nb := normalizeAppVersion(b)
+	return na != "" && nb != "" && na == nb
+}
+
+func normalizeAppVersion(v string) string {
+	v = strings.TrimSpace(v)
+	v = strings.TrimPrefix(strings.TrimPrefix(v, "v"), "V")
+	if idx := strings.IndexAny(v, "-+ "); idx >= 0 {
+		v = v[:idx]
+	}
+	return strings.TrimSpace(v)
+}
+
+// CurrentAppVersion returns the installed official Antigravity bundle version.
+func CurrentAppVersion(cfg config.Config) string {
+	return ReadAppBundleVersion(config.ExpandPath(cfg.Paths.MainAppPath))
 }
 
 // inspectProfileDevSync compares host-existing full-policy dev/toolchain items against
@@ -797,7 +859,15 @@ func findProfilePID(profileDir, dataDir string, procs []procEntry) int {
 	if raw, err := os.ReadFile(filepath.Join(profileDir, "run.pid")); err == nil {
 		if pid, err := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && pid > 0 {
 			for _, p := range procs {
-				if p.PID == pid && (strings.Contains(p.Command, marker) || strings.Contains(p.Command, markerRaw) || strings.Contains(p.Command, "Antigravity")) {
+				// A stale run.pid may be recycled by an unrelated Antigravity process
+				// (including the main window relaunched by the auto-updater). Only accept
+				// the PID when its command line still carries this profile's user-data-dir;
+				// otherwise LaunchProfile would think the sandbox is running and never
+				// relaunch it.
+				if p.PID != pid || strings.Contains(p.Command, "--type=") {
+					continue
+				}
+				if hasExactArgToken(p.Command, marker) || (markerRaw != marker && hasExactArgToken(p.Command, markerRaw)) {
 					return pid
 				}
 			}

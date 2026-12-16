@@ -45,12 +45,25 @@ func TestDesktopAssetHandlerServesFreshIndexAndBridge(t *testing.T) {
 		t.Fatalf("index.html missing injected agymate-token meta tag")
 	}
 
-	// 2. /tokens.css serves cleanly
+	// 2. /tokens.css and /fonts/tone-fonts.css serve cleanly with Tone UI Radix Sand Light/Dark tokens
 	reqTok := httptest.NewRequest(http.MethodGet, "/tokens.css", nil)
 	recTok := httptest.NewRecorder()
 	hdl.ServeHTTP(recTok, reqTok)
-	if recTok.Code != http.StatusOK || !strings.Contains(recTok.Body.String(), "--tone-bg:") {
-		t.Fatalf("GET /tokens.css failed: code=%d", recTok.Code)
+	tokBody := recTok.Body.String()
+	if recTok.Code != http.StatusOK || !strings.Contains(tokBody, "--tone-bg: #f7f7f5") || !strings.Contains(tokBody, "--tone-bg: #111110") {
+		t.Fatalf("GET /tokens.css failed or missing Tone UI Radix Sand light/dark --tone-bg: code=%d", recTok.Code)
+	}
+	reqFonts := httptest.NewRequest(http.MethodGet, "/fonts/tone-fonts.css", nil)
+	recFonts := httptest.NewRecorder()
+	hdl.ServeHTTP(recFonts, reqFonts)
+	if recFonts.Code != http.StatusOK || !strings.Contains(recFonts.Body.String(), "Tone Display") {
+		t.Fatalf("GET /fonts/tone-fonts.css failed: code=%d", recFonts.Code)
+	}
+	reqWoff := httptest.NewRequest(http.MethodGet, "/fonts/latin/inter-variable.woff2", nil)
+	recWoff := httptest.NewRecorder()
+	hdl.ServeHTTP(recWoff, reqWoff)
+	if recWoff.Code != http.StatusOK || recWoff.Body.Len() < 10000 {
+		t.Fatalf("GET /fonts/latin/inter-variable.woff2 failed: code=%d len=%d", recWoff.Code, recWoff.Body.Len())
 	}
 
 	// 3. Desktop bridge routes invoke native callbacks
@@ -101,7 +114,7 @@ func TestFormatTraySummary(t *testing.T) {
 }
 
 func TestValidateDesktopViewAndExecJSInjectionDefense(t *testing.T) {
-	validViews := []string{"overview", "telemetry", "sessions", "doctor", "storage", "settings"}
+	validViews := []string{"overview", "telemetry", "sessions", "dock", "colab", "perks", "doctor", "storage", "settings"}
 	for _, v := range validViews {
 		got, ok := ValidateDesktopView("  " + strings.ToUpper(v) + " ")
 		if !ok || got != v {
@@ -324,5 +337,29 @@ func TestAttachedProxyErrorHandlerReturnsJSON503(t *testing.T) {
 	}
 	if !strings.Contains(rec.Header().Get("Content-Type"), "application/json") || !strings.Contains(rec.Body.String(), `"ok":false`) {
 		t.Fatalf("expected JSON error payload, got ct=%q body=%q", rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+}
+
+func TestValidateDesktopViewAllowsDock(t *testing.T) {
+	v, ok := ValidateDesktopView("dock")
+	if !ok || v != "dock" {
+		t.Fatalf("expected dock view valid, got v=%q ok=%v", v, ok)
+	}
+	if _, ok := ValidateDesktopView("dock';alert(1)//"); ok {
+		t.Fatalf("expected injection payload rejected")
+	}
+}
+
+func TestToneWindowBackgroundMatchesRadixSand(t *testing.T) {
+	lr, lg, lb := toneWindowBackgroundRGB(false)
+	if lr != 0xf7 || lg != 0xf7 || lb != 0xf5 {
+		t.Fatalf("light window bg = #%02x%02x%02x, want #f7f7f5 (--tone-bg light)", lr, lg, lb)
+	}
+	dr, dg, db := toneWindowBackgroundRGB(true)
+	if dr != 0x11 || dg != 0x11 || db != 0x10 {
+		t.Fatalf("dark window bg = #%02x%02x%02x, want #111110 (--tone-bg dark)", dr, dg, db)
+	}
+	if tonePanelCornerRadius != 16 {
+		t.Fatalf("panel corner radius = %v, want 16 (--tone-radius-lg)", tonePanelCornerRadius)
 	}
 }

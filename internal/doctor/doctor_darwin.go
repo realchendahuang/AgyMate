@@ -16,6 +16,7 @@ import (
 
 	"github.com/realchendahuang/AgyMate/internal/cdp"
 	"github.com/realchendahuang/AgyMate/internal/config"
+	"github.com/realchendahuang/AgyMate/internal/dock"
 	"github.com/realchendahuang/AgyMate/internal/hooks"
 	"github.com/realchendahuang/AgyMate/internal/instances"
 )
@@ -307,6 +308,9 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	}
 	checks = append(checks, c4)
 	checks = append(checks, buildProfileDevSyncCheck(profiles))
+	if vc, ok := buildProfileVersionCheck(profiles, mainVer); ok {
+		checks = append(checks, vc)
+	}
 
 	// 5. Isolated profile OAuth refresh_token health & sandbox identity isolation
 	var okAuth, badAuth []string
@@ -421,6 +425,59 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		}
 	}
 	checks = append(checks, c6)
+
+	// 7. Optional native GeminiDock background subagent engine check (when Gemini.app installed or enabled)
+	dockPlat := dock.ProbePlatform("")
+	if dockPlat.AppInstalled || cfg.Dock.Enabled {
+		eng := dock.NewEngine(dock.EngineConfig{StateDir: cfg.Dock.StateDir})
+		poolSum := eng.BuildPoolSummary(time.Now())
+		healthSum := eng.HealthSummary()
+		alias := dock.ResolveActiveUserAlias()
+		c7 := CheckResult{
+			ID:    "gemini_dock",
+			Title: "Gemini.app 后台子代理 (Pure Go Dock)",
+		}
+		switch {
+		case !dockPlat.Supported:
+			c7.Status = "warn"
+			c7.Summary = dockPlat.UnsupportedMsg
+			c7.Detail = fmt.Sprintf("平台: %s/%s macOS %s", dockPlat.GOOS, dockPlat.GOARCH, dockPlat.MacOSVersion)
+		case !dockPlat.AppInstalled:
+			c7.Status = "warn"
+			c7.Summary = "未安装 /Applications/Gemini.app"
+			c7.Detail = "请安装 Google 官方 macOS Gemini 客户端后启用后台任务派发"
+		case healthSum.Paused:
+			c7.Status = "warn"
+			reason := ""
+			if healthSum.Pause != nil {
+				reason = healthSum.Pause.Reason
+			}
+			c7.Summary = fmt.Sprintf("已触发连续失败停工熔断（%s）", reason)
+			c7.Detail = "排查修复后可在「子代理」页点击恢复派发，或执行 agymate dock resume"
+		case !dockPlat.HelperBuilt:
+			c7.Status = "warn"
+			c7.Summary = "Gemini.app 已就绪，内置辅助功能助手尚未编译"
+			if dockPlat.SwiftcPath == "" {
+				c7.Detail = "缺少 swiftc，请先运行 xcode-select --install 后执行 agymate dock check"
+			} else {
+				c7.Detail = "首次执行 agymate dock check 或在面板点击「编译助手」将自动原子编译"
+			}
+		default:
+			c7.Status = "ok"
+			runTag := "待唤醒"
+			if dockPlat.AppRunning {
+				runTag = "运行中"
+			}
+			acctPart := ""
+			if alias != "" {
+				acctPart = " · 账号 " + alias
+			}
+			c7.Summary = fmt.Sprintf("Gemini.app %s%s · 槽位池 %d（空闲 %d / 运行 %d / 保留 %d）",
+				runTag, acctPart, poolSum.Total, poolSum.Idle, poolSum.Busy, poolSum.Reserved)
+			c7.Detail = fmt.Sprintf("内置助手已就绪: %s · 状态目录: %s", dockPlat.HelperPath, eng.StateDir())
+		}
+		checks = append(checks, c7)
+	}
 
 	for _, c := range checks {
 		switch c.Status {

@@ -261,6 +261,152 @@ func (s *Server) handleProfileCreate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleInstancesSync converges isolated profiles to the installed Antigravity bundle.
+// Stopped profiles are healed in place (safe); pass restart=true to gracefully restart
+// running windows so they load the new binary and shed stale Chromium caches.
+func (s *Server) handleInstancesSync(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Profiles       []string `json:"profiles"`
+		Restart        bool     `json:"restart"`
+		RestartRunning bool     `json:"restartRunning"`
+	}
+	_ = decodeOptionalJSON(r, &req)
+	for _, id := range req.Profiles {
+		if isProtectedLifecycle(id) {
+			writeJSONError(w, http.StatusForbidden, instances.ErrReadOnlyLifecycle.Error())
+			return
+		}
+		if err := instances.ValidateProfileName(id); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+
+	cfg := s.Config()
+	rep := instances.SyncProfiles(cfg, instances.SyncOptions{
+		Profiles:       req.Profiles,
+		RestartRunning: req.Restart || req.RestartRunning,
+	})
+	s.mu.Lock()
+	s.lastVersionSync = &rep
+	s.lastVersionSyncAt = time.Now().Unix()
+	s.mu.Unlock()
+
+	if rep.Restarted > 0 {
+		s.schedulePostLaunchSync()
+	} else {
+		go s.PollOnce(context.Background())
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"report": rep,
+	})
+}
+
+// handleInstancesResume relaunches the profiles that were running immediately before the last
+// detected client update. With an explicit profiles list it launches exactly those slots.
+func (s *Server) handleInstancesResume(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Profiles []string `json:"profiles"`
+	}
+	_ = decodeOptionalJSON(r, &req)
+	cfg := s.Config()
+
+	ids := req.Profiles
+	if len(ids) == 0 {
+		if vu, ok := s.state.VersionUpdate(); ok {
+			ids = vu.ResumeCandidates
+		}
+	}
+	for _, id := range ids {
+		if isProtectedLifecycle(id) {
+			writeJSONError(w, http.StatusForbidden, instances.ErrReadOnlyLifecycle.Error())
+			return
+		}
+		if err := instances.ValidateProfileName(id); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	if len(ids) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "没有可恢复的更新前窗口")
+		return
+	}
+
+	started, skipped, errs := instances.ResumeProfiles(cfg, ids)
+	if len(started) > 0 {
+		s.schedulePostLaunchSync()
+	} else {
+		go s.PollOnce(context.Background())
+	}
+	// Dismiss the banner only when the restore actually started windows or nothing failed.
+	if len(started) > 0 || len(errs) == 0 {
+		s.state.AckVersionUpdate(time.Now())
+		_ = s.state.SaveIfDirty()
+	}
+	s.broadcast("overview")
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"started": started,
+		"skipped": skipped,
+		"errors":  errs,
+	})
+}
+
+// handleVersionAck dismisses the detected-update banner without launching anything.
+func (s *Server) handleVersionAck(w http.ResponseWriter, _ *http.Request) {
+	s.state.AckVersionUpdate(time.Now())
+	_ = s.state.SaveIfDirty()
+	s.broadcast("overview")
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// handleInstanceRestart gracefully restarts one isolated profile so it loads the newly
+// installed bundle. LaunchProfile heals (purges stale caches, stamps the version) between
+// stop and start, so this is the single-window equivalent of a post-update sync.
+func (s *Server) handleInstanceRestart(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if isProtectedLifecycle(id) {
+		writeJSONError(w, http.StatusForbidden, instances.ErrReadOnlyLifecycle.Error())
+		return
+	}
+	if err := instances.ValidateProfileName(id); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	cfg := s.Config()
+	restarted := false
+	for _, inst := range instances.DiscoverAll(cfg) {
+		if inst.ID != id || inst.Kind != instances.KindProfile {
+			continue
+		}
+		if inst.Running {
+			if err := instances.StopProfile(cfg, id, false); err != nil {
+				writeJSONError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+			time.Sleep(300 * time.Millisecond)
+			restarted = true
+		}
+		break
+	}
+
+	pid, err := instances.LaunchProfile(cfg, id, "", false)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.schedulePostLaunchSync()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"id":        id,
+		"pid":       pid,
+		"restarted": restarted,
+	})
+}
+
 func (s *Server) handleCDPInjectNow(w http.ResponseWriter, r *http.Request) {
 	s.waitBootPoll(r.Context())
 	targets := s.SyncCDPOnce(r.Context(), true)

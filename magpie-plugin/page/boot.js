@@ -7,6 +7,7 @@
 
   let port = DEFAULT_PORT;
   let theme = "";
+  let hostThemeLocked = false;
   let tokens = null;
   let service = "";
   let inFlight = false;
@@ -17,7 +18,6 @@
   const body = document.body;
   const root = document.documentElement;
   const saidEl = document.getElementById("said");
-  const helpEl = document.getElementById("boot-help");
   const addrEl = document.getElementById("boot-addr");
   const badgeTextEl = document.getElementById("boot-badge-text");
   const cmdEl = document.getElementById("boot-cmd");
@@ -26,11 +26,30 @@
   const retryBtn = document.getElementById("boot-retry");
   const retryLabelEl = document.getElementById("boot-retry-label");
 
+  function setRootTheme(mode) {
+    const next = mode === "dark" ? "dark" : "light";
+    theme = next;
+    root.dataset.theme = next;
+    root.dataset.toneMode = next;
+    root.classList.toggle("dark", next === "dark");
+  }
+
+  // Sync system prefers-color-scheme immediately so standalone Light/Dark works before host bridge resolves.
+  const darkMQ = window.matchMedia?.("(prefers-color-scheme: dark)");
+  if (!root.classList.contains("dark") && !root.dataset.theme && !root.dataset.toneMode) {
+    setRootTheme(darkMQ?.matches ? "dark" : "light");
+  }
+  darkMQ?.addEventListener?.("change", (ev) => {
+    if (!hostThemeLocked) {
+      setRootTheme(ev.matches ? "dark" : "light");
+    }
+  });
+
   function applyMagpieTheme(t) {
     if (!t || typeof t !== "object") return;
     if (typeof t.dark === "boolean") {
-      theme = t.dark ? "dark" : "light";
-      root.dataset.theme = theme;
+      hostThemeLocked = true;
+      setRootTheme(t.dark ? "dark" : "light");
     }
     if (t.tokens && typeof t.tokens === "object") {
       tokens = t.tokens;
@@ -205,24 +224,18 @@
 
     if (isManualRetry) {
       body.dataset.state = "retrying";
-      if (badgeTextEl) badgeTextEl.textContent = "正在重连…";
-      if (saidEl) saidEl.textContent = "正在尝试连接 AgyMate Hub (" + epShort + ")…";
+      if (badgeTextEl) badgeTextEl.textContent = "重连中…";
+      if (saidEl) saidEl.textContent = "正在连接 AgyMate Hub (" + epShort + ")…";
       if (retryBtn) retryBtn.disabled = true;
-      if (retryLabelEl) retryLabelEl.textContent = "正在重连…";
+      if (retryLabelEl) retryLabelEl.textContent = "重连中…";
       return;
     }
 
     body.dataset.state = "offline";
-    if (badgeTextEl) badgeTextEl.textContent = "本地服务未启动";
-    if (saidEl) saidEl.textContent = "无法连接到 AgyMate Hub (" + epShort + ")";
-    if (helpEl) {
-      helpEl.dataset.tip =
-        attempts > 1
-          ? "在终端执行下方命令启动服务；每 2.5 秒自动重连（已检测 " + attempts + " 次）"
-          : "在终端执行下方命令启动服务；检测到服务在线后自动进入控制台";
-    }
+    if (badgeTextEl) badgeTextEl.textContent = "未启动";
+    if (saidEl) saidEl.textContent = "无法连接 AgyMate Hub (" + epShort + ")";
     if (retryBtn) retryBtn.disabled = false;
-    if (retryLabelEl) retryLabelEl.textContent = "立即重连";
+    if (retryLabelEl) retryLabelEl.textContent = "重试连接";
   }
 
   function scheduleNextPoll() {
@@ -247,7 +260,7 @@
       graceTimer = setTimeout(() => {
         if (!entered && body.dataset.state === "silent") {
           body.dataset.state = "probing";
-          if (badgeTextEl) badgeTextEl.textContent = "正在连接…";
+          if (badgeTextEl) badgeTextEl.textContent = "连接中…";
           if (addrEl) addrEl.textContent = displayEndpoint();
         }
       }, SILENT_GRACE_MS);
@@ -303,7 +316,7 @@
     }
     if (copyBtn && copyLabelEl) {
       copyBtn.dataset.copied = copied ? "true" : "false";
-      copyLabelEl.textContent = copied ? "✓ 已复制" : "请手动复制";
+      copyLabelEl.textContent = copied ? "已复制" : "手动复制";
       if (copyResetTimer) clearTimeout(copyResetTimer);
       copyResetTimer = setTimeout(() => {
         copyBtn.dataset.copied = "false";

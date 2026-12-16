@@ -4,96 +4,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AgyMate</title>
+<link rel="stylesheet" href="tone.css">
 <style>
-  :root {
-    color-scheme: light dark;
-    --claude-bg: #faf9f5;
-    --claude-bg-recessed: #f5f4ed;
-    --claude-bg-elevated: #ffffff;
-    --claude-bg-hover: rgba(20, 20, 19, 0.048);
-    --claude-ink: #141413;
-    --claude-ink-secondary: #4d4c48;
-    --claude-ink-muted: #5e5d59;
-    --claude-border: #e8e6dc;
-    --claude-border-strong: #d1cfc5;
-    --claude-clay: #d97757;
-    --claude-focus: #c46849;
-    --claude-btn-primary-bg: #141413;
-    --claude-btn-primary-fg: #faf9f5;
-    --claude-sky-bg: color-mix(in srgb, #cde2fb 46%, #faf9f5);
-    --claude-sky-ink: #2c5f94;
-    --claude-mineral-bg: color-mix(in srgb, #bcd1ca 40%, #faf9f5);
-    --claude-mineral-ink: #3c6e5d;
-    --claude-warn-bg: color-mix(in srgb, #ebc9b7 44%, #faf9f5);
-    --claude-warn-ink: #b55432;
-    --claude-shadow-md: 0 4px 20px rgba(20, 20, 19, 0.06), 0 0 0 1px rgba(20, 20, 19, 0.07);
-    --claude-font-serif: "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB", serif;
-    --claude-font-sans: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Hiragino Sans GB", sans-serif;
-    --claude-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    --claude-ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
-    --claude-btn-spring: linear(0, 0.2459, 0.6526, 0.9468, 1.0764, 1.0915, 1.0585, 1.0219, 0.9993, 0.9914, 0.9921, 0.9957, 0.9988, 1.0004, 1);
-  }
-
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-theme="light"]) {
-      --claude-bg: #262624;
-      --claude-bg-recessed: #1f1e1d;
-      --claude-bg-elevated: #30302e;
-      --claude-bg-hover: rgba(250, 249, 245, 0.055);
-      --claude-ink: #faf9f5;
-      --claude-ink-secondary: #c2c0b6;
-      --claude-ink-muted: #9c9a92;
-      --claude-border: #3d3d3a;
-      --claude-border-strong: #4d4c48;
-      --claude-btn-primary-bg: #faf9f5;
-      --claude-btn-primary-fg: #141413;
-      --claude-sky-bg: color-mix(in srgb, #6a9bcc 18%, transparent);
-      --claude-sky-ink: #95c5f2;
-      --claude-mineral-bg: color-mix(in srgb, #629987 18%, transparent);
-      --claude-mineral-ink: #84bfa9;
-      --claude-warn-bg: color-mix(in srgb, #d97757 18%, transparent);
-      --claude-warn-ink: #e69274;
-      --claude-shadow-md: 0 12px 36px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(250, 249, 245, 0.09);
-    }
-  }
-
-  :root[data-theme="dark"] {
-    --claude-bg: #262624;
-    --claude-bg-recessed: #1f1e1d;
-    --claude-bg-elevated: #30302e;
-    --claude-bg-hover: rgba(250, 249, 245, 0.055);
-    --claude-ink: #faf9f5;
-    --claude-ink-secondary: #c2c0b6;
-    --claude-ink-muted: #9c9a92;
-    --claude-border: #3d3d3a;
-    --claude-border-strong: #4d4c48;
-    --claude-btn-primary-bg: #faf9f5;
-    --claude-btn-primary-fg: #141413;
-    --claude-sky-bg: color-mix(in srgb, #6a9bcc 18%, transparent);
-    --claude-sky-ink: #95c5f2;
-    --claude-mineral-bg: color-mix(in srgb, #629987 18%, transparent);
-    --claude-mineral-ink: #84bfa9;
-    --claude-warn-bg: color-mix(in srgb, #d97757 18%, transparent);
-    --claude-warn-ink: #e69274;
-    --claude-shadow-md: 0 12px 36px rgba(0, 0, 0, 0.48), 0 0 0 1px rgba(250, 249, 245, 0.09);
-  }
-
-  *, *::before, *::after { box-sizing: border-box; }
-
+  /* AgyMate Magpie Sidecar Host — Tone UI v12.0 (TN-BRAND-111) */
   html, body {
     margin: 0;
     height: 100%;
-    background: var(--claude-bg);
-    color: var(--claude-ink);
-    font: 13.5px/1.6 var(--claude-font-sans);
-    -webkit-font-smoothing: antialiased;
-    font-synthesis-weight: none;
+    background: var(--tone-bg);
+    color: var(--tone-ink);
+    font-family: var(--tone-font-sans);
+    font-size: var(--tone-text-caption);
+    line-height: var(--tone-leading-normal);
+    letter-spacing: var(--tone-tracking-body);
   }
 
-  body {
+  body.tone-app {
     display: grid;
     place-items: center;
     padding: 24px;
+    background: var(--tone-bg);
+    color: var(--tone-ink);
   }
 
   body[data-state="silent"] .card {
@@ -105,17 +35,20 @@
   .card {
     width: 100%;
     max-width: 424px;
-    background: var(--claude-bg-elevated);
-    border: 1px solid var(--claude-border);
-    border-radius: 16px;
-    box-shadow: var(--claude-shadow-md);
+    background: var(--tone-bg-surface);
+    border: 1px solid var(--tone-border);
+    border-radius: var(--tone-radius-lg);
+    corner-shape: var(--tone-corner-shape);
+    box-shadow: var(--tone-shadow-card);
     padding: 24px;
     display: flex;
     flex-direction: column;
     gap: 18px;
     opacity: 1;
     transform: translateY(0);
-    transition: opacity 200ms var(--claude-ease-out-quart), transform 200ms var(--claude-ease-out-quart);
+    transition:
+      opacity var(--tone-dur-panel) var(--tone-ease-out),
+      transform var(--tone-dur-panel) var(--tone-ease-out);
   }
 
   .head {
@@ -128,15 +61,19 @@
     width: 36px;
     height: 36px;
     flex-shrink: 0;
-    border-radius: 10px;
-    border: 1px solid var(--claude-border);
+    border-radius: var(--tone-radius-md);
+    corner-shape: var(--tone-corner-shape);
     display: grid;
     place-items: center;
-    background: var(--claude-bg-recessed);
-    color: var(--claude-clay);
+    background: var(--tone-primary);
+    color: var(--tone-ink-on-primary);
   }
 
-  .brand-mark svg { width: 19px; height: 19px; display: block; }
+  .brand-mark svg {
+    width: 19px;
+    height: 19px;
+    display: block;
+  }
 
   .title-wrap {
     min-width: 0;
@@ -155,11 +92,12 @@
 
   .title {
     margin: 0;
-    font-family: var(--claude-font-serif);
-    font-size: 18px;
-    font-weight: 500;
-    letter-spacing: -0.01em;
-    color: var(--claude-ink);
+    font-family: var(--tone-font-display);
+    font-size: var(--tone-text-lg);
+    font-weight: 600;
+    line-height: var(--tone-leading-snug);
+    letter-spacing: var(--tone-tracking-heading);
+    color: var(--tone-ink);
   }
 
   .badge {
@@ -167,51 +105,65 @@
     align-items: center;
     gap: 5px;
     padding: 2px 9px;
-    border-radius: 9999px;
-    font-size: 11.5px;
+    border-radius: var(--tone-radius-pill);
+    corner-shape: round;
+    border: 0;
+    font-size: var(--tone-text-xs);
     font-weight: 500;
-    background: var(--claude-warn-bg);
-    color: var(--claude-warn-ink);
+    line-height: var(--tone-leading-snug);
+    background: var(--tone-warning-soft);
+    color: var(--tone-warning-ink);
     white-space: nowrap;
   }
 
   body[data-state="probing"] .badge,
   body[data-state="retrying"] .badge {
-    background: var(--claude-sky-bg);
-    color: var(--claude-sky-ink);
+    background: var(--tone-info-soft);
+    color: var(--tone-info-ink);
   }
 
   body[data-state="ready"] .badge {
-    background: var(--claude-mineral-bg);
-    color: var(--claude-mineral-ink);
+    background: var(--tone-success-soft);
+    color: var(--tone-success-ink);
   }
 
   .dot {
-    width: 5.5px;
-    height: 5.5px;
-    border-radius: 50%;
+    width: 6px;
+    height: 6px;
+    border-radius: var(--tone-radius-pill);
     background: currentColor;
   }
 
   .addr {
-    font: 12px/1.35 var(--claude-font-mono);
-    color: var(--claude-ink-muted);
+    font-family: var(--tone-font-mono);
+    font-size: var(--tone-text-sm);
+    font-weight: 400;
+    line-height: var(--tone-leading-snug);
+    color: var(--tone-ink-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .said {
-    font-size: 13.5px;
-    color: var(--claude-ink-secondary);
+    margin: 0;
+    font-size: var(--tone-text-caption);
+    font-weight: 400;
+    line-height: var(--tone-leading-normal);
+    color: var(--tone-ink-secondary);
   }
 
+  /* Recessed borderless surface inside card (zero border-in-border) */
   .cmd-panel {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
     padding: 10px 12px;
-    border-radius: 10px;
-    border: 1px solid var(--claude-border);
-    background: var(--claude-bg-recessed);
+    border: 0;
+    border-radius: var(--tone-radius-md);
+    corner-shape: var(--tone-corner-shape);
+    background: var(--tone-bg-subtle);
   }
 
   .cmd-code {
@@ -219,33 +171,53 @@
     min-width: 0;
     overflow-x: auto;
     white-space: nowrap;
-    font: 12px/1.5 var(--claude-font-mono);
-    color: var(--claude-ink);
+    font-family: var(--tone-font-mono);
+    font-size: var(--tone-text-sm);
+    font-weight: 400;
+    line-height: var(--tone-leading-snug);
+    color: var(--tone-ink);
+    background: transparent;
+    padding: 0;
     user-select: all;
   }
 
   .copy-btn {
     flex-shrink: 0;
-    height: 28px;
-    padding: 0 11px;
-    border-radius: 8px;
-    border: 1px solid var(--claude-border-strong);
-    background: var(--claude-bg-elevated);
-    color: var(--claude-ink);
-    font: inherit;
-    font-size: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 84px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: var(--tone-radius-md);
+    corner-shape: var(--tone-corner-shape);
+    border: 1px solid var(--tone-border-control);
+    background: var(--tone-bg-surface);
+    color: var(--tone-ink);
+    font-family: var(--tone-font-sans);
+    font-size: var(--tone-text-sm);
     font-weight: 500;
     cursor: pointer;
-    transition: background-color 60ms var(--claude-ease-out-quart), transform 120ms var(--claude-btn-spring);
+    transition:
+      background-color var(--tone-dur-micro) var(--tone-ease-out),
+      border-color var(--tone-dur-micro) var(--tone-ease-out),
+      color var(--tone-dur-micro) var(--tone-ease-out),
+      transform var(--tone-dur-press-out) var(--tone-ease-press-release);
   }
 
-  .copy-btn:hover { background: var(--claude-bg-hover); }
-  .copy-btn:active { transform: scale(0.985) translateY(0.5px); }
-  .copy-btn:focus-visible, .retry-btn:focus-visible { outline: 2px solid var(--claude-focus); outline-offset: 2px; }
+  .copy-btn:hover {
+    background: var(--tone-bg-hover);
+  }
+
+  .copy-btn:active {
+    transform: scale(0.98);
+    transition-duration: var(--tone-dur-press-in);
+  }
+
   .copy-btn[data-copied="true"] {
     border-color: transparent;
-    background: var(--claude-mineral-bg);
-    color: var(--claude-mineral-ink);
+    background: var(--tone-success-soft);
+    color: var(--tone-success-ink);
   }
 
   .footer {
@@ -259,43 +231,98 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 34px;
-    padding: 0 15px;
+    min-width: 112px;
+    height: 36px;
+    padding: 0 16px;
     border: 0;
-    border-radius: 8px;
-    background: var(--claude-btn-primary-bg);
-    color: var(--claude-btn-primary-fg);
-    font: inherit;
-    font-size: 13px;
+    border-radius: var(--tone-radius-md);
+    corner-shape: var(--tone-corner-shape);
+    background: var(--tone-primary);
+    color: var(--tone-ink-on-primary);
+    font-family: var(--tone-font-sans);
+    font-size: var(--tone-text-caption);
     font-weight: 500;
     cursor: pointer;
-    transition: opacity 60ms var(--claude-ease-out-quart), transform 120ms var(--claude-btn-spring);
+    transition:
+      background-color var(--tone-dur-micro) var(--tone-ease-out),
+      transform var(--tone-dur-press-out) var(--tone-ease-press-release);
   }
 
-  .retry-btn:hover:not(:disabled) { opacity: 0.88; }
-  .retry-btn:active:not(:disabled) { transform: scale(0.985) translateY(0.5px); }
-  .retry-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .retry-btn:hover:not(:disabled) {
+    background: var(--tone-primary-hover);
+  }
 
-  .retry-icon { width: 14px; height: 14px; flex-shrink: 0; }
+  .retry-btn:active:not(:disabled) {
+    transform: scale(0.98);
+    transition-duration: var(--tone-dur-press-in);
+  }
+
+  .retry-btn:disabled {
+    cursor: not-allowed;
+    background: var(--tone-bg-subtle);
+    color: var(--tone-ink-muted);
+  }
+
+  .tone-focus:focus-visible {
+    outline: none;
+    box-shadow: var(--tone-shadow-focus);
+  }
+
+  .retry-icon {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
 
   body[data-state="retrying"] .retry-icon,
   body[data-state="probing"] .retry-icon {
     animation: spin 0.85s linear infinite;
   }
-  @keyframes spin { to { transform: rotate(360deg); } }
+
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
 
   body[data-state="probing"] .offline-only,
-  body[data-state="ready"] .offline-only { display: none; }
+  body[data-state="ready"] .offline-only {
+    display: none;
+  }
+
+  @media (pointer: coarse) {
+    .copy-btn,
+    .retry-btn {
+      min-height: 44px;
+    }
+  }
 
   @media (prefers-reduced-motion: reduce) {
-    .card, .copy-btn, .retry-btn { transition-duration: 1ms !important; }
-    .copy-btn:active, .retry-btn:active { transform: none !important; }
-    .retry-icon { animation: none !important; }
+    .card,
+    .copy-btn,
+    .retry-btn {
+      transition-duration: 120ms !important;
+    }
+    .copy-btn:active,
+    .retry-btn:active {
+      transform: none !important;
+    }
+    .retry-icon {
+      animation: none !important;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .card,
+    .copy-btn,
+    .retry-btn {
+      border: 1px solid CanvasText;
+    }
   }
 </style>
 </head>
-<body data-state="silent">
-  <main class="card" id="boot-card" role="status" aria-live="polite">
+<body class="tone-app" data-state="silent">
+  <main class="tone-card card" data-slot="card" id="boot-card" role="status" aria-live="polite">
     <div class="head">
       <div class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none">
@@ -307,12 +334,13 @@
             <line x1="20.2" y1="7.2" x2="15.9" y2="9.7"/>
             <line x1="8.1" y1="14.3" x2="3.8" y2="16.8"/>
           </g>
+          <circle cx="12" cy="12" r="1.25" fill="currentColor" fill-opacity="0.55"/>
         </svg>
       </div>
       <div class="title-wrap">
         <div class="title-row">
           <h1 class="title">AgyMate</h1>
-          <span class="badge">
+          <span class="tone-badge badge">
             <span class="dot" aria-hidden="true"></span>
             <span id="boot-badge-text">检测中</span>
           </span>
@@ -321,21 +349,21 @@
       </div>
     </div>
 
-    <div class="said" id="said">正在连接本地服务…</div>
+    <p class="said" id="said">正在连接本地服务…</p>
 
     <div class="cmd-panel offline-only" id="boot-hint">
       <code class="cmd-code" id="boot-cmd">agymate service install &amp;&amp; agymate service restart</code>
-      <button class="copy-btn" id="boot-copy" type="button">
-        <span id="boot-copy-label">复制</span>
+      <button class="tone-btn tone-focus copy-btn" data-variant="secondary" id="boot-copy" type="button">
+        <span id="boot-copy-label">复制命令</span>
       </button>
     </div>
 
     <div class="footer offline-only">
-      <button class="retry-btn" id="boot-retry" type="button">
+      <button class="tone-btn tone-focus retry-btn" data-variant="primary" id="boot-retry" type="button">
         <svg class="retry-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/>
         </svg>
-        <span id="boot-retry-label">重连</span>
+        <span id="boot-retry-label">重试连接</span>
       </button>
     </div>
   </main>

@@ -25,10 +25,10 @@
     var effectiveDark = theme ? (theme === 'dark') : sysDark;
     if (theme === 'dark' || theme === 'light') {
       root.dataset.theme = theme;
-      root.dataset.toneMode = theme;
       var meta = document.querySelector('meta[name="color-scheme"]');
       if (meta) meta.content = theme;
     }
+    root.dataset.toneMode = effectiveDark ? 'dark' : 'light';
     root.classList.toggle('dark', effectiveDark);
 
     var rawTokens = qs.get('tokens');
@@ -47,17 +47,33 @@
         }
       } catch (e) {}
     }
+
+    try {
+      var accent = localStorage.getItem('agymate-tone-accent');
+      if (accent && /^(terracotta|cobalt|forest|indigo|crimson)$/.test(accent)) {
+        root.dataset.toneAccent = accent;
+      }
+      var density = localStorage.getItem('agymate-tone-density');
+      if (density === 'compact' || density === 'default' || density === 'spacious') {
+        root.dataset.toneDensity = density;
+      }
+      var motion = localStorage.getItem('agymate-tone-motion');
+      if (motion === 'instant') {
+        root.dataset.toneMotion = 'instant';
+      }
+    } catch (e) {}
   })();
   </script>
   <link rel="icon" type="image/svg+xml" href="/logo.svg">
-  <link rel="preload" href="/fonts/geist-variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/latin/inter-variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/fonts/tone-fonts.css">
   <link rel="stylesheet" href="/tokens.css">
   <link rel="stylesheet" href="/style.css">
 </head>
-<body class="tone-app-body">
+<body class="tone-app tone-app-body">
   <div class="app-shell" id="app-shell">
     <!-- Tone UI Neutral Sidebar -->
-    <aside class="sidebar" id="sidebar" aria-label="主导航">
+    <aside class="sidebar tone-vt-persist-sidebar" id="sidebar" aria-label="主导航">
       <div class="sidebar-brand">
         <div class="brand-id">
           <span class="brand-badge" aria-hidden="true">
@@ -70,14 +86,14 @@
                 <line x1="19.8" y1="7.5" x2="15.9" y2="9.75"/>
                 <line x1="8.1" y1="14.25" x2="4.2" y2="16.5"/>
               </g>
-              <circle cx="12" cy="12" r="1.65" fill="var(--tone-accent)"/>
+              <circle cx="12" cy="12" r="1.65" fill="var(--brand-dot)"/>
             </svg>
           </span>
           <span class="brand-name">AgyMate</span>
         </div>
       </div>
 
-      <button type="button" class="qf-trigger" id="btn-quick-find">
+      <button type="button" class="qf-trigger tone-focus" id="btn-quick-find">
         <span class="qf-trigger-left">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <span>快速跳转</span>
@@ -85,7 +101,7 @@
         <kbd class="qf-kbd">⌘K</kbd>
       </button>
 
-      <div class="sidebar-nav-group">
+      <div class="sidebar-nav-group tone-no-scrollbar">
         <div class="sidebar-section-label">工作区</div>
         <nav id="main-nav" role="tablist" aria-label="视图切换">
           <button type="button" class="opt on" role="tab" aria-selected="true" data-view="overview">
@@ -100,6 +116,21 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.5 7.2L4 20.5l1.3-4.8A8 8 0 1 1 21 12Z"/></svg>
             <span>会话</span>
             <span class="opt-badge" id="badge-sessions" hidden>0</span>
+          </button>
+          <button type="button" class="opt" role="tab" aria-selected="false" data-view="dock">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/><path d="m8.5 11 2.2 2 4.8-4.5"/></svg>
+            <span>子代理</span>
+            <span class="opt-badge" id="badge-dock" hidden>0</span>
+          </button>
+          <button type="button" class="opt" role="tab" aria-selected="false" data-view="colab">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2.5"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg>
+            <span>算力</span>
+            <span class="opt-badge" id="badge-colab" hidden>0</span>
+          </button>
+          <button type="button" class="opt" role="tab" aria-selected="false" data-view="perks">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z"/><path d="M12 12 20 7.5M12 12v9M12 12 4 7.5"/></svg>
+            <span>权益</span>
+            <span class="opt-badge warn" id="badge-perks" hidden>1</span>
           </button>
           <button type="button" class="opt" role="tab" aria-selected="false" data-view="doctor">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h4l2.5-6 3.5 12 2.5-6H20"/></svg>
@@ -118,7 +149,7 @@
       </div>
 
       <div class="sidebar-foot">
-        <button type="button" class="sidebar-create-btn" data-open-create="1">
+        <button type="button" class="sidebar-create-btn tone-focus" data-open-create="1">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           <span>新建实例</span>
         </button>
@@ -127,9 +158,9 @@
 
     <!-- Tone UI Workspace Canvas -->
     <div class="workspace-main">
-      <header class="page-top tone-scroll-header" id="page-top" data-scrolled="false">
+      <header class="page-top tone-scroll-header tone-vt-persist-header" id="page-top" data-scrolled="false">
         <div class="top-left">
-          <button type="button" class="icon tone-press" id="btn-sidebar-toggle" data-tip="展开或收起侧栏" aria-label="展开或收起侧栏">
+          <button type="button" class="icon tone-press tone-focus" id="btn-sidebar-toggle" data-tip="展开或收起侧栏" aria-label="展开或收起侧栏">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
           </button>
           <div class="breadcrumb">
@@ -151,32 +182,35 @@
             <button type="button" class="opt on" data-currency="USD" data-tip="美元 ($)" aria-label="美元">$</button>
             <button type="button" class="opt" data-currency="CNY" data-tip="人民币 (¥)" aria-label="人民币">¥</button>
           </div>
-          <button type="button" class="text ghost" id="btn-cdp-now" data-tip="同步窗口浮窗">浮窗</button>
+          <button type="button" class="text ghost tone-focus" id="btn-cdp-now" data-tip="同步窗口浮窗">浮窗</button>
           <span class="tool-sep" aria-hidden="true"></span>
-          <button type="button" class="text ghost lang-btn" id="btn-lang" data-tip="切换语言" aria-label="切换语言">EN</button>
-          <button type="button" class="icon tone-press" id="btn-theme" data-tip="切换外观" aria-label="切换外观">
+          <button type="button" class="text ghost lang-btn tone-focus" id="btn-lang" data-tip="切换语言" aria-label="切换语言">EN</button>
+          <button type="button" class="icon tone-press tone-focus" id="btn-theme" data-tip="切换外观" aria-label="切换外观">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z"/></svg>
           </button>
-          <button type="button" class="icon tone-press" id="btn-refresh" data-tip="刷新" aria-label="刷新">
+          <button type="button" class="icon tone-press tone-focus" id="btn-refresh" data-tip="刷新" aria-label="刷新">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
           </button>
-          <button type="button" class="icon tone-press panel-expand-btn" id="btn-desktop-expand" data-tip="打开完整窗口" aria-label="打开完整窗口">
+          <button type="button" class="icon tone-press tone-focus panel-expand-btn" id="btn-desktop-expand" data-tip="打开完整窗口" aria-label="打开完整窗口">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
           </button>
         </div>
       </header>
 
       <!-- Compact Nav Strip for Narrow / Sidecar Mode -->
-      <nav class="mobile-nav-bar" id="mobile-nav" aria-label="视图切换">
+      <nav class="mobile-nav-bar tone-no-scrollbar" id="mobile-nav" aria-label="视图切换">
         <button type="button" class="mnav-btn on" data-view="overview">总览</button>
         <button type="button" class="mnav-btn" data-view="telemetry">账单</button>
         <button type="button" class="mnav-btn" data-view="sessions">会话</button>
+        <button type="button" class="mnav-btn" data-view="dock">子代理</button>
+        <button type="button" class="mnav-btn" data-view="colab">算力</button>
+        <button type="button" class="mnav-btn" data-view="perks">权益</button>
         <button type="button" class="mnav-btn" data-view="doctor">体检</button>
         <button type="button" class="mnav-btn" data-view="storage">缓存</button>
         <button type="button" class="mnav-btn" data-view="settings">设置</button>
       </nav>
 
-      <main class="view-scroll tone-scrollbar" id="view-scroll">
+      <main class="view-scroll tone-scrollbar tone-vt-main" id="view-scroll">
         <!-- 视图 1：总览 -->
         <section class="view-panel" id="view-overview">
           <div class="page-header">
@@ -190,7 +224,10 @@
 
           <div class="stats" id="overview-kpis"></div>
 
+          <div id="version-sync-banner" class="forensics-banner" hidden></div>
+
           <div id="colab-radar-host"></div>
+          <div id="dock-radar-host"></div>
 
           <div class="section-block">
             <div class="row-head">
@@ -244,15 +281,15 @@
           <div class="chart">
             <div class="chart-top">
               <div class="legend">
-                <span><i style="background:var(--c3)"></i>缓存读取</span>
-                <span><i style="background:var(--c2)"></i>输入</span>
-                <span><i style="background:var(--c4)"></i>输出</span>
+                <span><i class="chart-swatch-cache"></i>缓存读取</span>
+                <span><i class="chart-swatch-in"></i>输入</span>
+                <span><i class="chart-swatch-out"></i>输出</span>
               </div>
               <span id="chart-tooltip"></span>
             </div>
             <div class="chart-stage">
               <div id="tel-chart-host" class="chart-host"></div>
-              <div id="chart-hover-pop" class="chart-pop tone-chrome-glass-elevated" hidden></div>
+              <div id="chart-hover-pop" class="chart-pop tone-glass-floating" hidden></div>
             </div>
           </div>
 
@@ -338,6 +375,280 @@
           </div>
         </section>
 
+        <!-- 视图 3.5：子代理 (GeminiDock Pure Go 原生引擎) -->
+        <section class="view-panel" id="view-dock" hidden>
+          <div class="page-header">
+            <div class="page-title-group">
+              <h1 class="page-title">子代理</h1>
+            </div>
+            <div class="page-header-actions">
+              <button type="button" class="text" id="btn-dock-check">检测环境</button>
+              <button type="button" class="text" id="btn-dock-prepare">预建槽位</button>
+              <button type="button" class="text primary" id="btn-dock-dispatch">+ 派发任务</button>
+            </div>
+          </div>
+
+          <div id="dock-alert-banner" hidden></div>
+
+          <div class="stats" id="dock-kpis"></div>
+
+          <div class="section-block" id="dock-folders-section">
+            <div class="row-head">
+              <span class="label">已连接父目录</span>
+              <div class="acts dock-inline-form">
+                <input type="text" class="set-field mono dock-dir-input" id="dock-connect-dir" placeholder="~/code 或 ~/Projects">
+                <button type="button" class="text" id="btn-dock-connect">关联目录</button>
+              </div>
+            </div>
+            <div class="list" id="dock-folders-list"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="row-head">
+              <span class="label">复用槽位池</span>
+              <div class="acts" id="dock-pool-meta"></div>
+            </div>
+            <div class="list" id="dock-pool-list"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="row-head">
+              <span class="label">任务队列与记录</span>
+              <div class="acts" id="dock-tasks-meta"></div>
+            </div>
+            <div class="list" id="dock-tasks-list"></div>
+          </div>
+        </section>
+
+        <!-- 视图 3.6：算力 (Colab 云端模型工作台，吸收 colab-playground) -->
+        <section class="view-panel" id="view-colab" hidden>
+          <div class="page-header">
+            <div class="page-title-group">
+              <h1 class="page-title">算力</h1>
+              <span class="badge mono" id="colab-wb-cli-pill">检测中…</span>
+            </div>
+            <div class="page-header-actions">
+              <button type="button" class="text" id="btn-colab-wb-check">检测 CLI</button>
+              <button type="button" class="text" id="btn-colab-wb-login">+ 绑定账号</button>
+              <button type="button" class="text" id="btn-colab-vm-start">+ 启动 GPU</button>
+              <button type="button" class="text danger-outline" id="btn-colab-wb-nuke">一键清场</button>
+            </div>
+          </div>
+
+          <div id="colab-cli-banner" hidden></div>
+
+          <div class="stats" id="colab-wb-kpis"></div>
+
+          <div class="section-block">
+            <div class="row-head">
+              <span class="label">部署 Hugging Face GGUF</span>
+            </div>
+            <div class="cw-panel">
+              <div class="cw-presets" id="colab-presets-bar"></div>
+              <form id="colab-deploy-form" class="cw-form">
+                <div class="cw-row">
+                  <div class="cw-field cw-grow">
+                    <label class="label" for="cw-repo">Hugging Face GGUF 仓库</label>
+                    <div class="dock-dir-row">
+                      <input type="text" class="set-field mono" id="cw-repo" required placeholder="unsloth/Qwen3-30B-A3B-GGUF">
+                      <button type="button" class="text" id="btn-cw-inspect">显存匹配</button>
+                    </div>
+                  </div>
+                  <div class="cw-field">
+                    <label class="label" for="cw-gpu">加速卡</label>
+                    <select class="set-field cw-select" id="cw-gpu">
+                      <option value="L4" selected>L4 (24GB)</option>
+                      <option value="A100">A100 (40/80GB)</option>
+                      <option value="H100">H100 (80GB)</option>
+                      <option value="T4">T4 (16GB)</option>
+                      <option value="G4">G4</option>
+                    </select>
+                  </div>
+                  <div class="cw-field">
+                    <label class="label" for="cw-quant">量化精度</label>
+                    <input type="text" class="set-field mono" id="cw-quant" value="auto" placeholder="auto / Q4_K_M">
+                  </div>
+                </div>
+                <div id="cw-inspect-result" class="cw-inspect-box" hidden></div>
+                <div class="cw-row cw-row-compact">
+                  <div class="cw-field">
+                    <label class="label" for="cw-min-vram">最低显存 (GiB)</label>
+                    <input type="number" class="set-field" id="cw-min-vram" min="0" max="80" value="0" placeholder="60">
+                  </div>
+                  <div class="cw-field">
+                    <label class="label" for="cw-local-port">本地端口</label>
+                    <input type="number" class="set-field" id="cw-local-port" min="0" max="65535" value="0">
+                  </div>
+                  <div class="cw-field">
+                    <label class="label" for="cw-max-hours">看门狗时长 (h)</label>
+                    <input type="number" class="set-field" id="cw-max-hours" min="0.5" max="24" step="0.5" value="4">
+                  </div>
+                  <div class="cw-field">
+                    <label class="label" for="cw-idle-min">空闲释放 (m)</label>
+                    <input type="number" class="set-field" id="cw-idle-min" min="0" max="240" value="30">
+                  </div>
+                  <div class="cw-field">
+                    <label class="label" for="cw-spend-cap">CCU 上限</label>
+                    <input type="number" class="set-field" id="cw-spend-cap" min="0" max="2000" step="10" value="0">
+                  </div>
+                  <div class="cw-field cw-submit-col">
+                    <button type="submit" class="text primary" id="btn-cw-deploy">部署模型</button>
+                  </div>
+                </div>
+                <details class="cw-adv">
+                  <summary>高级选项</summary>
+                  <div class="cw-row cw-row-compact">
+                    <div class="cw-field">
+                      <label class="label" for="cw-ctx">上下文长度</label>
+                      <input type="number" class="set-field" id="cw-ctx" min="0" max="262144" step="1024" value="0">
+                    </div>
+                    <div class="cw-field">
+                      <label class="label" for="cw-alias">OpenAI 模型别名</label>
+                      <input type="text" class="set-field mono" id="cw-alias" placeholder="可选">
+                    </div>
+                    <div class="cw-field">
+                      <label class="label" for="cw-session">复用已有会话</label>
+                      <input type="text" class="set-field mono" id="cw-session" placeholder="留空新开">
+                    </div>
+                    <div class="cw-field">
+                      <label class="label" for="cw-apikey">API Key</label>
+                      <input type="password" class="set-field mono" id="cw-apikey" placeholder="可选">
+                    </div>
+                    <div class="cw-field">
+                      <label class="label" for="cw-hftoken">HF Token</label>
+                      <input type="password" class="set-field mono" id="cw-hftoken" placeholder="hf_...">
+                    </div>
+                  </div>
+                </details>
+              </form>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="row-head">
+              <span class="label">模型部署与离线作业</span>
+              <div class="acts" id="colab-deployments-meta"></div>
+            </div>
+            <div class="list" id="colab-deployments-list"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="row-head">
+              <span class="label">活跃云端 GPU 与安全看门狗</span>
+              <div class="acts" id="colab-sessions-meta"></div>
+            </div>
+            <div class="list" id="colab-sessions-list"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="row-head">
+              <span class="label">本地端口转发</span>
+              <form id="colab-tunnel-form" class="acts dock-inline-form">
+                <input type="text" class="set-field mono cw-mini-in" id="ct-session" placeholder="会话名" required>
+                <input type="number" class="set-field cw-port-in" id="ct-remote" min="1" max="65535" value="8000" title="VM 端口">
+                <input type="number" class="set-field cw-port-in" id="ct-local" min="0" max="65535" value="0" title="本地端口">
+                <button type="submit" class="text" id="btn-ct-start">开启转发</button>
+              </form>
+            </div>
+            <div class="list" id="colab-tunnels-list"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="row-head">
+              <span class="label">离线 Notebook 执行</span>
+            </div>
+            <div class="cw-panel">
+              <form id="colab-notebook-form" class="cw-row cw-row-compact">
+                <div class="cw-field cw-grow">
+                  <input type="url" class="set-field mono" id="nb-url" required placeholder="https://github.com/.../demo.ipynb">
+                </div>
+                <div class="cw-field">
+                  <input type="text" class="set-field mono" id="nb-params" placeholder='{"epochs":3}'>
+                </div>
+                <div class="cw-field">
+                  <select class="set-field cw-select" id="nb-gpu">
+                    <option value="T4" selected>T4</option>
+                    <option value="L4">L4</option>
+                    <option value="A100">A100</option>
+                    <option value="CPU">CPU</option>
+                  </select>
+                </div>
+                <div class="cw-field cw-submit-col">
+                  <button type="submit" class="text" id="btn-nb-run">后台执行</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- 视图 3.7：权益 (Google AI Ultra 全家桶权益宝库 + GCP/API 防反薅工作台) -->
+        <section class="view-panel" id="view-perks" hidden>
+          <div class="page-header">
+            <div class="page-title-group">
+              <h1 class="page-title">权益</h1>
+              <span class="badge mono" id="perks-tier-badge">Ultra 20x</span>
+            </div>
+            <div class="page-header-actions">
+              <select class="set-field cw-select" id="perks-tier-select" aria-label="订阅套餐档位">
+                <option value="auto">自动识别套餐</option>
+                <option value="ultra_20x">Ultra 20x ($200/月)</option>
+                <option value="ultra_5x">Ultra 5x ($100/月)</option>
+                <option value="pro">Pro ($20/月)</option>
+              </select>
+              <button type="button" class="text primary" id="btn-perks-probe">深度体检</button>
+            </div>
+          </div>
+
+          <div class="perks-hero" id="perks-roi-hero"></div>
+
+          <div class="section-block">
+            <div class="row-head">
+              <span class="label">独立额度池</span>
+            </div>
+            <div class="perks-grid" id="perks-matrix"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="row-head">
+              <span class="label">GCP 赠金与预算护栏</span>
+              <div class="acts" id="perks-gcp-meta"></div>
+            </div>
+            <div class="list" id="perks-claim-steps"></div>
+            <div class="perks-subcard" id="perks-gcloud-card"></div>
+          </div>
+
+          <div class="section-block">
+            <div class="row-head">
+              <span class="label">GEMINI_API_KEY 管理</span>
+              <div class="acts" id="perks-key-meta"></div>
+            </div>
+            <div class="perks-subcard" id="perks-apikey-card">
+              <div id="perks-apikey-status"></div>
+              <form id="perks-apikey-form" class="cw-row cw-row-compact">
+                <div class="cw-field cw-grow">
+                  <input type="password" class="set-field mono" id="perks-apikey-input" autocomplete="off" placeholder="AIza...">
+                </div>
+                <div class="cw-field cw-submit-col">
+                  <div class="acts">
+                    <button type="submit" class="text primary" id="btn-perks-key-save">保存并验活</button>
+                    <button type="button" class="text" id="btn-perks-key-verify">重新验活</button>
+                    <button type="button" class="text danger-outline" id="btn-perks-key-clear">清除密钥</button>
+                  </div>
+                </div>
+              </form>
+              <div class="perks-snippets" id="perks-snippets-list"></div>
+            </div>
+          </div>
+
+          <div class="section-block">
+            <div class="row-head">
+              <span class="label">第三方编程代理</span>
+              <span class="badge mono" id="perks-pilot-meta"></span>
+            </div>
+            <div class="list" id="perks-agents-list"></div>
+          </div>
+        </section>
+
         <!-- 视图 4：体检 -->
         <section class="view-panel" id="view-doctor" hidden>
           <div class="page-header">
@@ -406,6 +717,7 @@
             <button type="button" class="settings-tab" role="tab" aria-selected="false" data-stab="window">浮窗与汉化</button>
             <button type="button" class="settings-tab" role="tab" aria-selected="false" data-stab="notify">通知</button>
             <button type="button" class="settings-tab" role="tab" aria-selected="false" data-stab="colab">Colab 算力</button>
+            <button type="button" class="settings-tab" role="tab" aria-selected="false" data-stab="dock">子代理</button>
           </div>
 
           <form id="settings-form" class="settings-stack">
@@ -420,6 +732,33 @@
                     </div>
                     <button type="button" class="field" data-select="cfg-lang" id="cfg-lang">
                       <span class="v">跟随系统</span>
+                      <span class="chev"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2.5 3.75 5 6.25 7.5 3.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </button>
+                  </div>
+                  <div class="row pref">
+                    <div class="who">
+                      <div class="name">强调色</div>
+                    </div>
+                    <button type="button" class="field" data-select="cfg-tone-accent" id="cfg-tone-accent">
+                      <span class="v">纯墨单色</span>
+                      <span class="chev"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2.5 3.75 5 6.25 7.5 3.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </button>
+                  </div>
+                  <div class="row pref">
+                    <div class="who">
+                      <div class="name">信息密度</div>
+                    </div>
+                    <button type="button" class="field" data-select="cfg-tone-density" id="cfg-tone-density">
+                      <span class="v">标准</span>
+                      <span class="chev"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2.5 3.75 5 6.25 7.5 3.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </button>
+                  </div>
+                  <div class="row pref">
+                    <div class="who">
+                      <div class="name">界面动效</div>
+                    </div>
+                    <button type="button" class="field" data-select="cfg-tone-motion" id="cfg-tone-motion">
+                      <span class="v">标准</span>
                       <span class="chev"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2.5 3.75 5 6.25 7.5 3.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
                     </button>
                   </div>
@@ -450,7 +789,6 @@
                   <div class="row pref">
                     <div class="who">
                       <div class="name">月订阅基准 ($)</div>
-                      <div class="sub">填 0 自动按套餐估算回本</div>
                     </div>
                     <input type="number" class="set-field" id="cfg-price-sub" step="1" min="0" max="1000" placeholder="0">
                   </div>
@@ -474,7 +812,6 @@
                   <div class="row pref">
                     <div class="who">
                       <div class="name">自动注入守护</div>
-                      <div class="sub">后台保持与运行窗口连接</div>
                     </div>
                     <button type="button" class="switch" role="switch" aria-checked="false" id="cfg-cdp-enabled"><i></i></button>
                   </div>
@@ -492,23 +829,20 @@
                   <div class="row pref">
                     <div class="who">
                       <div class="name">客户端中文汉化</div>
-                      <div class="sub">内置动态汉化引擎</div>
                     </div>
                     <button type="button" class="switch" role="switch" aria-checked="false" id="cfg-cdp-zh"><i></i></button>
                   </div>
                   <div class="row pref stack-narrow">
                     <div class="who">
                       <div class="name">自定义脚本</div>
-                      <div class="sub">留空使用内置引擎</div>
                     </div>
                     <input type="text" class="set-field wide mono" id="cfg-cdp-path" placeholder="/path/to/inject.js">
                   </div>
                   <div class="row pref stack-narrow">
                     <div class="who">
                       <div class="name">生效实例</div>
-                      <div class="sub">留空默认全部，逗号分隔</div>
                     </div>
-                    <input type="text" class="set-field wide mono" id="cfg-cdp-insts" placeholder="全部">
+                    <input type="text" class="set-field wide mono" id="cfg-cdp-insts" placeholder="全部，逗号分隔">
                   </div>
                 </div>
               </div>
@@ -557,7 +891,6 @@
                   <div class="row pref">
                     <div class="who">
                       <div class="name">配额恢复提醒</div>
-                      <div class="sub">耗尽重置后自动通知恢复可用</div>
                     </div>
                     <button type="button" class="switch" role="switch" aria-checked="true" id="cfg-tg-refill"><i></i></button>
                   </div>
@@ -577,7 +910,6 @@
                   <div class="row pref stack-narrow">
                     <div class="who">
                       <div class="name">地址</div>
-                      <div class="sub">Slack / Discord / 飞书 / 钉钉 / Bark</div>
                     </div>
                     <input type="text" class="set-field wide mono" id="cfg-wh-url" autocomplete="off" placeholder="https://hooks.slack.com/...">
                   </div>
@@ -591,9 +923,8 @@
                   <div class="row pref stack-narrow">
                     <div class="who">
                       <div class="name">签名密钥</div>
-                      <div class="sub">HMAC-SHA256，可选</div>
                     </div>
-                    <input type="password" class="set-field wide mono" id="cfg-wh-secret" autocomplete="off" placeholder="留空不签名">
+                    <input type="password" class="set-field wide mono" id="cfg-wh-secret" autocomplete="off" placeholder="HMAC-SHA256（可选）">
                   </div>
                 </div>
               </div>
@@ -627,17 +958,65 @@
                   <div class="row pref stack-narrow">
                     <div class="who">
                       <div class="name">CLI 路径</div>
-                      <div class="sub">可选外部编排器，留空仅用内置 OAuth</div>
                     </div>
-                    <input type="text" class="set-field wide mono" id="cfg-colab-cli" placeholder="留空仅用内置 OAuth">
+                    <input type="text" class="set-field wide mono" id="cfg-colab-cli" placeholder="内置 OAuth">
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- 分组 5：子代理 (GeminiDock) -->
+            <div class="settings-pane" data-spane="dock" hidden>
+              <div class="section-block">
+                <div class="row-head"><span class="label">Gemini.app 后台子代理</span></div>
+                <div class="list" id="set-group-dock">
+                  <div class="row pref">
+                    <div class="who">
+                      <div class="name">启用子代理引擎</div>
+                    </div>
+                    <button type="button" class="switch" role="switch" aria-checked="false" id="cfg-dock-enabled"><i></i></button>
+                  </div>
+                  <div class="row pref stack-narrow">
+                    <div class="who">
+                      <div class="name">状态目录</div>
+                    </div>
+                    <input type="text" class="set-field wide mono" id="cfg-dock-statedir" placeholder="~/.local/share/agymate/dock/state">
+                  </div>
+                  <div class="row pref">
+                    <div class="who"><div class="name">单目录最大空闲槽位</div></div>
+                    <input type="number" class="set-field" id="cfg-dock-maxidle" min="1" max="10" value="3">
+                  </div>
+                  <div class="row pref">
+                    <div class="who"><div class="name">默认任务超时 (m)</div></div>
+                    <input type="number" class="set-field" id="cfg-dock-timeout" min="1" max="180" value="15">
+                  </div>
+                  <div class="row pref">
+                    <div class="who">
+                      <div class="name">自动健康重启与草稿保护</div>
+                    </div>
+                    <button type="button" class="switch" role="switch" aria-checked="true" id="cfg-dock-autorestart"><i></i></button>
+                  </div>
+                  <div class="row pref">
+                    <div class="who"><div class="name">任务完成推送</div></div>
+                    <button type="button" class="switch" role="switch" aria-checked="true" id="cfg-dock-ndone"><i></i></button>
+                  </div>
+                  <div class="row pref">
+                    <div class="who">
+                      <div class="name">待人工确认预警</div>
+                    </div>
+                    <button type="button" class="switch" role="switch" aria-checked="true" id="cfg-dock-nattn"><i></i></button>
+                  </div>
+                  <div class="row pref">
+                    <div class="who"><div class="name">异常失败 / 熔断告警</div></div>
+                    <button type="button" class="switch" role="switch" aria-checked="true" id="cfg-dock-nfail"><i></i></button>
                   </div>
                 </div>
               </div>
             </div>
 
             <div class="settings-actions">
-              <button type="button" class="text" id="btn-cfg-reset">重置</button>
-              <button type="submit" class="text primary" id="btn-cfg-save">保存</button>
+              <button type="button" class="text" id="btn-cfg-reset">重置设置</button>
+              <button type="submit" class="text primary" id="btn-cfg-save">保存变更</button>
             </div>
           </form>
         </section>
@@ -647,7 +1026,7 @@
 
   <!-- 模态框 1：新建实例 -->
   <div class="modal tone-modal-scrim" id="create-modal" hidden>
-    <div class="dialog tone-chrome-glass-elevated" role="dialog" aria-modal="true" aria-labelledby="cpd-title">
+    <div class="dialog tone-glass-floating" role="dialog" aria-modal="true" aria-labelledby="cpd-title">
       <form id="create-profile-form" class="editor framed">
         <div class="ehead">
           <div class="ehead-main">
@@ -707,7 +1086,7 @@
 
   <!-- 模态框 2：确认框 -->
   <div class="modal tone-modal-scrim" id="confirm-modal" hidden>
-    <div class="dialog compact tone-chrome-glass-elevated" role="alertdialog" aria-modal="true" aria-labelledby="cfm-title" aria-describedby="cfm-desc">
+    <div class="dialog compact tone-glass-floating" role="alertdialog" aria-modal="true" aria-labelledby="cfm-title" aria-describedby="cfm-desc">
       <div class="editor framed">
         <div class="ehead">
           <div class="ehead-main">
@@ -736,7 +1115,7 @@
 
   <!-- 模态框 3：详情弹窗 -->
   <div class="modal tone-modal-scrim" id="detail-modal" hidden>
-    <div class="dialog tone-chrome-glass-elevated" role="dialog" aria-modal="true" aria-labelledby="dtl-title">
+    <div class="dialog tone-glass-floating" role="dialog" aria-modal="true" aria-labelledby="dtl-title">
       <div class="editor framed">
         <div class="ehead">
           <div class="ehead-main">
@@ -762,7 +1141,7 @@
 
   <!-- 模态框 4：⌘K 快速跳转 -->
   <div class="modal top-aligned tone-modal-scrim" id="quick-find-modal" hidden>
-    <div class="dialog qf-dialog tone-chrome-glass-elevated" role="dialog" aria-modal="true" aria-label="快速跳转">
+    <div class="dialog qf-dialog tone-glass-floating" role="dialog" aria-modal="true" aria-label="快速跳转">
       <div class="qf-head">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input type="text" id="qf-input" placeholder="跳转视图、账号或快捷操作…" autocomplete="off">
@@ -776,7 +1155,7 @@
 
   <!-- 模态框 5：Tone UI 账单分享卡片 -->
   <div class="modal tone-modal-scrim" id="recap-modal" hidden>
-    <div class="dialog recap-dialog tone-chrome-glass-elevated" role="dialog" aria-modal="true" aria-labelledby="recap-title">
+    <div class="dialog recap-dialog tone-glass-floating" role="dialog" aria-modal="true" aria-labelledby="recap-title">
       <div class="editor framed">
         <div class="ehead">
           <div class="ehead-main">
@@ -785,7 +1164,6 @@
             </span>
             <div class="ehead-titles">
               <b id="recap-title">账单复盘卡片</b>
-              <span class="esub" id="recap-sub">纯本地生成 · 不含邮箱与路径</span>
             </div>
           </div>
           <button type="button" class="icon modal-close" id="recap-close-btn" aria-label="关闭">
@@ -815,9 +1193,191 @@
     </div>
   </div>
 
-  <div class="pop tone-chrome-glass-elevated" id="pop-host" role="listbox" hidden></div>
-  <div class="tip-pop tone-chrome-glass" id="tip-host" role="tooltip" hidden></div>
-  <div class="status lift tone-chrome-glass" id="status-pill" role="status" aria-live="polite" hidden></div>
+  <!-- 模态框 6：子代理派发任务 / 追问 -->
+  <div class="modal tone-modal-scrim" id="dock-dispatch-modal" hidden>
+    <div class="dialog tone-glass-floating" role="dialog" aria-modal="true" aria-labelledby="dd-title">
+      <form id="dock-dispatch-form" class="editor framed">
+        <div class="ehead">
+          <div class="ehead-main">
+            <span class="modal-icon accent" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            </span>
+            <div class="ehead-titles">
+              <b id="dd-title">派发后台任务</b>
+            </div>
+          </div>
+          <button type="button" class="icon modal-close" id="dd-close-btn" aria-label="关闭">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="ebody">
+          <div class="modal-fields">
+            <div class="row pref stack-narrow">
+              <div class="who">
+                <div class="name">项目目录</div>
+                <div class="sub" id="dd-mount-hint" hidden></div>
+              </div>
+              <div class="dock-dir-row">
+                <input type="text" class="set-field wide mono" id="dd-dir" required placeholder="/Users/you/code/my-app">
+                <button type="button" class="text ghost" id="dd-check-mount">校验挂载</button>
+              </div>
+            </div>
+            <div class="row pref stack-narrow">
+              <div class="who">
+                <div class="name">会话 ID（可选）</div>
+              </div>
+              <input type="text" class="set-field wide mono" id="dd-conv-id" placeholder="留空复用空闲槽位">
+            </div>
+            <div class="row pref stack-narrow">
+              <div class="who"><div class="name">侧栏标题（可选）</div></div>
+              <input type="text" class="set-field wide" id="dd-conv-title" maxlength="28" placeholder="例如：AgyMate·补单测">
+            </div>
+            <div class="row pref">
+              <div class="who"><div class="name">超时上限 (分钟)</div></div>
+              <input type="number" class="set-field" id="dd-timeout" min="1" max="180" value="15">
+            </div>
+            <div class="row pref">
+              <div class="who">
+                <div class="name">五段式质量门禁</div>
+              </div>
+              <button type="button" class="switch" role="switch" aria-checked="false" id="dd-quality-gate"><i></i></button>
+            </div>
+            <div class="row pref">
+              <div class="who">
+                <div class="name">允许弹文件夹菜单建槽</div>
+              </div>
+              <button type="button" class="switch" role="switch" aria-checked="false" id="dd-allow-menu"><i></i></button>
+            </div>
+            <div class="dock-brief-block">
+              <label class="label" for="dd-brief">任务书（brief.md）</label>
+              <textarea id="dd-brief" class="dock-textarea" rows="7" required placeholder="目标、文件范围与验收命令"></textarea>
+            </div>
+          </div>
+          <div class="err-line" id="dd-error" role="alert" hidden></div>
+        </div>
+        <div class="bar">
+          <button type="button" class="text" id="dd-cancel-btn">取消</button>
+          <button type="submit" class="text primary" id="dd-submit-btn">派发任务</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 模态框 7：预建槽位 -->
+  <div class="modal tone-modal-scrim" id="dock-prepare-modal" hidden>
+    <div class="dialog compact tone-glass-floating" role="dialog" aria-modal="true" aria-labelledby="dp-title">
+      <form id="dock-prepare-form" class="editor framed">
+        <div class="ehead">
+          <div class="ehead-main">
+            <span class="modal-icon accent" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 8v8M8 12h8"/></svg>
+            </span>
+            <div class="ehead-titles">
+              <b id="dp-title">预建复用槽位</b>
+            </div>
+          </div>
+          <button type="button" class="icon modal-close" id="dp-close-btn" aria-label="关闭">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="ebody">
+          <div class="modal-fields">
+            <div class="row pref stack-narrow">
+              <div class="who"><div class="name">已连接父目录</div></div>
+              <input type="text" class="set-field wide mono" id="dp-dir" required placeholder="~/code">
+            </div>
+            <div class="row pref">
+              <div class="who"><div class="name">预建数量</div></div>
+              <input type="number" class="set-field" id="dp-count" min="1" max="5" value="2">
+            </div>
+          </div>
+          <div class="err-line" id="dp-error" role="alert" hidden></div>
+        </div>
+        <div class="bar">
+          <button type="button" class="text" id="dp-cancel-btn">取消</button>
+          <button type="submit" class="text primary" id="dp-submit-btn">开始预建</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 模态框 8：启动 Colab GPU 会话 -->
+  <div class="modal tone-modal-scrim" id="colab-start-modal" hidden>
+    <div class="dialog tone-glass-floating" role="dialog" aria-modal="true" aria-labelledby="cs-title">
+      <form id="colab-start-form" class="editor framed">
+        <div class="ehead">
+          <div class="ehead-main">
+            <span class="modal-icon accent" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="4" y="4" width="16" height="16" rx="2.5"/><rect x="9" y="9" width="6" height="6" rx="1"/></svg>
+            </span>
+            <div class="ehead-titles">
+              <b id="cs-title">启动 Colab GPU</b>
+            </div>
+          </div>
+          <button type="button" class="icon modal-close" id="cs-close-btn" aria-label="关闭">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <div class="ebody">
+          <div class="modal-fields">
+            <div class="row pref stack-narrow">
+              <div class="who"><div class="name">会话名（可选）</div></div>
+              <input type="text" class="set-field mono" id="cs-name" placeholder="a100-work">
+            </div>
+            <div class="row pref">
+              <div class="who"><div class="name">加速卡规格</div></div>
+              <select class="set-field cw-select" id="cs-gpu">
+                <option value="L4" selected>L4 (24GB)</option>
+                <option value="A100">A100 (40GB / 80GB)</option>
+                <option value="H100">H100 (80GB)</option>
+                <option value="T4">T4 (16GB)</option>
+                <option value="G4">G4</option>
+                <option value="CPU">CPU 仅计算</option>
+              </select>
+            </div>
+            <div class="row pref">
+              <div class="who">
+                <div class="name">最低显存 (GiB)</div>
+              </div>
+              <input type="number" class="set-field" id="cs-min-vram" min="0" max="80" value="0" placeholder="60">
+            </div>
+            <div class="row pref">
+              <div class="who">
+                <div class="name">高系统内存 (--high-mem)</div>
+              </div>
+              <button type="button" class="switch" role="switch" aria-checked="false" id="cs-highmem"><i></i></button>
+            </div>
+            <div class="row pref">
+              <div class="who"><div class="name">看门狗最长运行 (小时)</div></div>
+              <input type="number" class="set-field" id="cs-max-hours" min="0.5" max="24" step="0.5" value="4">
+            </div>
+            <div class="row pref">
+              <div class="who">
+                <div class="name">空闲自动释放 (分钟)</div>
+              </div>
+              <input type="number" class="set-field" id="cs-idle-min" min="0" max="240" value="30">
+            </div>
+            <div class="row pref">
+              <div class="who"><div class="name">CCU 上限 / 止损底线</div></div>
+              <div class="acts">
+                <input type="number" class="set-field cw-port-in" id="cs-spend-cap" min="0" max="2000" value="0" placeholder="上限">
+                <input type="number" class="set-field cw-port-in" id="cs-bal-floor" min="0" max="2000" value="0" placeholder="底线">
+              </div>
+            </div>
+          </div>
+          <div class="err-line" id="cs-error" role="alert" hidden></div>
+        </div>
+        <div class="bar">
+          <button type="button" class="text" id="cs-cancel-btn">取消</button>
+          <button type="submit" class="text primary" id="cs-submit-btn">启动 VM</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="pop tone-glass-floating" id="pop-host" role="listbox" hidden></div>
+  <div class="tip-pop tone-glass-floating" id="tip-host" role="tooltip" hidden></div>
+  <div class="status lift tone-glass-floating" id="status-pill" role="status" aria-live="polite" hidden></div>
   <script src="/i18n.js"></script>
   <script src="/app.js"></script>
 </body>

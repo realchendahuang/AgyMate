@@ -510,3 +510,58 @@ func TestCompactQuotaHistoryPrunesOfflineAndExpiredKeys(t *testing.T) {
 		t.Fatal("expected second CompactQuotaHistory pass to be a no-op")
 	}
 }
+
+func TestNoteHostAppVersionDetectsBumpAndPreservesResumeSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	st := LoadState(filepath.Join(dir, "state.json"))
+	now := time.Now()
+
+	// First observation only seeds the baseline; it must not be reported as an update.
+	changed, prev := st.NoteHostAppVersion("2.40.0", []string{"cdh", "bloyere"}, now)
+	if changed || prev != "" {
+		t.Fatalf("first observation must seed baseline, got changed=%v prev=%q", changed, prev)
+	}
+	if st.LastHostAppVersion() != "2.40.0" {
+		t.Fatalf("expected baseline 2.40.0, got %q", st.LastHostAppVersion())
+	}
+
+	// Same version, running set shrinks: snapshot updates but no update event fires.
+	changed, _ = st.NoteHostAppVersion("2.40.0", []string{"cdh"}, now.Add(time.Minute))
+	if changed {
+		t.Fatal("same version must not report an update")
+	}
+
+	// Updater replaces the bundle and kills every sandbox window before the next poll.
+	// The pre-update running set must be preserved as resume candidates.
+	changed, prev = st.NoteHostAppVersion("2.41.1", nil, now.Add(2*time.Minute))
+	if !changed || prev != "2.40.0" {
+		t.Fatalf("expected update 2.40.0 -> 2.41.1, got changed=%v prev=%q", changed, prev)
+	}
+	vu, ok := st.VersionUpdate()
+	if !ok || vu.From != "2.40.0" || vu.To != "2.41.1" {
+		t.Fatalf("unexpected version update record: %+v", vu)
+	}
+	if len(vu.ResumeCandidates) != 1 || vu.ResumeCandidates[0] != "cdh" {
+		t.Fatalf("expected pre-update resume candidates [cdh], got %v", vu.ResumeCandidates)
+	}
+
+	// Persisted state must round-trip the update record and resume set.
+	if err := st.Save(); err != nil {
+		t.Fatalf("Save failed: %v", err)
+	}
+	reloaded := LoadState(filepath.Join(dir, "state.json"))
+	if got := reloaded.LastHostAppVersion(); got != "2.41.1" {
+		t.Fatalf("expected reloaded version 2.41.1, got %q", got)
+	}
+	vu2, ok := reloaded.VersionUpdate()
+	if !ok || len(vu2.ResumeCandidates) != 1 || vu2.ResumeCandidates[0] != "cdh" {
+		t.Fatalf("expected resume candidates to survive reload, got %+v", vu2)
+	}
+
+	// Acknowledging clears the banner payload and resume candidates.
+	reloaded.AckVersionUpdate(now.Add(3 * time.Minute))
+	vu3, _ := reloaded.VersionUpdate()
+	if vu3.AckedAt == 0 || len(vu3.ResumeCandidates) != 0 {
+		t.Fatalf("expected acknowledged update with cleared candidates, got %+v", vu3)
+	}
+}

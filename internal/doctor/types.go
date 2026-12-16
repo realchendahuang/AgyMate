@@ -225,6 +225,60 @@ func buildProfileDevSyncCheck(profiles []instances.Instance) CheckResult {
 	return c
 }
 
+// buildProfileVersionCheck reports isolated sandboxes whose recorded client version lags the
+// installed Antigravity bundle (stopped profiles need a cache-purge sync before relaunch), and
+// running windows that still execute the pre-update binary (they need a graceful restart).
+// It returns ok=false on platforms where the bundle version cannot be read.
+func buildProfileVersionCheck(profiles []instances.Instance, installed string) (CheckResult, bool) {
+	c := CheckResult{
+		ID:        "profile_app_version",
+		Title:     "隔离实例客户端版本",
+		FixAction: "heal_profiles",
+	}
+	installed = strings.TrimSpace(installed)
+	if installed == "" {
+		return c, false
+	}
+
+	var stale, running []string
+	for _, inst := range profiles {
+		switch {
+		case inst.RuntimeStale:
+			running = append(running, inst.ID)
+		case inst.VersionStale:
+			stale = append(stale, inst.ID)
+		}
+	}
+	if len(stale) == 0 && len(running) == 0 {
+		c.Status = "ok"
+		c.Summary = fmt.Sprintf("全部 %d 个隔离实例已对齐 Antigravity %s", len(profiles), installed)
+		c.Detail = "已停实例会在启动前自动清理旧版本 Chromium 缓存并记录新版本；运行中窗口与官方客户端同版本"
+		return c, true
+	}
+
+	c.Status = "warn"
+	c.Fixable = len(stale) > 0
+	var summaryParts []string
+	if len(stale) > 0 {
+		summaryParts = append(summaryParts, fmt.Sprintf("%d 个已停止实例待同步", len(stale)))
+	}
+	if len(running) > 0 {
+		summaryParts = append(summaryParts, fmt.Sprintf("%d 个运行中窗口仍使用旧版本", len(running)))
+	}
+	c.Summary = fmt.Sprintf("Antigravity %s · %s", installed, strings.Join(summaryParts, "，"))
+
+	var detailParts []string
+	if len(stale) > 0 {
+		detailParts = append(detailParts, fmt.Sprintf("待同步（清理旧版本缓存并写入版本号）: [%s]", strings.Join(stale, ", ")))
+	}
+	if len(running) > 0 {
+		detailParts = append(detailParts, fmt.Sprintf("待优雅重启（窗口仍在运行更新前的二进制）: [%s]", strings.Join(running, ", ")))
+	}
+	detailParts = append(detailParts, "运行 `agymate profile sync` 一键收敛；加 `--restart` 会依次优雅重启运行中窗口")
+	c.Detail = strings.Join(detailParts, " · ")
+	return c, true
+}
+
 func healProfileForFixSafe(cfg config.Config, inst instances.Instance) (fixedMsg string, skippedMsg string, err error) {
 	var hrep instances.HealReport
 	if needsDevSyncUpgrade(inst) {
@@ -269,15 +323,21 @@ func healProfileForFixSafe(cfg config.Config, inst instances.Instance) (fixedMsg
 	if len(hrep.CachesPurged) > 0 {
 		parts = append(parts, fmt.Sprintf("清理缓存 %d 项", len(hrep.CachesPurged)))
 	}
+	if hrep.VersionChanged {
+		parts = append(parts, fmt.Sprintf("版本 %s→%s", hrep.OldVersion, hrep.NewVersion))
+	}
 	if hrep.UpdaterSuppressed {
 		parts = append(parts, "抑制自动更新")
 	}
 
 	if hrep.SkippedRunning {
-		if len(parts) > 0 {
+		if len(parts) > 0 || hrep.NeedsRestart {
 			suffix := "（运行中已跳过锁与缓存清理"
 			if len(hrep.SymlinksRemoved) > 0 {
 				suffix += "，若此前串号请重启该实例生效"
+			}
+			if hrep.NeedsRestart {
+				suffix += fmt.Sprintf("，客户端已更新到 %s，请优雅重启该窗口以加载新版本", hrep.AppVersion)
 			}
 			suffix += "）"
 			return fmt.Sprintf("%s: %s%s", inst.ID, strings.Join(parts, " / "), suffix), "", nil

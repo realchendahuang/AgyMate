@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -29,6 +30,7 @@ type ConfigUpdate struct {
 	Pricing         *PricingConfig  `json:"pricing"`
 	Paths           *PathsConfig    `json:"paths"`
 	Colab           *ColabConfig    `json:"colab"`
+	Dock            *DockConfig     `json:"dock"`
 }
 
 // ApplyUpdate applies non-nil fields from update to the config.
@@ -66,6 +68,9 @@ func (c *Config) ApplyUpdate(upd ConfigUpdate) {
 	if upd.Colab != nil {
 		c.Colab = *upd.Colab
 	}
+	if upd.Dock != nil {
+		c.Dock = *upd.Dock
+	}
 }
 
 // Config defines all persistent AgyMate settings.
@@ -81,6 +86,7 @@ type Config struct {
 	Pricing         PricingConfig  `json:"pricing"`
 	Paths           PathsConfig    `json:"paths"`
 	Colab           ColabConfig    `json:"colab"`
+	Dock            DockConfig     `json:"dock"`
 }
 
 // WebhookConfig defines optional generic/platform webhook notifications
@@ -100,6 +106,19 @@ type ColabConfig struct {
 	MonthlyAllowance  float64 `json:"monthlyAllowance"`
 	WarnActiveMinutes int     `json:"warnActiveMinutes"`
 	LowBalanceCCU     float64 `json:"lowBalanceCcu"`
+}
+
+// DockConfig controls the built-in Pure Go Gemini.app Task mode background subagent engine.
+type DockConfig struct {
+	Enabled           bool     `json:"enabled"`
+	StateDir          string   `json:"stateDir"`
+	ParentRoots       []string `json:"parentRoots"`
+	MaxIdlePerMount   int      `json:"maxIdlePerMount"`
+	DefaultTimeoutMin float64  `json:"defaultTimeoutMin"`
+	AutoRestart       bool     `json:"autoRestart"`
+	NotifyOnDone      bool     `json:"notifyOnDone"`
+	NotifyOnAttention bool     `json:"notifyOnAttention"`
+	NotifyOnFailure   bool     `json:"notifyOnFailure"`
 }
 
 // CDPConfig controls DevToolsActivePort localization and Shadow-DOM HUD injection.
@@ -188,6 +207,17 @@ func DefaultConfig() Config {
 			MonthlyAllowance:  2000.0,
 			WarnActiveMinutes: 30,
 			LowBalanceCCU:     200.0,
+		},
+		Dock: DockConfig{
+			Enabled:           false,
+			StateDir:          "",
+			ParentRoots:       []string{},
+			MaxIdlePerMount:   3,
+			DefaultTimeoutMin: 15.0,
+			AutoRestart:       true,
+			NotifyOnDone:      true,
+			NotifyOnAttention: true,
+			NotifyOnFailure:   true,
 		},
 	}
 }
@@ -520,6 +550,11 @@ func applyEnvironmentDefaults(cfg *Config) {
 			cfg.Colab.Enabled = true
 		}
 	}
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		if st, err := os.Stat("/Applications/Gemini.app"); err == nil && st.IsDir() {
+			cfg.Dock.Enabled = true
+		}
+	}
 }
 
 func hasExecutable(p string) bool {
@@ -636,6 +671,15 @@ func applyDefaults(cfg *Config) {
 	if cfg.Colab.LowBalanceCCU < 0 {
 		cfg.Colab.LowBalanceCCU = def.Colab.LowBalanceCCU
 	}
+	if cfg.Dock.MaxIdlePerMount < 1 {
+		cfg.Dock.MaxIdlePerMount = def.Dock.MaxIdlePerMount
+	}
+	if cfg.Dock.DefaultTimeoutMin <= 0 {
+		cfg.Dock.DefaultTimeoutMin = def.Dock.DefaultTimeoutMin
+	}
+	if cfg.Dock.ParentRoots == nil {
+		cfg.Dock.ParentRoots = []string{}
+	}
 }
 
 // Save atomically writes cfg to disk with mode 0600 (never leaving backup files).
@@ -732,6 +776,23 @@ type PersistentState struct {
 	AccountCache        map[string]CachedAccountState `json:"accountCache,omitempty"`
 	InstanceAccounts    map[string]string             `json:"instanceAccounts,omitempty"`
 	HiddenColabAccounts map[string]bool               `json:"hiddenColabAccounts,omitempty"`
+
+	// HostAppVersion is the last installed Antigravity bundle version AgyMate observed.
+	// A change between polls means the official client auto-updated, which restarts the
+	// main window and kills every isolated profile window sharing the same bundle.
+	HostAppVersion   string `json:"hostAppVersion,omitempty"`
+	HostAppVersionAt int64  `json:"hostAppVersionAt,omitempty"`
+	// ProfileSnapshot is the set of isolated profiles that were running at the last poll,
+	// used to restore the user's window set after an automatic update.
+	ProfileSnapshot   []string `json:"profileSnapshot,omitempty"`
+	ProfileSnapshotAt int64    `json:"profileSnapshotAt,omitempty"`
+	// VersionUpdate* records the most recent detected client update and the profile set
+	// that was running just before it, so the dashboard can offer a one-click resume.
+	VersionUpdateFrom   string   `json:"versionUpdateFrom,omitempty"`
+	VersionUpdateTo     string   `json:"versionUpdateTo,omitempty"`
+	VersionUpdateAt     int64    `json:"versionUpdateAt,omitempty"`
+	VersionUpdateAckAt  int64    `json:"versionUpdateAckAt,omitempty"`
+	VersionUpdateResume []string `json:"versionUpdateResume,omitempty"`
 }
 
 // LoadState opens or initializes the persistent state file.
@@ -1166,6 +1227,125 @@ func (s *PersistentState) LastInstanceAccount(instID string) string {
 	return s.InstanceAccounts[instID]
 }
 
+// LastHostAppVersion returns the last observed official Antigravity bundle version.
+func (s *PersistentState) LastHostAppVersion() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.HostAppVersion
+}
+
+// NoteHostAppVersion records the installed Antigravity version and the set of isolated
+// profiles that are running right now. When the version differs from the previous poll,
+// it preserves the previous running set as the post-update resume candidates and reports
+// (changed=true, previousVersion). The very first observation only seeds the baseline.
+func (s *PersistentState) NoteHostAppVersion(version string, runningProfiles []string, now time.Time) (changed bool, previous string) {
+	version = strings.TrimSpace(version)
+	if version == "" {
+		return false, ""
+	}
+	nextSnapshot := normalizeInstanceIDs(runningProfiles)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	previous = s.HostAppVersion
+	changed = previous != "" && previous != version
+
+	if changed {
+		// The poll that observes the new version runs after the updater killed all
+		// profile windows, so `nextSnapshot` is usually empty. Keep the pre-update set.
+		s.VersionUpdateFrom = previous
+		s.VersionUpdateTo = version
+		s.VersionUpdateAt = now.Unix()
+		s.VersionUpdateAckAt = 0
+		s.VersionUpdateResume = append([]string(nil), s.ProfileSnapshot...)
+		s.dirty = true
+	}
+
+	if previous != version {
+		s.HostAppVersion = version
+		s.HostAppVersionAt = now.Unix()
+		s.dirty = true
+	}
+
+	if !changed && !sameInstanceIDs(s.ProfileSnapshot, nextSnapshot) {
+		s.ProfileSnapshot = nextSnapshot
+		s.ProfileSnapshotAt = now.Unix()
+		s.dirty = true
+	}
+	return changed, previous
+}
+
+// VersionUpdate describes the most recent detected Antigravity auto-update.
+type VersionUpdate struct {
+	From             string   `json:"from,omitempty"`
+	To               string   `json:"to,omitempty"`
+	DetectedAt       int64    `json:"detectedAt,omitempty"`
+	AckedAt          int64    `json:"ackedAt,omitempty"`
+	ResumeCandidates []string `json:"resumeCandidates,omitempty"`
+}
+
+// VersionUpdate returns the last detected client update. The second return value is
+// false when no update has been observed yet.
+func (s *PersistentState) VersionUpdate() (VersionUpdate, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.VersionUpdateAt == 0 || s.VersionUpdateTo == "" {
+		return VersionUpdate{}, false
+	}
+	return VersionUpdate{
+		From:             s.VersionUpdateFrom,
+		To:               s.VersionUpdateTo,
+		DetectedAt:       s.VersionUpdateAt,
+		AckedAt:          s.VersionUpdateAckAt,
+		ResumeCandidates: append([]string(nil), s.VersionUpdateResume...),
+	}, true
+}
+
+// AckVersionUpdate marks the detected update as handled so the dashboard stops offering
+// the resume/sync banner. The resume candidate list is cleared as well.
+func (s *PersistentState) AckVersionUpdate(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.VersionUpdateAt == 0 {
+		return
+	}
+	s.VersionUpdateAckAt = now.Unix()
+	s.VersionUpdateResume = nil
+	s.dirty = true
+}
+
+func normalizeInstanceIDs(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sameInstanceIDs(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	na, nb := normalizeInstanceIDs(a), normalizeInstanceIDs(b)
+	if len(na) != len(nb) {
+		return false
+	}
+	for i := range na {
+		if na[i] != nb[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // BucketTrendPct returns a chronologically ordered slice of downsampled remaining % points (0..100) for bucketKey.
 func (s *PersistentState) BucketTrendPct(bucketKey string, maxPoints int) []float64 {
 	if maxPoints <= 0 {
@@ -1346,6 +1526,15 @@ func (s *PersistentState) marshalLocked() ([]byte, string, error) {
 		AccountCache        map[string]CachedAccountState `json:"accountCache,omitempty"`
 		InstanceAccounts    map[string]string             `json:"instanceAccounts,omitempty"`
 		HiddenColabAccounts map[string]bool               `json:"hiddenColabAccounts,omitempty"`
+		HostAppVersion      string                        `json:"hostAppVersion,omitempty"`
+		HostAppVersionAt    int64                         `json:"hostAppVersionAt,omitempty"`
+		ProfileSnapshot     []string                      `json:"profileSnapshot,omitempty"`
+		ProfileSnapshotAt   int64                         `json:"profileSnapshotAt,omitempty"`
+		VersionUpdateFrom   string                        `json:"versionUpdateFrom,omitempty"`
+		VersionUpdateTo     string                        `json:"versionUpdateTo,omitempty"`
+		VersionUpdateAt     int64                         `json:"versionUpdateAt,omitempty"`
+		VersionUpdateAckAt  int64                         `json:"versionUpdateAckAt,omitempty"`
+		VersionUpdateResume []string                      `json:"versionUpdateResume,omitempty"`
 	}{
 		QuotaHistory:        s.QuotaHistory,
 		LowQuotaSent:        s.LowQuotaSent,
@@ -1354,6 +1543,15 @@ func (s *PersistentState) marshalLocked() ([]byte, string, error) {
 		AccountCache:        s.AccountCache,
 		InstanceAccounts:    s.InstanceAccounts,
 		HiddenColabAccounts: s.HiddenColabAccounts,
+		HostAppVersion:      s.HostAppVersion,
+		HostAppVersionAt:    s.HostAppVersionAt,
+		ProfileSnapshot:     s.ProfileSnapshot,
+		ProfileSnapshotAt:   s.ProfileSnapshotAt,
+		VersionUpdateFrom:   s.VersionUpdateFrom,
+		VersionUpdateTo:     s.VersionUpdateTo,
+		VersionUpdateAt:     s.VersionUpdateAt,
+		VersionUpdateAckAt:  s.VersionUpdateAckAt,
+		VersionUpdateResume: s.VersionUpdateResume,
 	}
 	raw, err := json.Marshal(snap)
 	if err != nil {

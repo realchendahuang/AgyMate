@@ -21,7 +21,6 @@ import (
 
 	"github.com/realchendahuang/AgyMate/frontend"
 	"github.com/realchendahuang/AgyMate/internal/cdp"
-	"github.com/realchendahuang/AgyMate/internal/colab"
 	"github.com/realchendahuang/AgyMate/internal/config"
 	"github.com/realchendahuang/AgyMate/internal/doctor"
 	"github.com/realchendahuang/AgyMate/internal/hooks"
@@ -52,6 +51,8 @@ func main() {
 		cmdStatus(),
 		cmdQuota(),
 		cmdColab(),
+		cmdPerks(),
+		cmdDock(),
 		cmdTokens(),
 		cmdSearch(),
 		cmdExport(),
@@ -211,6 +212,8 @@ func cmdStatus() *cobra.Command {
 			_ = tw.Flush()
 			var leakWarns []string
 			var driftProfiles []string
+			var versionStaleProfiles []string
+			var versionRestartProfiles []string
 			for _, iv := range ov.Instances {
 				if iv.AccountMismatch != "" {
 					expected := iv.SandboxAccount
@@ -225,6 +228,12 @@ func cmdStatus() *cobra.Command {
 					(iv.SymlinkPolicy == instances.SymlinkPolicyMinimal || iv.EnvDriftCount > 0 || iv.ShellBridgeMissing) {
 					driftProfiles = append(driftProfiles, iv.ID)
 				}
+				if iv.Kind == instances.KindProfile && iv.VersionStale {
+					versionStaleProfiles = append(versionStaleProfiles, iv.ID)
+				}
+				if iv.Kind == instances.KindProfile && iv.RuntimeStale {
+					versionRestartProfiles = append(versionRestartProfiles, iv.ID)
+				}
 			}
 			if len(leakWarns) > 0 {
 				fmt.Println()
@@ -238,6 +247,17 @@ func cmdStatus() *cobra.Command {
 				fmt.Println()
 				fmt.Printf("提示: %d 个隔离实例开发环境待同步 (%s)，可运行 `agymate profile heal --all --upgrade-links` 或 `agymate doctor --fix` 一键安全升级。\n",
 					len(driftProfiles), strings.Join(driftProfiles, ", "))
+			}
+			if len(versionStaleProfiles) > 0 || len(versionRestartProfiles) > 0 {
+				fmt.Println()
+				if len(versionStaleProfiles) > 0 {
+					fmt.Printf("提示: 客户端已更新到 Antigravity %s，%d 个已停止实例将在下次启动前自动清理旧版本缓存（%s）。\n",
+						ov.AppVersion, len(versionStaleProfiles), strings.Join(versionStaleProfiles, ", "))
+				}
+				if len(versionRestartProfiles) > 0 {
+					fmt.Printf("提示: %d 个运行中窗口仍在使用更新前的版本（%s），需优雅重启才能加载新版本；可运行 `agymate profile sync --restart` 一键收敛。\n",
+						len(versionRestartProfiles), strings.Join(versionRestartProfiles, ", "))
+				}
 			}
 			if ov.Colab.Enabled {
 				fmt.Println()
@@ -274,288 +294,6 @@ func cmdStatus() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
 	return cmd
-}
-
-func cmdColab() *cobra.Command {
-	var asJSON bool
-	cmd := &cobra.Command{
-		Use:   "colab",
-		Short: "管理多账号 Google Colab CCU 算力池、绑定 OAuth 与一键清场",
-		Run: func(_ *cobra.Command, _ []string) {
-			cfg := loadCfg()
-			snap := fetchColabViaHubOrCLI(cfg)
-			if asJSON {
-				printJSON(snap)
-				return
-			}
-			printColabSnapshot(snap)
-		},
-	}
-	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
-
-	var loginHint string
-	var noBrowser bool
-	var loginJSON bool
-	loginCmd := &cobra.Command{
-		Use:   "login",
-		Short: "通过 Google OAuth2 绑定一个新的 Colab 算力账号",
-		RunE: func(_ *cobra.Command, _ []string) error {
-			cfg := loadCfg()
-			reqBody, _ := json.Marshal(map[string]any{
-				"loginHint":   strings.TrimSpace(loginHint),
-				"openBrowser": !noBrowser,
-			})
-			resp, err := hubRequest(http.MethodPost, "http://"+cfg.ListenAddr+"/api/colab/accounts/login", reqBody, 8*time.Second)
-			if err != nil {
-				return fmt.Errorf("无法连接本地 Hub (%s)：请先启动 `agymate serve` 或检查 `agymate service status`（OAuth 回调需由 Hub 接收）", cfg.ListenAddr)
-			}
-			defer resp.Body.Close()
-			var out struct {
-				OK      bool   `json:"ok"`
-				AuthURL string `json:"authUrl"`
-				State   string `json:"state"`
-				Opened  bool   `json:"opened"`
-				Error   string `json:"error"`
-			}
-			if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-				return err
-			}
-			if resp.StatusCode >= 400 || !out.OK {
-				return errors.New(out.Error)
-			}
-			if loginJSON {
-				printJSON(out)
-				return nil
-			}
-			if out.Opened {
-				fmt.Println("已在默认浏览器打开 Google 授权页，完成授权后会自动回传至本地 Hub。")
-			} else {
-				fmt.Println("请在浏览器打开以下链接完成 Google 授权：")
-			}
-			fmt.Println(out.AuthURL)
-			return nil
-		},
-	}
-	loginCmd.Flags().StringVar(&loginHint, "hint", "", "预填 Google 账号邮箱 (login_hint)")
-	loginCmd.Flags().BoolVar(&noBrowser, "no-browser", false, "仅输出授权 URL，不自动拉起浏览器")
-	loginCmd.Flags().BoolVar(&loginJSON, "json", false, "以 JSON 格式输出")
-
-	var removeJSON bool
-	removeCmd := &cobra.Command{
-		Use:   "remove <email>",
-		Short: "解绑指定 Google 账号（或隐藏 colab-safe 默认账号）",
-		Args:  cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
-			email := strings.TrimSpace(args[0])
-			cfg := loadCfg()
-			removed, snap, err := removeColabViaHubOrCLI(cfg, email)
-			if removeJSON {
-				printJSON(map[string]any{
-					"ok":      err == nil,
-					"removed": removed,
-					"colab":   snap,
-					"error":   errString(err),
-				})
-				return err
-			}
-			if err != nil {
-				return err
-			}
-			if removed {
-				fmt.Printf("已解绑 Colab OAuth 账号: %s\n", email)
-			} else {
-				fmt.Printf("已隐藏 Colab 账号: %s\n", email)
-			}
-			return nil
-		},
-	}
-	removeCmd.Flags().BoolVar(&removeJSON, "json", false, "以 JSON 格式输出")
-
-	var nukeJSON bool
-	var nukeAccount string
-	nukeCmd := &cobra.Command{
-		Use:   "nuke",
-		Short: "一键强制销毁云端活跃 Colab VM（可指定 --account 仅清场单个账号）",
-		RunE: func(_ *cobra.Command, _ []string) error {
-			cfg := loadCfg()
-			res, snap, err := nukeColabViaHubOrCLI(cfg, nukeAccount)
-			if nukeJSON {
-				printJSON(map[string]any{
-					"ok":    err == nil && res.OK,
-					"nuke":  res,
-					"colab": snap,
-					"error": errString(err),
-				})
-				return err
-			}
-			fmt.Printf("清场完成: 销毁 %d 台 | 失败 %d 台 | 剩余活跃 %d 台\n",
-				res.TerminatedCount, res.FailedCount, res.RemainingCount)
-			for _, t := range res.Terminated {
-				tag := t.Name
-				if t.Orphan {
-					tag = "? (孤儿)"
-				}
-				acctPart := ""
-				if t.Account != "" {
-					acctPart = " · " + t.Account
-				}
-				fmt.Printf("  - [%s] %s (%s%s)\n", tag, t.Endpoint, t.Accelerator, acctPart)
-			}
-			fmt.Printf("当前余额: %.2f CCU | 速率: %.2f CCU/h\n", snap.CurrentBalance, snap.ConsumptionRateHourly)
-			return err
-		},
-	}
-	nukeCmd.Flags().BoolVar(&nukeJSON, "json", false, "以 JSON 格式输出")
-	nukeCmd.Flags().StringVar(&nukeAccount, "account", "", "仅清场指定 Google 账号邮箱")
-
-	cmd.AddCommand(loginCmd, removeCmd, nukeCmd)
-	return cmd
-}
-
-func newConfiguredColabCollector() *colab.Collector {
-	st := config.LoadState("")
-	c := colab.NewCollector()
-	c.SetHiddenChecker(st.IsColabHidden)
-	return c
-}
-
-func fetchColabViaHubOrCLI(cfg config.Config) colab.Snapshot {
-	if resp, err := hubRequest(http.MethodGet, "http://"+cfg.ListenAddr+"/api/colab?refresh=1", nil, 8*time.Second); err == nil {
-		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusOK {
-			var snap colab.Snapshot
-			if json.NewDecoder(resp.Body).Decode(&snap) == nil {
-				return snap
-			}
-		}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	return newConfiguredColabCollector().Probe(ctx, cfg.Colab, true)
-}
-
-func removeColabViaHubOrCLI(cfg config.Config, email string) (bool, colab.Snapshot, error) {
-	reqBody, _ := json.Marshal(map[string]string{"email": email})
-	if resp, err := hubRequest(http.MethodPost, "http://"+cfg.ListenAddr+"/api/colab/accounts/remove", reqBody, 10*time.Second); err == nil {
-		defer resp.Body.Close()
-		var out struct {
-			OK      bool           `json:"ok"`
-			Removed bool           `json:"removed"`
-			Error   string         `json:"error"`
-			Colab   colab.Snapshot `json:"colab"`
-		}
-		if json.NewDecoder(resp.Body).Decode(&out) == nil && (out.OK || out.Error != "") {
-			if out.Error != "" {
-				return out.Removed, out.Colab, errors.New(out.Error)
-			}
-			return out.Removed, out.Colab, nil
-		}
-	}
-	st := config.LoadState("")
-	c := colab.NewCollector()
-	c.SetHiddenChecker(st.IsColabHidden)
-	removed, err := c.RemoveAccount(email)
-	if err != nil {
-		return false, colab.Snapshot{}, err
-	}
-	st.SetColabHidden(email, true)
-	_ = st.Save()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	return removed, c.Probe(ctx, cfg.Colab, true), nil
-}
-
-func nukeColabViaHubOrCLI(cfg config.Config, account string) (colab.NukeResult, colab.Snapshot, error) {
-	reqBody, _ := json.Marshal(map[string]string{"account": strings.TrimSpace(account)})
-	if resp, err := hubRequest(http.MethodPost, "http://"+cfg.ListenAddr+"/api/colab/nuke", reqBody, 40*time.Second); err == nil {
-		defer resp.Body.Close()
-		var payload struct {
-			OK    bool             `json:"ok"`
-			Error string           `json:"error"`
-			Nuke  colab.NukeResult `json:"nuke"`
-			Colab colab.Snapshot   `json:"colab"`
-		}
-		if json.NewDecoder(resp.Body).Decode(&payload) == nil && (payload.OK || payload.Error != "") {
-			if payload.Error != "" {
-				return payload.Nuke, payload.Colab, errors.New(payload.Error)
-			}
-			return payload.Nuke, payload.Colab, nil
-		}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-	defer cancel()
-	return newConfiguredColabCollector().NukeAccount(ctx, cfg.Colab, account)
-}
-
-func printColabSnapshot(snap colab.Snapshot) {
-	if !snap.Enabled {
-		fmt.Println("Colab 云算力雷达已在配置中禁用。")
-		return
-	}
-	if len(snap.Accounts) > 0 {
-		fmt.Printf("算力池总计 (%d 个账号): 余额 %.2f CCU ($%.2f) | 速率 %.2f CCU/小时 ($%.2f/小时) | 活跃实例 %d 台 (孤儿 %d 台)\n",
-			len(snap.Accounts), snap.CurrentBalance, snap.EstimatedValueUSD,
-			snap.ConsumptionRateHourly, snap.BurnUSDPerHour, snap.AssignmentsCount, snap.OrphanCount)
-		fmt.Println()
-		atw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(atw, "账号\t来源\t状态\t余额(CCU)\t速率(/小时)\t活跃实例\t可用GPU")
-		for _, ca := range snap.Accounts {
-			acc := ca.Account
-			if acc == "" {
-				acc = "<未知账号>"
-			}
-			gpus := strings.Join(ca.EligibleGPUs, ",")
-			if gpus == "" {
-				gpus = "-"
-			}
-			fmt.Fprintf(atw, "%s\t%s\t%s\t%.2f\t%.2f\t%d\t%s\n",
-				acc, ca.Source, cliColabStatus(ca.Status), ca.CurrentBalance, ca.ConsumptionRateHourly, ca.AssignmentsCount, gpus)
-		}
-		_ = atw.Flush()
-	} else {
-		if !snap.OK {
-			fmt.Printf("状态: %s\n", cliColabStatus(snap.Status))
-			if snap.LastError != "" {
-				fmt.Printf("详情: %s\n", snap.LastError)
-			}
-			return
-		}
-		acc := snap.Account
-		if acc == "" {
-			acc = "<未知账号>"
-		}
-		fmt.Printf("账号: %s | 状态: %s | 活跃实例: %d 台 (孤儿: %d 台)\n",
-			acc, cliColabStatus(snap.Status), snap.AssignmentsCount, snap.OrphanCount)
-		fmt.Printf("余额: %.2f CCU (等值 $%.2f USD / 月基准 %.0f CCU) | 速率: %.2f CCU/小时 ($%.2f/小时)\n",
-			snap.CurrentBalance, snap.EstimatedValueUSD, snap.MonthlyAllowance,
-			snap.ConsumptionRateHourly, snap.BurnUSDPerHour)
-		if snap.HoursUntilEmpty > 0 {
-			fmt.Printf("预计耗尽: %.1f 小时 | 已持续运行: %d 分钟\n", snap.HoursUntilEmpty, snap.ActiveMinutes)
-		}
-		if len(snap.EligibleGPUs) > 0 || len(snap.EligibleTPUs) > 0 {
-			fmt.Printf("加速池: GPU=[%s] | TPU=[%s]\n",
-				strings.Join(snap.EligibleGPUs, ", "), strings.Join(snap.EligibleTPUs, ", "))
-		}
-	}
-	if len(snap.Sessions) == 0 {
-		return
-	}
-	fmt.Println()
-	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "账号\t实例名\t孤儿实例\t加速规格\t类型\t算力档位\t终端节点")
-	for _, s := range snap.Sessions {
-		acc := s.Account
-		if acc == "" {
-			acc = "-"
-		}
-		orphanTxt := "否"
-		if s.Orphan {
-			orphanTxt = "是"
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			acc, s.Name, orphanTxt, s.Accelerator, s.Variant, s.Shape, s.Endpoint)
-	}
-	_ = tw.Flush()
 }
 
 func errString(err error) string {
@@ -830,7 +568,7 @@ func cmdProfile() *cobra.Command {
 		Run: func(_ *cobra.Command, _ []string) {
 			cfg := loadCfg()
 			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "实例ID\t类型\t运行状态\tPID\t绑定账号\t凭证状态\t损坏链接\t隔离状态\t环境同步")
+			fmt.Fprintln(tw, "实例ID\t类型\t运行状态\tPID\t绑定账号\t凭证状态\t损坏链接\t隔离状态\t环境同步\t客户端版本")
 			for _, inst := range instances.DiscoverAll(cfg) {
 				runTxt := "已停止"
 				if inst.Running {
@@ -850,12 +588,42 @@ func cmdProfile() *cobra.Command {
 					}
 					syncTxt = cliProfileSyncStatus(inst)
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%d\t%s\t%s\n",
-					inst.ID, cliInstKind(inst.Kind), runTxt, inst.MainPID, acct, cliAuthState(inst.AuthState), inst.BrokenSymlinks, isoTxt, syncTxt)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%s\t%s\t%d\t%s\t%s\t%s\n",
+					inst.ID, cliInstKind(inst.Kind), runTxt, inst.MainPID, acct, cliAuthState(inst.AuthState), inst.BrokenSymlinks, isoTxt, syncTxt, cliProfileVersionStatus(inst))
 			}
 			_ = tw.Flush()
 		},
 	})
+
+	var syncRestart, syncJSON bool
+	syncCmd := &cobra.Command{
+		Use:   "sync [profile...]",
+		Short: "将隔离实例收敛到当前 Antigravity 版本（停止实例自动清理旧缓存，--restart 优雅重启运行中窗口）",
+		RunE: func(_ *cobra.Command, args []string) error {
+			rep := instances.SyncProfiles(loadCfg(), instances.SyncOptions{
+				Profiles:       args,
+				RestartRunning: syncRestart,
+			})
+			if syncJSON {
+				printJSON(rep)
+				return nil
+			}
+			version := rep.InstalledVersion
+			if version == "" {
+				version = "未知"
+			}
+			fmt.Printf("当前 Antigravity: %s · 检查 %d 个隔离实例\n", version, rep.Checked)
+			for _, r := range rep.Results {
+				fmt.Printf("  - %-20s %s\n", r.Profile, cliProfileSyncResult(r))
+			}
+			if len(rep.Errors) > 0 {
+				return fmt.Errorf("部分实例同步失败 (%d)", len(rep.Errors))
+			}
+			return nil
+		},
+	}
+	syncCmd.Flags().BoolVar(&syncRestart, "restart", false, "依次优雅重启运行中的实例以加载新版本")
+	syncCmd.Flags().BoolVar(&syncJSON, "json", false, "以 JSON 格式输出同步报告")
 
 	var ws string
 	var forceHeal bool
@@ -1001,7 +769,7 @@ func cmdProfile() *cobra.Command {
 	}
 	deleteCmd.Flags().BoolVar(&forceDelete, "force", false, "若实例仍在运行先停止再删除")
 
-	root.AddCommand(launchCmd, stopCmd, healCmd, createCmd, deleteCmd)
+	root.AddCommand(launchCmd, stopCmd, healCmd, syncCmd, createCmd, deleteCmd)
 	return root
 }
 
@@ -1520,6 +1288,68 @@ func cliProfileSyncStatus(inst instances.Instance) string {
 		return "minimal(建议升级)"
 	}
 	return policy + "(完好)"
+}
+
+// cliProfileVersionStatus renders the isolated profile's client-version alignment.
+func cliProfileVersionStatus(inst instances.Instance) string {
+	app := strings.TrimSpace(inst.AppVersion)
+	if app == "" {
+		return "-"
+	}
+	switch {
+	case inst.RuntimeStale:
+		live := strings.TrimSpace(inst.RuntimeVersion)
+		if live == "" {
+			live = strings.TrimSpace(inst.RecordedAppVersion)
+		}
+		if live == "" {
+			live = "旧版"
+		}
+		return fmt.Sprintf("%s→%s(待重启)", live, app)
+	case inst.VersionStale:
+		old := strings.TrimSpace(inst.RecordedAppVersion)
+		if old == "" {
+			old = "未记录"
+		}
+		return fmt.Sprintf("%s→%s(待同步)", old, app)
+	case strings.TrimSpace(inst.RecordedAppVersion) != "":
+		return inst.RecordedAppVersion + "(已对齐)"
+	default:
+		return app
+	}
+}
+
+// cliProfileSyncResult renders one SyncReport entry for `agymate profile sync`.
+func cliProfileSyncResult(r instances.ProfileSyncResult) string {
+	version := ""
+	if r.NewVersion != "" {
+		version = " · Antigravity " + r.NewVersion
+	}
+	switch r.Status {
+	case "synced":
+		extra := version
+		if len(r.CachesPurged) > 0 {
+			extra += fmt.Sprintf(" · 清理旧缓存 %d 项", len(r.CachesPurged))
+		}
+		return "已同步" + extra
+	case "restarted":
+		return "已优雅重启并加载新版本" + version
+	case "running":
+		if r.NeedsRestart {
+			old := r.OldVersion
+			if old == "" {
+				old = "旧版"
+			}
+			return fmt.Sprintf("运行中（%s→%s，需 --restart 优雅重启）", old, r.NewVersion)
+		}
+		return "运行中（已是最新）" + version
+	case "up-to-date":
+		return "已是最新" + version
+	case "error":
+		return "失败: " + r.Error
+	default:
+		return r.Status
+	}
 }
 
 func buildProfileHealOptions(force, upgradeLinks, syncEnv, migrateShadowed, skipGeminiSync bool, policy string) (instances.HealOptions, error) {

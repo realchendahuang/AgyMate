@@ -1702,3 +1702,86 @@ func TestServeIndexHTMLExportedHelper(t *testing.T) {
 		t.Fatalf("unexpected ServeIndexHTML response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestOverviewReportsVersionUpdatePendingRestartAndResumeCandidates(t *testing.T) {
+	isolateHubTestEnv(t)
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+	srv := NewServer(cfg, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>AgyMate</html>")}})
+
+	now := time.Now()
+	if changed, _ := srv.state.NoteHostAppVersion("2.40.0", []string{"a", "b"}, now.Add(-time.Minute)); changed {
+		t.Fatal("baseline observation must not report an update")
+	}
+	if changed, prev := srv.state.NoteHostAppVersion("2.41.1", nil, now); !changed || prev != "2.40.0" {
+		t.Fatalf("expected update detection 2.40.0 -> 2.41.1, got changed=%v prev=%q", changed, prev)
+	}
+
+	srv.mu.Lock()
+	srv.instList = []instances.Instance{
+		{ID: "main", Kind: instances.KindMain, AppVersion: "2.41.1", Account: "owner@gmail.com"},
+		{ID: "a", Kind: instances.KindProfile, AppVersion: "2.41.1", RecordedAppVersion: "2.40.0",
+			RuntimeVersion: "2.40.0", Running: true, RuntimeStale: true},
+		{ID: "b", Kind: instances.KindProfile, AppVersion: "2.41.1", RecordedAppVersion: "2.40.0", VersionStale: true},
+	}
+	srv.mu.Unlock()
+
+	ov := srv.BuildOverview()
+	if ov.AppVersion != "2.41.1" {
+		t.Fatalf("expected overview appVersion 2.41.1, got %q", ov.AppVersion)
+	}
+	if len(ov.PendingRestart) != 1 || ov.PendingRestart[0] != "a" {
+		t.Fatalf("expected pendingRestart=[a], got %v", ov.PendingRestart)
+	}
+	if ov.VersionUpdate == nil || ov.VersionUpdate.From != "2.40.0" || ov.VersionUpdate.To != "2.41.1" {
+		t.Fatalf("expected versionUpdate payload, got %+v", ov.VersionUpdate)
+	}
+	if len(ov.VersionUpdate.ResumeCandidates) != 1 || ov.VersionUpdate.ResumeCandidates[0] != "b" {
+		t.Fatalf("expected resume candidate [b] (a is running), got %v", ov.VersionUpdate.ResumeCandidates)
+	}
+}
+
+func TestHubVersionSyncRoutesRequireAuthAndProtectMain(t *testing.T) {
+	isolateHubTestEnv(t)
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+	srv := NewServer(cfg, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>AgyMate</html>")}})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	routes := []string{
+		"/api/instances/sync",
+		"/api/instances/resume",
+		"/api/instances/version-ack",
+		"/api/instances/main/restart",
+	}
+	for _, path := range routes {
+		resp, err := authedRequest(http.MethodPost, ts.URL+path, []byte(`{}`), "")
+		if err != nil {
+			t.Fatalf("POST %s failed: %v", path, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("POST %s without token expected 401, got %d", path, resp.StatusCode)
+		}
+	}
+
+	resp, err := authedRequest(http.MethodPost, ts.URL+"/api/instances/main/restart", []byte(`{}`), srv.AuthToken())
+	if err != nil {
+		t.Fatalf("POST /api/instances/main/restart failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("restart main expected 403, got %d", resp.StatusCode)
+	}
+
+	// Acknowledging an update is idempotent and safe even when none was detected.
+	resp, err = authedRequest(http.MethodPost, ts.URL+"/api/instances/version-ack", []byte(`{}`), srv.AuthToken())
+	if err != nil {
+		t.Fatalf("POST /api/instances/version-ack failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("version-ack expected 200, got %d", resp.StatusCode)
+	}
+}

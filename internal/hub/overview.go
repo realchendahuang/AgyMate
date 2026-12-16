@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"github.com/realchendahuang/AgyMate/internal/cdp"
 	"github.com/realchendahuang/AgyMate/internal/config"
+	"github.com/realchendahuang/AgyMate/internal/dock"
 	"github.com/realchendahuang/AgyMate/internal/instances"
 	"github.com/realchendahuang/AgyMate/internal/rpc"
 	"github.com/realchendahuang/AgyMate/internal/telemetry"
@@ -33,6 +34,11 @@ func (s *Server) BuildOverview() OverviewPayload {
 	docRep := s.doctorRep
 	updatedAt := s.lastPollAt
 	pollMs := s.lastPollMs
+	var lastVersionSync *instances.SyncReport
+	if s.lastVersionSync != nil {
+		cp := *s.lastVersionSync
+		lastVersionSync = &cp
+	}
 	s.mu.RUnlock()
 
 	liveSessions := s.tracker.Snapshot()
@@ -93,8 +99,66 @@ func (s *Server) BuildOverview() OverviewPayload {
 	}
 
 	now := time.Now()
+
+	appVersion := ""
+	pendingRestart := make([]string, 0, 4)
+	exists := make(map[string]bool, len(instList))
+	runningProfiles := make(map[string]bool, len(instList))
+	for _, inst := range instList {
+		if inst.Kind == instances.KindMain && appVersion == "" {
+			appVersion = inst.AppVersion
+		}
+		if inst.Kind != instances.KindProfile {
+			continue
+		}
+		exists[inst.ID] = true
+		if !inst.Running {
+			continue
+		}
+		runningProfiles[inst.ID] = true
+		if inst.RuntimeStale {
+			pendingRestart = append(pendingRestart, inst.ID)
+		}
+	}
+
+	var versionUpdate *VersionUpdateView
+	if vu, ok := s.state.VersionUpdate(); ok && vu.AckedAt == 0 && now.Unix()-vu.DetectedAt < 7*86400 {
+		autoSynced, autoFailed := 0, 0
+		syncedVersion := ""
+		if lastVersionSync != nil {
+			syncedVersion = lastVersionSync.InstalledVersion
+			if syncedVersion == vu.To {
+				autoSynced = lastVersionSync.Synced
+				autoFailed = len(lastVersionSync.Errors)
+			}
+		}
+		s.versionSyncMu.Lock()
+		syncing := s.versionSyncInFlight
+		s.versionSyncMu.Unlock()
+		var candidates []string
+		for _, id := range vu.ResumeCandidates {
+			if exists[id] && !runningProfiles[id] {
+				candidates = append(candidates, id)
+			}
+		}
+		versionUpdate = &VersionUpdateView{
+			From:             vu.From,
+			To:               vu.To,
+			DetectedAt:       vu.DetectedAt,
+			AutoSynced:       autoSynced,
+			AutoSyncFailed:   autoFailed,
+			AutoSyncPending:  syncing || (syncedVersion != vu.To && len(exists) > 0 && now.Unix()-vu.DetectedAt < 120),
+			ResumeCandidates: candidates,
+		}
+	}
+
 	accounts := buildAccountViews(views, instToday, s.state, now)
 	colabSnap := s.colabCollector.Last()
+	var dockSnapPtr *dock.Snapshot
+	if s.dockMgr != nil {
+		ds := s.dockMgr.Snapshot(s.backgroundCtx(), false)
+		dockSnapPtr = &ds
+	}
 
 	return OverviewPayload{
 		Version:      version.Version,
@@ -117,6 +181,11 @@ func (s *Server) BuildOverview() OverviewPayload {
 		CDPTargets:    cdpTargets,
 		Colab:         colabSnap,
 		ColabAccounts: colabSnap.Accounts,
+		Dock:          dockSnapPtr,
+
+		AppVersion:     appVersion,
+		PendingRestart: pendingRestart,
+		VersionUpdate:  versionUpdate,
 	}
 }
 
@@ -166,6 +235,26 @@ func (s *Server) MenuBarSummary() (string, string) {
 			tooltip += fmt.Sprintf(" | Colab: 🔥%d台 %.2f CCU/小时", ov.Colab.AssignmentsCount, ov.Colab.ConsumptionRateHourly)
 		} else {
 			tooltip += fmt.Sprintf(" | Colab: %.0f CCU", ov.Colab.CurrentBalance)
+		}
+	}
+	if ov.Dock != nil && (len(ov.Dock.RunningTasks) > 0 || ov.Dock.Health.Paused) {
+		if ov.Dock.Health.Paused {
+			label += " · ⏸Dock熔断"
+			tooltip += " | Dock: 停工熔断"
+		} else {
+			attn := 0
+			for _, t := range ov.Dock.RunningTasks {
+				if t.AppState == "needs_attention" {
+					attn++
+				}
+			}
+			if attn > 0 {
+				label += fmt.Sprintf(" · 🟡Dock待确认(%d)", attn)
+				tooltip += fmt.Sprintf(" | Dock: %d 跑中 (%d 待确认)", len(ov.Dock.RunningTasks), attn)
+			} else {
+				label += fmt.Sprintf(" · ⚡Dock %d", len(ov.Dock.RunningTasks))
+				tooltip += fmt.Sprintf(" | Dock: %d 任务运行中 / %d 空闲槽位", len(ov.Dock.RunningTasks), ov.Dock.Pool.Idle)
+			}
 		}
 	}
 	return label, tooltip

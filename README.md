@@ -22,7 +22,8 @@ English | [简体中文](README_ZH.md)
   - **Antigravity Native Plugin & MCP App (v2.34+)** — Sidebar (`Plugins > AgyMate`), auxiliary pane (`+ > AgyMate`), and inline conversation cards (`agymate_hub`), with graceful text fallback in CLI/IDE.
   - **Standalone Web Dashboard** — `http://127.0.0.1:3778` (no Electron/WebView wrapper), featuring Warm Parchment / App Dark design and `⌘K` Quick Find.
   - **Floating Window HUD & Optional Chinese UI Localization** — Draggable Shadow-DOM status capsule plus a built-in Antigravity 2.x Chinese localization engine (auto-enabled on first run under Chinese system locales; toggle anytime via `agymate zh on|off`). Launch official Antigravity `2.33+` with `agymate launch` (or `agymate launch --install-app`) without modifying the app bundle.
-  - **Optional Multi-Account Google Colab Compute Pool** — Built-in PKCE OAuth2 binding (`agymate colab login`), CCU balance & hourly burn tracking, and one-click orphan VM teardown (`agymate colab nuke`).
+  - **Multi-Account Google Colab Cloud Compute & Model Workbench (`agymate colab`)** — Built-in PKCE OAuth2 CCU pool tracking plus full [colab-playground](https://github.com/scarletkc/colab-playground) (MIT) workflow: GPU selection with A100 80GB VRAM lottery, VM-side self-unassigning watchdog, `proxy_guard`-protected `127.0.0.1` SSH port forwarding, one-click Hugging Face GGUF deployment as a local OpenAI-compatible API, and headless Notebook jobs.
+  - **Google AI Ultra Full-Suite Perks Vault & GCP Anti-Overcharge Workbench (`agymate perks`)** — Combined ROI ledger across all 7 independent non-competing pools, monthly GCP/Gemini API credit claim guide, read-only `gcloud` billing & 95% budget guard audit, secure `0600` local `GEMINI_API_KEY` verification & tool export snippets, and local third-party coding agent pilot scanner.
 
 ---
 
@@ -133,12 +134,32 @@ agymate export [cascade-id|latest] [--mode digest|full|handoff] [--redact] [--ou
 agymate profile list
 agymate profile create <name> [--desc "Work"] [--launch]
 agymate profile launch|stop|heal|delete <name>
+agymate profile sync [name...] [--restart]        # Converge profiles after a client update (purge stale caches / graceful restart)
 
 # Google Colab compute pool
 agymate colab [--json]
 agymate colab login [--hint user@gmail.com]
 agymate colab remove <email>
 agymate colab nuke [--account <email>]
+agymate colab check                                     # Verify google-colab-cli (>=0.8.1) & SSH ed25519 key
+agymate colab up --gpu A100 --min-vram 60 --max-hours 4 # Provision GPU with VRAM lottery & VM watchdog
+agymate colab deploy --repo unsloth/Qwen3-30B-A3B-GGUF --gpu L4  # Deploy GGUF as local 127.0.0.1 OpenAI API
+agymate colab deployments | extend <session> | forward --session <name> --remote-port 8000 | stop <session>
+agymate colab notebook --url https://github.com/.../demo.ipynb
+
+agymate perks [--json]                                  # Combined ROI ledger across all 7 independent pools
+agymate perks probe                                     # Audit gcloud billing/budgets, API key & pilot CLIs
+agymate perks claim [--tier ultra_20x|ultra_5x|pro]     # Record monthly GCP/API credit claim
+agymate perks verify-key --key <KEY> --save             # Save GEMINI_API_KEY (0600) & verify live models
+agymate perks budget-guard [--apply]                    # Generate or create 95% anti-overcharge budget alert
+
+# Native Pure Go Gemini.app background subagent dock (zero Python, Apple Silicon macOS 15+)
+agymate dock check | status [--all] [--json] | pool-status
+agymate dock prepare-pool --dir <parent-dir> [--count 2]
+agymate dock run --dir <project-dir> --brief <brief.md> [--timeout 15] [--quality-gate]
+agymate dock followup --conv-id <conv_id> --dir <project-dir> --text "Add unit tests"
+agymate dock stop --conv-id <conv_id> | resume | print-mcp-config
+agymate dock mcp                                      # Zero-dependency Pure Go stdio MCP server
 
 # Health audit, cache, HUD & Antigravity Chinese UI localization
 agymate launch [workspace] [--ide] [--install-app]   # Launch official Antigravity with HUD + Chinese UI
