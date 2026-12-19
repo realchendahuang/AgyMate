@@ -182,7 +182,7 @@ func AcquireFairLock(ctx context.Context, stateDir, action string, priority int,
 		if !mu.TryLock() {
 			return nil, false, nil
 		}
-		lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+		lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 		if err != nil {
 			mu.Unlock()
 			return nil, false, err
@@ -211,8 +211,8 @@ func AcquireFairLock(ctx context.Context, stateDir, action string, priority int,
 	ticketName := fmt.Sprintf("%d_%019d_%d_%06d.ticket", priority, enqueueAt.UnixNano(), os.Getpid(), seq)
 	ticketPath := filepath.Join(queueDir, ticketName)
 	ticketBody := []byte(fmt.Sprintf("%d %s\n", os.Getpid(), action))
-	if err := AtomicWriteFile(ticketPath, ticketBody, 0o644); err != nil {
-		_ = os.WriteFile(ticketPath, ticketBody, 0o644)
+	if err := AtomicWriteFile(ticketPath, ticketBody, 0o600); err != nil {
+		_ = os.WriteFile(ticketPath, ticketBody, 0o600)
 	}
 
 	var deadline time.Time
@@ -221,7 +221,7 @@ func AcquireFairLock(ctx context.Context, stateDir, action string, priority int,
 		deadline = enqueueAt.Add(waitDur)
 	}
 
-	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o644)
+	lf, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		_ = os.Remove(ticketPath)
 		return nil, false, err

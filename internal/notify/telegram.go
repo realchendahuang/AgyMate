@@ -31,7 +31,7 @@ func (c *Client) client() *http.Client {
 // NewClient constructs a Telegram Bot notifier.
 func NewClient() *Client {
 	return &Client{
-		httpClient: &http.Client{Timeout: 6 * time.Second},
+		httpClient: defaultNotifyHTTPClient,
 		baseURL:    "https://api.telegram.org",
 	}
 }

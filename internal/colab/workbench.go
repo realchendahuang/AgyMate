@@ -75,25 +75,25 @@ type ManagedSession struct {
 
 // DeployModelOptions configures one-click Hugging Face GGUF deployment onto a Colab GPU.
 type DeployModelOptions struct {
-	Repo            string  `json:"repo"`                      // e.g. unsloth/Qwen3-30B-A3B-GGUF
-	Quant           string  `json:"quant,omitempty"`           // default "auto"
-	Ctx             int     `json:"ctx,omitempty"`             // 0 = auto
-	KV              string  `json:"kv,omitempty"`              // auto | f16 | q8_0 | q4_0
-	MMProj          string  `json:"mmproj,omitempty"`          // auto | off
-	Alias           string  `json:"alias,omitempty"`           // OpenAI model alias
-	APIKey          string  `json:"apiKey,omitempty"`          // optional Bearer key for llama-server
-	HFToken         string  `json:"hfToken,omitempty"`         // optional HF token for gated repos
-	Session         string  `json:"session,omitempty"`         // reuse existing session or auto-create
+	Repo            string  `json:"repo"`              // e.g. unsloth/Qwen3-30B-A3B-GGUF
+	Quant           string  `json:"quant,omitempty"`   // default "auto"
+	Ctx             int     `json:"ctx,omitempty"`     // 0 = auto
+	KV              string  `json:"kv,omitempty"`      // auto | f16 | q8_0 | q4_0
+	MMProj          string  `json:"mmproj,omitempty"`  // auto | off
+	Alias           string  `json:"alias,omitempty"`   // OpenAI model alias
+	APIKey          string  `json:"apiKey,omitempty"`  // optional Bearer key for llama-server
+	HFToken         string  `json:"hfToken,omitempty"` // optional HF token for gated repos
+	Session         string  `json:"session,omitempty"` // reuse existing session or auto-create
 	Account         string  `json:"account,omitempty"`
-	GPU             string  `json:"gpu,omitempty"`             // default L4
+	GPU             string  `json:"gpu,omitempty"` // default L4
 	HighMem         bool    `json:"highMem,omitempty"`
 	MinVRAMGiB      int     `json:"minVramGib,omitempty"`
 	MaxHours        float64 `json:"maxHours,omitempty"`
 	IdleTimeoutMin  int     `json:"idleTimeoutMin,omitempty"`
 	SpendingCapCCU  float64 `json:"spendingCapCcu,omitempty"`
 	BalanceFloorCCU float64 `json:"balanceFloorCcu,omitempty"`
-	RemotePort      int     `json:"remotePort,omitempty"`      // default 8000 (8080 forbidden)
-	LocalPort       int     `json:"localPort,omitempty"`       // 0 = auto pick free loopback port
+	RemotePort      int     `json:"remotePort,omitempty"` // default 8000 (8080 forbidden)
+	LocalPort       int     `json:"localPort,omitempty"`  // 0 = auto pick free loopback port
 }
 
 // ModelDeployment tracks one GGUF OpenAI-compatible model server running on Colab + its local tunnel.
@@ -128,16 +128,16 @@ type ModelDeployment struct {
 
 // NotebookJobOptions configures an offline headless Jupyter/Colab notebook run.
 type NotebookJobOptions struct {
-	NotebookURL     string  `json:"notebookUrl"`
-	ParametersJSON  string  `json:"parametersJson,omitempty"`
-	HFToken         string  `json:"hfToken,omitempty"`
-	Session         string  `json:"session,omitempty"`
-	Account         string  `json:"account,omitempty"`
-	GPU             string  `json:"gpu,omitempty"` // T4 | L4 | A100 | CPU
-	MaxHours        float64 `json:"maxHours,omitempty"`
-	IdleTimeoutMin  int     `json:"idleTimeoutMin,omitempty"`
-	RemotePort      int     `json:"remotePort,omitempty"` // default 8001
-	LocalPort       int     `json:"localPort,omitempty"`
+	NotebookURL    string  `json:"notebookUrl"`
+	ParametersJSON string  `json:"parametersJson,omitempty"`
+	HFToken        string  `json:"hfToken,omitempty"`
+	Session        string  `json:"session,omitempty"`
+	Account        string  `json:"account,omitempty"`
+	GPU            string  `json:"gpu,omitempty"` // T4 | L4 | A100 | CPU
+	MaxHours       float64 `json:"maxHours,omitempty"`
+	IdleTimeoutMin int     `json:"idleTimeoutMin,omitempty"`
+	RemotePort     int     `json:"remotePort,omitempty"` // default 8001
+	LocalPort      int     `json:"localPort,omitempty"`
 }
 
 // WorkbenchSnapshot aggregates CLI readiness, CCU pool telemetry, managed VMs, model deployments,

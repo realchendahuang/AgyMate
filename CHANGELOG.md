@@ -2,6 +2,18 @@
 
 All notable changes to AgyMate are documented in this file.
 
+## [0.7.1] - 2026-12-19
+
+### Fixed
+- **Colab Session Extend & Browser URL Validation**: Bounded `POST /api/colab/sessions/{name}/extend` `addHours` to `(0, 24]` (rejecting `NaN`/`Inf`/oversized values that could overflow `time.Duration`), and validated `http`/`https` schemes in `openURLInBrowser`.
+- **IPv6 Loopback `Host` Guard**: Updated `isAllowedHost` to accept `[::1]` and `[::1]:<port>` alongside `127.0.0.1`/`localhost`, matching `isLoopbackOrigin` (with unit tests).
+- **Tighter Local File Permissions**: Changed `internal/dock` runtime task briefs, alive markers, results, lock tickets, and lock files from `0644` to `0600`.
+- **Minor Reuse & Hygiene**: Reused `defaultNotifyHTTPClient` in `notify.NewClient()`, constructed `dockEngineConfigFromApp` once in `hub.NewServer()`, dynamically read `listenAddr` during `make install-app` health polling, set `MACOSX_DEPLOYMENT_TARGET=13.0` for Darwin `make test`/`test-race`, ignored local `AGENTS.md`, and ran `gofmt`.
+
+### Changed
+- **CI Checks**: Added `gofmt -l cmd internal` enforcement on `ubuntu-latest` and a `cmd/agymate-desktop` compile check on `macos-latest`.
+- **Documentation**: Documented the `AgyMate.app` macOS desktop companion (`make build-app` / `make install-app`), added `agymate dock` to the English README highlights, and aligned read-only SQLite URI wording (`mode=ro&_pragma=query_only(1)`).
+
 ## [0.7.0] - 2026-12-19
 
 ### Added

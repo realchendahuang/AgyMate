@@ -39,12 +39,12 @@ func TestParseActiveUserAliasFromProtobuf(t *testing.T) {
 
 func TestParsePSEtimeSecAndFormatConvTitle(t *testing.T) {
 	cases := map[string]float64{
-		"00:45":       45,
-		"12:34":       754,
-		"01:02:03":    3723,
-		"2-03:04:05":  2*86400 + 3*3600 + 4*60 + 5,
-		"invalid":     0,
-		"":            0,
+		"00:45":      45,
+		"12:34":      754,
+		"01:02:03":   3723,
+		"2-03:04:05": 2*86400 + 3*3600 + 4*60 + 5,
+		"invalid":    0,
+		"":           0,
 	}
 	for in, want := range cases {
 		if got := ParsePSEtimeSec(in); got != want {

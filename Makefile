@@ -1,5 +1,5 @@
 BINARY     := agymate
-VERSION    ?= 0.7.0
+VERSION    ?= 0.7.1
 GIT_COMMIT := $(shell git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo dev)
 BUILD_TIME := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS    := -s -w -X github.com/realchendahuang/AgyMate/internal/version.Version=$(VERSION) -X github.com/realchendahuang/AgyMate/internal/version.Commit=$(GIT_COMMIT) -X github.com/realchendahuang/AgyMate/internal/version.BuildTime=$(BUILD_TIME)
@@ -85,15 +85,17 @@ install-app: build build-app
 		chmod 755 "$$TMP_CLI" && \
 		(codesign --force --sign - "$$TMP_CLI" >/dev/null 2>&1 || true) && \
 		mv -f "$$TMP_CLI" "$$HOME/.local/bin/$(BINARY)"
-	@SVC="gui/$$(id -u)/io.agymate.hub"; \
+	@HEALTH_ADDR="$$( "$$HOME/.local/bin/$(BINARY)" config show 2>/dev/null | sed -n 's/.*"listenAddr"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 )"; \
+		HEALTH_ADDR="$${HEALTH_ADDR:-127.0.0.1:3778}"; \
+		SVC="gui/$$(id -u)/io.agymate.hub"; \
 		launchctl kickstart -k "$$SVC" >/dev/null 2>&1 || true; \
 		i=0; ready=0; \
 		while [ $$i -lt 28 ]; do \
-			if curl -fsS --noproxy '*' http://127.0.0.1:3778/api/health >/dev/null 2>&1; then ready=1; break; fi; \
+			if curl -fsS --noproxy '*' "http://$${HEALTH_ADDR}/api/health" >/dev/null 2>&1; then ready=1; break; fi; \
 			if [ $$i -eq 10 ] || [ $$i -eq 22 ]; then launchctl kickstart -k "$$SVC" >/dev/null 2>&1 || true; fi; \
 			sleep 0.5; i=$$((i + 1)); \
 		done; \
-		if [ $$ready -ne 1 ]; then echo "warn: io.agymate.hub not ready on :3778 after 14s; launching AgyMate.app anyway" >&2; fi
+		if [ $$ready -ne 1 ]; then echo "warn: io.agymate.hub not ready on http://$${HEALTH_ADDR} after 14s; launching AgyMate.app anyway" >&2; fi
 	@rm -rf /Applications/AgyMate.app
 	@cp -R bin/AgyMate.app /Applications/AgyMate.app
 	@xattr -cr /Applications/AgyMate.app
@@ -115,10 +117,10 @@ serve: build
 	./bin/$(BINARY) serve
 
 test:
-	go test ./...
+	@if [ "$$(uname -s)" = "Darwin" ]; then MACOSX_DEPLOYMENT_TARGET=13.0 go test ./...; else go test ./...; fi
 
 test-race:
-	go test -race ./...
+	@if [ "$$(uname -s)" = "Darwin" ]; then MACOSX_DEPLOYMENT_TARGET=13.0 go test -race ./...; else go test -race ./...; fi
 
 vet:
 	go vet ./...

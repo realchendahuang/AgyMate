@@ -17,14 +17,14 @@ import (
 // GGUF VRAM/KV estimation constants mirroring scarletkc/colab-playground/crates/core/src/quant.rs
 // and assets/llama_worker.py so preflight estimates match the VM worker identically.
 const (
-	quantBudgetFraction      = 0.90
-	quantReserveMiB          = 1024.0
-	quantComputeMiB          = 512.0
-	quantComputeFraction     = 0.08
-	quantFallbackCtx         = 32768
-	quantMinAutoCtx          = 4096
-	quantFallbackKVBytesTok  = 32768.0
-	hfDefaultAPIBase         = "https://huggingface.co"
+	quantBudgetFraction     = 0.90
+	quantReserveMiB         = 1024.0
+	quantComputeMiB         = 512.0
+	quantComputeFraction    = 0.08
+	quantFallbackCtx        = 32768
+	quantMinAutoCtx         = 4096
+	quantFallbackKVBytesTok = 32768.0
+	hfDefaultAPIBase        = "https://huggingface.co"
 )
 
 var quantKVFactor = map[string]float64{
@@ -136,12 +136,12 @@ type GGUFVariant struct {
 
 // QuantFitInput configures VRAM and context constraints for FitAuto / FitFixed.
 type QuantFitInput struct {
-	VRAMMiB          float64
-	Ctx              int
-	ModelCtx         int
-	KV               string
-	MMProjBytes      int64
-	KVBytesPerToken  float64
+	VRAMMiB         float64
+	Ctx             int
+	ModelCtx        int
+	KV              string
+	MMProjBytes     int64
+	KVBytesPerToken float64
 }
 
 // QuantChoice is the fitted quantization + KV cache + context window plan for a GPU.
@@ -166,11 +166,11 @@ type GPUFitPreview struct {
 
 // HFRepoInspection is returned by InspectHFRepo / GET /api/colab/hf/inspect.
 type HFRepoInspection struct {
-	Repo       string          `json:"repo"`
-	Variants   []GGUFVariant   `json:"variants"`
-	MMProj     []HFFileEntry   `json:"mmproj,omitempty"`
-	Previews   []GPUFitPreview `json:"previews"`
-	CheckedAt  int64           `json:"checkedAt"`
+	Repo      string          `json:"repo"`
+	Variants  []GGUFVariant   `json:"variants"`
+	MMProj    []HFFileEntry   `json:"mmproj,omitempty"`
+	Previews  []GPUFitPreview `json:"previews"`
+	CheckedAt int64           `json:"checkedAt"`
 }
 
 // IsQuantToken reports whether token is a standard GGUF quantization label (e.g. Q4_K_M, IQ3_XS, F16, MXFP4).

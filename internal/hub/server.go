@@ -189,8 +189,9 @@ func NewServer(cfg config.Config, frontendFS fs.FS) *Server {
 	s.tracker = hooks.NewTracker(s.Config)
 	s.colabCollector.SetHiddenChecker(s.state.IsColabHidden)
 	s.colabWB = colab.NewWorkbench(s.colabCollector, "", s.handleColabWorkbenchEvent)
-	s.dockMgr = dock.NewManager(dockEngineConfigFromApp(cfg, s.handleDockEvent))
-	s.dockMgr.Configure(cfg.Dock.Enabled, dockEngineConfigFromApp(cfg, s.handleDockEvent))
+	dockCfg := dockEngineConfigFromApp(cfg, s.handleDockEvent)
+	s.dockMgr = dock.NewManager(dockCfg)
+	s.dockMgr.Configure(cfg.Dock.Enabled, dockCfg)
 	return s
 }
 

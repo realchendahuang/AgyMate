@@ -180,7 +180,7 @@ func StripTrailingDone(resultPath string) {
 	if out != "" {
 		out += "\n"
 	}
-	_ = os.WriteFile(resultPath, []byte(out), 0o644)
+	_ = os.WriteFile(resultPath, []byte(out), 0o600)
 }
 
 // DowngradeResultToPartial rewrites the first line to "状态: partial" after quality gate exhaustion.
@@ -209,7 +209,7 @@ func DowngradeResultToPartial(resultPath string, issues []string) {
 		lines = append([]string{"状态: partial"}, lines...)
 	}
 	lines = append(lines, "", fmt.Sprintf("[自动自检降级] 追问 %d 轮后仍未满足：%s", MaxQualityFollowups, strings.Join(issues, "；")), "DONE")
-	_ = os.WriteFile(resultPath, []byte(strings.Join(lines, "\n")+"\n"), 0o644)
+	_ = os.WriteFile(resultPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 }
 
 // DetectBriefModelTier inspects the brief for [重] / [方案] heavy-thinking markers.

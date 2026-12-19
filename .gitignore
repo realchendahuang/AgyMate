@@ -7,5 +7,6 @@ mcpapp-ui/node_modules/
 
 # Agent orchestration memory & session transcripts (local only)
 orbital/
+AGENTS.md
 # Tone UI alignment cache
 .tone/

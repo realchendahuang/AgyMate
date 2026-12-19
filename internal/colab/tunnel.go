@@ -71,11 +71,11 @@ type TunnelView struct {
 }
 
 type managedTunnel struct {
-	mu           sync.RWMutex
-	view         TunnelView
-	spec         TunnelSpec
-	cancel       context.CancelFunc
-	done         chan struct{}
+	mu     sync.RWMutex
+	view   TunnelView
+	spec   TunnelSpec
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // TunnelManager supervises strictly-loopback (127.0.0.1) SSH port forwards wrapped with proxy_guard.py.

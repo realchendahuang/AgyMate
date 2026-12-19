@@ -8,7 +8,7 @@
 
 English | [简体中文](README_ZH.md)
 
-> **Community Disclaimer:** AgyMate is an independent, unofficial open-source companion tool. It reads local Antigravity SQLite databases in strictly read-only mode (`mode=ro&query_only=1`) and talks only to local loopback interfaces (`127.0.0.1`). It does not modify official client binaries, never proxies/intercepts accounts, and collects zero remote telemetry.
+> **Community Disclaimer:** AgyMate is an independent, unofficial open-source companion tool. It reads local Antigravity SQLite databases in strictly read-only mode (`mode=ro&_pragma=query_only(1)`) and talks only to local loopback interfaces (`127.0.0.1`). It does not modify official client binaries, never proxies/intercepts accounts, and collects zero remote telemetry.
 
 ---
 
@@ -24,10 +24,12 @@ English | [简体中文](README_ZH.md)
 - **Real-Time Quota, Runway Alerts & Refill Recovery Notifications** — Polls local Language Server Connect-RPC daemons for 5-hour / weekly quota buckets, hourly burn-rate runway, and live context-window breakdowns. Merges only the `"agymate"` key into `~/.gemini/config/hooks.json` and dispatches completion, error, approval-wait, **low-quota**, and **quota-refill recovery** alerts via **Telegram** and/or **Webhooks** (Slack, Discord, Feishu/Lark, DingTalk, WeCom, Bark, or HMAC-signed JSON).
 - **Multi-Surface Native Experience**
   - **Antigravity Native Plugin & MCP App (v2.34+)** — Sidebar (`Plugins > AgyMate`), auxiliary pane (`+ > AgyMate`), and inline conversation cards (`agymate_hub`), with graceful text fallback in CLI/IDE.
-  - **Standalone Web Dashboard** — `http://127.0.0.1:3778` (no Electron/WebView wrapper), featuring Warm Parchment / App Dark design and `⌘K` Quick Find.
+  - **Standalone Web Dashboard** — `http://127.0.0.1:3778` (no browser-shell wrapper needed), featuring Tone UI surfaces and `⌘K` Quick Find.
+  - **macOS Desktop Companion (`AgyMate.app`)** — Optional native Wails v3 macOS app (`cmd/agymate-desktop`, built via `make build-app` / `make install-app`) with Dock icon, menu bar system tray, and quick status panel.
   - **Floating Window HUD & Optional Chinese UI Localization** — Draggable Shadow-DOM status capsule plus a built-in Antigravity 2.x Chinese localization engine (auto-enabled on first run under Chinese system locales; toggle anytime via `agymate zh on|off`). Launch official Antigravity `2.33+` with `agymate launch` (or `agymate launch --install-app`) without modifying the app bundle.
   - **Multi-Account Google Colab Cloud Compute & Model Workbench (`agymate colab`)** — Built-in PKCE OAuth2 CCU pool tracking plus full [colab-playground](https://github.com/scarletkc/colab-playground) (MIT) workflow: GPU selection with A100 80GB VRAM lottery, VM-side self-unassigning watchdog, `proxy_guard`-protected `127.0.0.1` SSH port forwarding, one-click Hugging Face GGUF deployment as a local OpenAI-compatible API, and headless Notebook jobs.
   - **Google AI Ultra Full-Suite Perks Vault & GCP Anti-Overcharge Workbench (`agymate perks`)** — Combined ROI ledger across all 7 independent non-competing pools, monthly GCP/Gemini API credit claim guide, read-only `gcloud` billing & 95% budget guard audit, secure `0600` local `GEMINI_API_KEY` verification & tool export snippets, and local third-party coding agent pilot scanner.
+  - **Native Pure Go Gemini.app Background Subagent Dock (`agymate dock`)** — Zero-Python macOS Accessibility runner (Apple Silicon macOS 15+) wrapping `/Applications/Gemini.app` Task mode with reusable slot pooling, two-level fair locking, auto-resume, quality gates, and a built-in stdio MCP server (`agymate dock mcp`).
 
 ---
 
@@ -192,6 +194,8 @@ See [SECURITY.md](SECURITY.md) for the full threat model and vulnerability repor
 make verify       # go vet ./..., go test -race ./..., and JS syntax check
 make cross-check  # Verify Pure Go (CGO_ENABLED=0) builds across darwin/linux/windows
 make build        # Build ./bin/agymate
+make build-app    # Build macOS desktop companion ./bin/AgyMate.app (darwin + CGO)
+make install-app  # Build & install CLI + /Applications/AgyMate.app and restart Hub
 ```
 
 Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).

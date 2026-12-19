@@ -8,7 +8,7 @@
 
 [English](README.md) | 简体中文
 
-> **开源声明**：AgyMate 是独立的非官方社区伴侣工具。全部数据仅在本机闭环运行，零远端遥测上报；对 Antigravity 本地 SQLite 数据库严格只读（`mode=ro&query_only=1`），不修改官方客户端程序，不做多号反代劫持。
+> **开源声明**：AgyMate 是独立的非官方社区伴侣工具。全部数据仅在本机闭环运行，零远端遥测上报；对 Antigravity 本地 SQLite 数据库严格只读（`mode=ro&_pragma=query_only(1)`），不修改官方客户端程序，不做多号反代劫持。
 
 ---
 
@@ -26,9 +26,10 @@
   - 全链路提供明确 **脱敏开关**（UI 勾选框 / CLI `--redact`），可自由选择是否掩码本机路径、邮箱、常见 API Key/Token 与项目名。
 - **实时配额余量、耗尽预警与满血复活反向通知**
   通过本机 Connect-RPC 实时采集 5 小时 / 周度配额桶、重置倒计时与燃尽预测；仅无损合并 `~/.gemini/config/hooks.json` 中的 `"agymate"` 键，支持通过 **Telegram** 与 **通用 Webhook**（Slack、Discord、飞书、钉钉、企业微信、Bark、HMAC JSON）推送任务完成、异常中断、卡审批、**低配额预警** 及 **配额重置满血复活提醒**。
-- **多形态轻量入口（无 Electron/WebView 重壳）**
+- **多形态轻量入口**
   - **Antigravity 原生插件 & MCP App（v2.34+）**：左侧栏 **Plugins > AgyMate**、右侧辅助栏与对话内联卡片（`agymate_hub`）；
-  - **独立 Web 控制台**：`http://127.0.0.1:3778`（暖羊皮纸 / 炭灰深色双主题 + `⌘K` 快速跳转）；
+  - **独立 Web 控制台**：`http://127.0.0.1:3778`（浏览器直开、无需桌面壳，Tone UI 风格 + `⌘K` 快速跳转）；
+  - **macOS 原生桌面伴侣（`AgyMate.app`）**：可选 Wails v3 轻量伴侣应用（`cmd/agymate-desktop`，通过 `make build-app` / `make install-app` 构建安装），提供 Dock 图标、菜单栏托盘与快速状态面板；
   - **Shadow-DOM 悬浮窗（HUD）与可选内置客户端汉化**：中文系统环境首次安装自动开启内置动态汉化引擎（英文环境默认关闭，可随时通过 `agymate zh on|off` 切换），通过 `agymate launch`（或 macOS `agymate launch --install-app`）无损挂载；
   - **多账号 Google Colab 云算力与模型部署工作台（`agymate colab`）**：内置 PKCE OAuth2 绑定与 CCU 监控，并吸收 [colab-playground](https://github.com/scarletkc/colab-playground)（MIT）升级选卡开 VM（含 A100 80GB 显存抽卡）、VM 端独立看门狗防偷跑、带 `proxy_guard` 防误开的 `127.0.0.1` SSH 端口挂载、一键将 Hugging Face GGUF 大模型部署成 OpenAI 本地 API、以及离线 Notebook 无头执行；
   - **Google AI Ultra 全家桶权益宝库与 GCP/API 防反薅工作台（`agymate perks`）**：建立 $200 订阅 7 大独立不竞争权益池综合回本总账、每月 GCP/API 开发者赠金领券 4 步向导、`gcloud` 结算与 $95 预算护栏体检、`GEMINI_API_KEY` 本地 `0600` 安全验活与全工具导出、以及第三方编程代理试点池本地扫描；
@@ -197,6 +198,8 @@ agymate cache scan | clean [--keep 20]
 make verify       # 依次执行 go vet ./...、go test -race ./... 与 JS 语法校验
 make cross-check  # 验证 macOS / Linux / Windows 全平台 Pure Go (CGO_ENABLED=0) 交叉编译
 make check        # 执行 verify + 编译二进制
+make build-app    # 构建 macOS 桌面伴侣 ./bin/AgyMate.app（需 macOS + CGO）
+make install-app  # 构建并安装 CLI 与 /Applications/AgyMate.app，同时重启本地 Hub
 ```
 
 欢迎参与贡献，请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。

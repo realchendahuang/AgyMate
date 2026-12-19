@@ -155,18 +155,18 @@ type HUDContextBrief struct {
 
 // HUDTurnBrief provides lightweight turn curve & inspector preview points.
 type HUDTurnBrief struct {
-	Turn           int     `json:"turn"`
-	TimeStr        string  `json:"timeStr,omitempty"`
-	Model          string  `json:"model,omitempty"`
-	PromptTokens   int64   `json:"promptTokens"`
-	ContextDelta   int64   `json:"contextDelta"`
-	OutputTokens   int64   `json:"outputTokens"`
-	ThinkingTokens int64   `json:"thinkingTokens,omitempty"`
-	ResponseTokens int64   `json:"responseTokens,omitempty"`
-	TTFTMs         int64   `json:"ttftMs,omitempty"`
-	StreamMs       int64   `json:"streamMs,omitempty"`
-	TPS            float64 `json:"tps,omitempty"`
-	PrefillTPS     float64 `json:"prefillTps,omitempty"`
+	Turn            int     `json:"turn"`
+	TimeStr         string  `json:"timeStr,omitempty"`
+	Model           string  `json:"model,omitempty"`
+	PromptTokens    int64   `json:"promptTokens"`
+	ContextDelta    int64   `json:"contextDelta"`
+	OutputTokens    int64   `json:"outputTokens"`
+	ThinkingTokens  int64   `json:"thinkingTokens,omitempty"`
+	ResponseTokens  int64   `json:"responseTokens,omitempty"`
+	TTFTMs          int64   `json:"ttftMs,omitempty"`
+	StreamMs        int64   `json:"streamMs,omitempty"`
+	TPS             float64 `json:"tps,omitempty"`
+	PrefillTPS      float64 `json:"prefillTps,omitempty"`
 	CacheHitPct     float64 `json:"cacheHitPct,omitempty"`
 	Compacted       bool    `json:"compacted,omitempty"`
 	Spike           bool    `json:"spike,omitempty"`

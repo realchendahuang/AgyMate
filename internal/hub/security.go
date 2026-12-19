@@ -130,22 +130,24 @@ func isAllowedHost(host, listenAddr string) bool {
 	if host == listenAddr {
 		return true
 	}
-	parts := strings.Split(host, ":")
-	if len(parts) == 2 {
-		ip := parts[0]
-		port := parts[1]
-		isPort := true
+	hostname := host
+	if h, port, err := net.SplitHostPort(host); err == nil {
+		if port == "" {
+			return false
+		}
 		for _, c := range port {
 			if c < '0' || c > '9' {
-				isPort = false
-				break
+				return false
 			}
 		}
-		if isPort && (ip == "127.0.0.1" || ip == "localhost") {
-			return true
-		}
+		hostname = h
 	}
-	return host == "127.0.0.1" || host == "localhost"
+	switch strings.ToLower(hostname) {
+	case "127.0.0.1", "localhost", "::1", "[::1]":
+		return true
+	default:
+		return false
+	}
 }
 
 func isLoopbackOrigin(origin string) bool {

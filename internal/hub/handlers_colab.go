@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"math"
 	"net/http"
+	"net/url"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -100,6 +102,10 @@ func (s *Server) handleColabSessionExtend(w http.ResponseWriter, r *http.Request
 		AddHours float64 `json:"addHours"`
 	}
 	_ = decodeOptionalJSON(r, &req)
+	if math.IsNaN(req.AddHours) || math.IsInf(req.AddHours, 0) || req.AddHours > 24 {
+		writeJSONError(w, http.StatusBadRequest, "addHours 必须在 (0, 24] 范围内")
+		return
+	}
 	if req.AddHours <= 0 {
 		req.AddHours = 2.0
 	}
@@ -402,12 +408,17 @@ func openURLInBrowser(targetURL string) error {
 	if targetURL == "" {
 		return errors.New("empty url")
 	}
+	parsed, err := url.Parse(targetURL)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return fmt.Errorf("unsupported url scheme: %q", targetURL)
+	}
+	safeURL := parsed.String()
 	switch runtime.GOOS {
 	case "darwin":
-		return exec.Command("open", targetURL).Start()
+		return exec.Command("open", safeURL).Start()
 	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", targetURL).Start()
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", safeURL).Start()
 	default:
-		return exec.Command("xdg-open", targetURL).Start()
+		return exec.Command("xdg-open", safeURL).Start()
 	}
 }

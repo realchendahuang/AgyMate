@@ -614,7 +614,7 @@ func createTaskDir(projectDir string) (string, string, error) {
 
 func touchAliveFile(taskDir string, ts time.Time) {
 	p := filepath.Join(taskDir, AliveFilename)
-	_ = os.WriteFile(p, []byte(fmt.Sprintf("%.3f\n", float64(ts.UnixNano())/1e9)), 0o644)
+	_ = os.WriteFile(p, []byte(fmt.Sprintf("%.3f\n", float64(ts.UnixNano())/1e9)), 0o600)
 }
 
 func latestTaskDirMtime(taskDir string) float64 {
@@ -807,7 +807,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 	}
 	briefDst := filepath.Join(taskDir, "brief.md")
 	resultPath := filepath.Join(taskDir, "result.md")
-	if err := os.WriteFile(briefDst, briefContent, 0o644); err != nil {
+	if err := os.WriteFile(briefDst, briefContent, 0o600); err != nil {
 		return RunResult{ExitCode: ExitBadArgs, Status: "failed", Error: fmt.Sprintf("写入任务书副本失败：%v", err)}
 	}
 

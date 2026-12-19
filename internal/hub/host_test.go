@@ -13,6 +13,13 @@ func TestIsAllowedHost(t *testing.T) {
 	}{
 		{"127.0.0.1:3778", true},
 		{"localhost:3778", true},
+		{"[::1]:3778", true},
+		{"::1", true},
+		{"[::1]", true},
+		{"127.0.0.1", true},
+		{"localhost", true},
+		{"127.0.0.1:abc", false},
+		{"[::1]:", false},
 		{"attacker.com", false},
 		{"127.0.0.1:3778.attacker.com", false},
 		{"localhost:3778.attacker.com", false},
