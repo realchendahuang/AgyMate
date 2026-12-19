@@ -236,8 +236,12 @@ func TestCountBrokenSymlinksSkipsTCCFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := countBrokenSymlinks(dir)
-	if got != 1 {
-		t.Fatalf("countBrokenSymlinks() = %d, want 1", got)
+	want := 1
+	if runtime.GOOS != "darwin" {
+		want = 4
+	}
+	if got != want {
+		t.Fatalf("countBrokenSymlinks() = %d, want %d", got, want)
 	}
 }
 

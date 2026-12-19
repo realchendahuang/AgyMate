@@ -62,6 +62,53 @@ func TestExtractAccountInfoLegacyJWT(t *testing.T) {
 	}
 }
 
+func TestExtractAccountInfoUnifiedV241PreferredOverLegacy(t *testing.T) {
+	dir := t.TempDir()
+	gemDir := filepath.Join(dir, "home", ".gemini")
+	if err := os.MkdirAll(gemDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	legacyTok, _ := json.Marshal(map[string]any{
+		"auth_method":    "oauth",
+		"id_token_email": "old-sandbox@example.com",
+		"token": map[string]any{
+			"access_token":  "ya29.old",
+			"refresh_token": "1//old",
+			"expiry":        time.Now().Add(-72 * time.Hour).Format(time.RFC3339),
+		},
+	})
+	unifiedTok, _ := json.Marshal(map[string]any{
+		"auth_method":    "oauth",
+		"unified":        true,
+		"id_token_email": "new-unified@example.com",
+		"token": map[string]any{
+			"access_token":  "ya29.new",
+			"refresh_token": "1//new",
+			"expiry":        time.Now().Add(time.Hour).Format(time.RFC3339),
+		},
+	})
+	legacyPath := filepath.Join(gemDir, "jetski-standalone-oauth-token")
+	unifiedPath := filepath.Join(gemDir, "jetski-standalone-oauth-token-unified")
+	if err := os.WriteFile(legacyPath, legacyTok, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unifiedPath, unifiedTok, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(gemDir, "antigravity-unified-session"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Even if the legacy file has a newer mtime, the unified session marker wins.
+	future := time.Now().Add(time.Hour)
+	_ = os.Chtimes(legacyPath, future, future)
+
+	info := ExtractAccountInfo(dir)
+	if info.Email != "new-unified@example.com" || !info.HasToken || !info.HasRefreshToken {
+		t.Fatalf("expected unified account info, got %+v", info)
+	}
+}
+
 func TestValidateProfileNameBlocksMainAndIDE(t *testing.T) {
 	for _, bad := range []string{"main", "ide", "../escape", "a b", ""} {
 		if err := ValidateProfileName(bad); err == nil {

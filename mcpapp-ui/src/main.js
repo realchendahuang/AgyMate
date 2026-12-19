@@ -30,7 +30,7 @@ const state = {
 };
 
 let hostThemeLocked = false;
-const app = new App({ name: "AgyMate", version: "0.6.1" }, {});
+const app = new App({ name: "AgyMate", version: "0.7.0" }, {});
 
 const SVG_ICONS = {
   check:
@@ -1004,14 +1004,8 @@ function render() {
     <header class="mcp-topbar">
       <div class="mcp-brand-row">
         <svg class="mcp-brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <g stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
-            <line x1="12" y1="2.5" x2="12" y2="7.5"/>
-            <line x1="12" y1="16.5" x2="12" y2="21.5"/>
-            <line x1="3.8" y1="7.2" x2="8.1" y2="9.7"/>
-            <line x1="15.9" y1="14.3" x2="20.2" y2="16.8"/>
-            <line x1="20.2" y1="7.2" x2="15.9" y2="9.7"/>
-            <line x1="8.1" y1="14.3" x2="3.8" y2="16.8"/>
-          </g>
+          <path d="M12 3.45C12.66 3.45 13.18 3.82 13.48 4.46L19.92 18.22C20.26 18.95 19.82 19.75 19.02 19.75H16.82C16.25 19.75 15.80 19.41 15.55 18.88L12.50 11.96C12.30 11.50 11.70 11.50 11.50 11.96L8.45 18.88C8.20 19.41 7.75 19.75 7.18 19.75H4.98C4.18 19.75 3.74 18.95 4.08 18.22L10.52 4.46C10.82 3.82 11.34 3.45 12 3.45Z" fill="currentColor"/>
+          <circle cx="12" cy="17.45" r="1.95" fill="#e54d2e"/>
         </svg>
         <span class="mcp-brand-title">AgyMate</span>
         ${srcBadge}

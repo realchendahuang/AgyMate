@@ -180,10 +180,40 @@ func ValidateProfileName(name string) error {
 	return nil
 }
 
-// ExtractAccountInfo reads google_accounts.json and jetski-standalone-oauth-token,
-// supporting both v2.29+ JSON format (with persistent refresh_token) and legacy JWT.
+// ExtractAccountInfo reads google_accounts.json and Antigravity standalone OAuth token
+// files (jetski-standalone-oauth-token-unified on v2.41+ and legacy
+// jetski-standalone-oauth-token), supporting both JSON (with persistent refresh_token)
+// and legacy JWT formats.
 func ExtractAccountInfo(profileDir string) AccountInfo {
 	return extractAccountFromGeminiRoot(filepath.Join(profileDir, "home", ".gemini"))
+}
+
+func selectStandaloneOAuthTokenPath(geminiDir string) string {
+	unifiedPath := filepath.Join(geminiDir, "jetski-standalone-oauth-token-unified")
+	legacyPath := filepath.Join(geminiDir, "jetski-standalone-oauth-token")
+
+	uInfo, uErr := os.Stat(unifiedPath)
+	lInfo, lErr := os.Stat(legacyPath)
+	uOK := uErr == nil && !uInfo.IsDir() && uInfo.Size() > 0
+	lOK := lErr == nil && !lInfo.IsDir() && lInfo.Size() > 0
+
+	switch {
+	case uOK && lOK:
+		// When Antigravity v2.41+ unified session marker exists, always prefer the unified token.
+		if _, err := os.Stat(filepath.Join(geminiDir, "antigravity-unified-session")); err == nil {
+			return unifiedPath
+		}
+		if lInfo.ModTime().After(uInfo.ModTime()) {
+			return legacyPath
+		}
+		return unifiedPath
+	case uOK:
+		return unifiedPath
+	case lOK:
+		return legacyPath
+	default:
+		return legacyPath
+	}
 }
 
 func extractAccountFromGeminiRoot(geminiDir string) AccountInfo {
@@ -201,7 +231,7 @@ func extractAccountFromGeminiRoot(geminiDir string) AccountInfo {
 		}
 	}
 
-	tokPath := filepath.Join(geminiDir, "jetski-standalone-oauth-token")
+	tokPath := selectStandaloneOAuthTokenPath(geminiDir)
 	rawBytes, err := os.ReadFile(tokPath)
 	if err != nil {
 		return info

@@ -2,15 +2,24 @@
 
 All notable changes to AgyMate are documented in this file.
 
-## [Unreleased]
+## [0.7.0] - 2026-12-19
 
 ### Added
+- **macOS Desktop Companion App (`AgyMate.app`)**: Added Wails v3 native macOS desktop companion (`cmd/agymate-desktop`, `internal/gui`) with Regular activation policy (Dock icon, window focus/unminimise), menu bar system tray, and updated A-wing brand mark & icons across Web UI, MCP App, Magpie, and Antigravity plugin.
 - **Smooth Antigravity Auto-Update Convergence**: AgyMate now records the installed bundle version and the set of running sandbox windows on every poll. When Antigravity's Squirrel updater replaces `/Applications/Antigravity.app` (which kills every isolated window sharing that bundle), the Hub detects the version bump, automatically heals every stopped sandbox in the background (purges stale Chromium/Electron caches, repairs home symlinks and shell bridges, refreshes `.gemini` shared assets, stamps the new version and re-suppresses the sandbox updater), and exposes the update in `GET /api/overview` (`appVersion`, `pendingRestart`, `versionUpdate`).
 - **Post-Update Window Restore & One-Click Sync**: `POST /api/instances/resume` relaunches the windows that were running immediately before the update (with spacing), `POST /api/instances/sync` converges all profiles (`restart=true` gracefully restarts running windows), `POST /api/instances/{id}/restart` handles a single window, and `POST /api/instances/version-ack` dismisses the banner. The dashboard shows a version-update banner with **一键同步 / 同步并重启 / 恢复更新前窗口** actions, and account cards expose `待同步` / `待重启` badges.
 - **`agymate profile sync [name...] [--restart]`**: CLI convergence pass with a JSON report, plus a new `客户端版本` column in `agymate profile list` and version hints in `agymate status`.
-- **Doctor `profile_app_version` Check**: Flags stopped profiles whose recorded version lags the installed bundle (fixable via `doctor --fix`) and running windows still executing the pre-update binary (need a graceful restart).
+- **Doctor `profile_app_version` & `profile_dev_sync` Checks**: Flags stopped profiles whose recorded version lags the installed bundle, running windows executing the pre-update binary, and dev toolchain symlink/env drift across isolated profiles.
+- **Colab Compute Workbench, Gemini.app Dock & Ultra Perks**: Added Colab workbench (`cmd/agymate/colab_cmd.go`, `internal/colab/`), Pure Go Gemini.app dock/subagent engine (`cmd/agymate/dock_cmd.go`, `internal/dock/`), and Google AI Ultra perks & GCP budget guard (`cmd/agymate/perks_cmd.go`, `internal/perks/`).
+- **Sandbox Dev Toolchain Sync & Shell RC Bridge**: Overhauled dev toolchain synchronization, safe migration, host-home detection, and managed shell rc bridge to restore host `HOME` inside isolated terminals while keeping sandbox credentials isolated.
+
+### Changed
+- **Tone UI Refresh & Performance Decoupling**: Aligned Web UI (`frontend/`), MCP App (`mcpapp-ui/`), and Magpie plugin surfaces with Tone UI tokens & bundled fonts, decoupled cross-platform builds, and reduced CDP/telemetry polling overhead.
 
 ### Fixed
+- **Antigravity v2.41+ Unified OAuth Token Discovery**: `ExtractAccountInfo` now prefers `jetski-standalone-oauth-token-unified` when `antigravity-unified-session` is present (and compares modification times otherwise), keeping isolated profile account detection accurate on v2.41+.
+- **macOS Sandbox Keychain Prompt Suppression**: Isolated macOS Antigravity launches now pass `--use-mock-keychain` so Chromium/Electron `os_crypt` does not pop macOS keychain dialogs when `~/Library/Keychains` is intentionally omitted.
+- **CDP Window Drag & Embedded Browser Filtering**: Prevented `#agymate-overlay-host` from blocking titlebar window dragging (`#1`), and filtered `ScanTargets` to the instance's own Hub HTTP/HTTPS ports (or Antigravity window titles before Hub discovery) so HUD and Chinese localization are not injected into embedded browser pages on unrelated loopback ports (`#2`).
 - **Stale `run.pid` PID-Reuse False Positives**: `findProfilePID` no longer accepts a recycled PID merely because its command contains "Antigravity"; it now requires the process command line to still carry that profile's `--user-data-dir`, so a post-update main-window relaunch cannot make a dead sandbox look "running" and block its relaunch.
 - **Profile Metadata Backfill**: Healing a profile without `profile.json` (or with an empty `name`/`version`) now writes complete metadata instead of repeatedly reporting a spurious version change.
 

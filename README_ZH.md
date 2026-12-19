@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="frontend/logo.svg" width="56" height="56" alt="AgyMate Logo" />
+</p>
+
 # AgyMate
 
 **专为 Antigravity 打造的本地驾驶舱与知识黑匣子 —— 实时配额监控、上下文法医诊断、按项目只读 SQLite 账单、会话 Markdown/交接简报导出、账单复盘分享卡、安全多开管理及原生 MCP App。**

@@ -23,10 +23,10 @@ import (
 )
 
 //go:embed tray.png
-var trayIcon []byte // 44x44 (@2x) monochrome black template icon tinted by macOS menu bar
+var trayIcon []byte // 44x44 (@2x) monochrome black template A-wing icon tinted by macOS menu bar
 
 //go:embed icon-1024.png
-var appIconLarge []byte // 1024x1024 Tone UI obsidian squircle icon
+var appIconLarge []byte // 1024x1024 Tone UI Radix Sand obsidian G2 squircle icon
 
 const (
 	repoURL                  = "https://github.com/realchendahuang/AgyMate"
@@ -131,7 +131,7 @@ func Run(opts Options) error {
 			},
 		},
 		Mac: application.MacOptions{
-			ActivationPolicy: application.ActivationPolicyAccessory,
+			ActivationPolicy: application.ActivationPolicyRegular,
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 		OnShutdown: func() {
@@ -218,7 +218,7 @@ func Run(opts Options) error {
 		})
 	})
 
-	// Native macOS Menu Bar SystemTray (monochrome template spark icon)
+	// Native macOS Menu Bar SystemTray (monochrome template A-wing icon)
 	h.tray = h.app.SystemTray.New()
 	h.tray.SetTemplateIcon(trayIcon)
 	h.tray.SetTooltip("AgyMate — Antigravity Companion")
@@ -342,6 +342,12 @@ func (h *desktopHost) syncMainWindowBackground(dark bool) {
 func (h *desktopHost) showMain(view string) {
 	if h.mainWin == nil {
 		return
+	}
+	if h.app != nil {
+		h.app.Show()
+	}
+	if h.mainWin.IsMinimised() {
+		h.mainWin.UnMinimise()
 	}
 	h.mainWin.Show()
 	h.mainWin.Focus()

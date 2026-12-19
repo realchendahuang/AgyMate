@@ -64,6 +64,10 @@ func TestMergeHooksFilePreservesExistingKeysAndNoBackup(t *testing.T) {
 }
 
 func TestInferInstanceID(t *testing.T) {
+	t.Setenv("HOME", "/Users/x")
+	t.Setenv("AGYMATE_SANDBOX_HOME", "")
+	t.Setenv("ANTIGRAVITY_GEMINI_DIR", "")
+
 	if got := InferInstanceID(EventPayload{TranscriptPath: "/Users/x/.antigravity-profiles/p2/home/.gemini/antigravity/transcript.jsonl"}); got != "p2" {
 		t.Fatalf("expected p2, got %q", got)
 	}

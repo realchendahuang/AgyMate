@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="frontend/logo.svg" width="56" height="56" alt="AgyMate Logo" />
+</p>
+
 # AgyMate
 
 **Local cockpit & flight recorder for Antigravity — real-time quota monitor, context forensics, per-project read-only SQLite billing, Markdown/handoff exporter, shareable usage recap cards, isolated multi-profile manager, and native MCP App.**

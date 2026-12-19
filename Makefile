@@ -1,5 +1,5 @@
 BINARY     := agymate
-VERSION    ?= 0.6.1
+VERSION    ?= 0.7.0
 GIT_COMMIT := $(shell git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo dev)
 BUILD_TIME := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS    := -s -w -X github.com/realchendahuang/AgyMate/internal/version.Version=$(VERSION) -X github.com/realchendahuang/AgyMate/internal/version.Commit=$(GIT_COMMIT) -X github.com/realchendahuang/AgyMate/internal/version.BuildTime=$(BUILD_TIME)
@@ -66,7 +66,6 @@ build-app: build-desktop
 		'<key>CFBundleIconFile</key><string>AppIcon</string>' \
 		'<key>CFBundlePackageType</key><string>APPL</string>' \
 		'<key>LSMinimumSystemVersion</key><string>13.0</string>' \
-		'<key>LSUIElement</key><true/>' \
 		'<key>NSHighResolutionCapable</key><true/>' \
 		'<key>NSPrincipalClass</key><string>NSApplication</string>' \
 		'</dict></plist>' > bin/AgyMate.app/Contents/Info.plist
@@ -98,7 +97,9 @@ install-app: build build-app
 	@rm -rf /Applications/AgyMate.app
 	@cp -R bin/AgyMate.app /Applications/AgyMate.app
 	@xattr -cr /Applications/AgyMate.app
-	@open -g /Applications/AgyMate.app
+	@touch /Applications/AgyMate.app
+	@/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/AgyMate.app >/dev/null 2>&1 || true
+	@open /Applications/AgyMate.app
 	@echo "Installed /Applications/AgyMate.app and restarted io.agymate.hub"
 
 cross-check: ensure-mcp-app
