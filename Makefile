@@ -1,28 +1,30 @@
-BINARY     := agymate
-VERSION    ?= 0.7.2
-GIT_COMMIT := $(shell git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo dev)
-BUILD_TIME := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
-LDFLAGS    := -s -w -X github.com/realchendahuang/AgyMate/internal/version.Version=$(VERSION) -X github.com/realchendahuang/AgyMate/internal/version.Commit=$(GIT_COMMIT) -X github.com/realchendahuang/AgyMate/internal/version.BuildTime=$(BUILD_TIME)
-JS_FILES   := frontend/i18n.js frontend/app.js internal/cdp/hud.js internal/cdp/zh_inject.js magpie-plugin/page/boot.js magpie-plugin/index.mjs mcpapp-ui/src/main.js mcpapp-ui/build.mjs
-BUILD_ENV  := CGO_ENABLED=0
+BINARY       := agymate
+VERSION      ?= $(shell sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' internal/version/version.go | head -n 1)
+GIT_COMMIT   := $(shell git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo dev)
+BUILD_TIME   := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS      := -s -w -X github.com/realchendahuang/AgyMate/internal/version.Version=$(VERSION) -X github.com/realchendahuang/AgyMate/internal/version.Commit=$(GIT_COMMIT) -X github.com/realchendahuang/AgyMate/internal/version.BuildTime=$(BUILD_TIME)
+JS_FILES     := frontend/i18n.js frontend/app.js internal/cdp/hud.js internal/cdp/zh_inject.js magpie-plugin/page/boot.js magpie-plugin/index.mjs mcpapp-ui/src/main.js mcpapp-ui/build.mjs
+BUILD_ENV    := CGO_ENABLED=0
+MCP_APP_DIST := internal/mcpapp/dist/app.html
+MCP_APP_DEPS := $(wildcard mcpapp-ui/src/*) mcpapp-ui/build.mjs mcpapp-ui/package.json frontend/tokens.css
 
-.PHONY: all build build-desktop build-app install-app build-mcp-app ensure-mcp-app cross-check run serve test test-race vet fmt tidy js-check check verify install install-dev clean
+.PHONY: all build build-desktop build-app install-app build-mcp-app ensure-mcp-app cross-check run serve test test-race vet fmt tidy js-check version-check check verify install install-dev clean
 
 all: build
 
 build-mcp-app:
 	@if command -v bun >/dev/null 2>&1; then \
 		cd mcpapp-ui && ([ -d node_modules ] || bun install) && bun run build; \
-	elif [ -f internal/mcpapp/dist/app.html ]; then \
-		echo "bun not found, using prebuilt internal/mcpapp/dist/app.html"; \
+	elif [ -f $(MCP_APP_DIST) ]; then \
+		echo "bun not found, using prebuilt $(MCP_APP_DIST)"; \
 	else \
-		echo "error: bun not found and internal/mcpapp/dist/app.html missing" >&2; exit 1; \
+		echo "error: bun not found and $(MCP_APP_DIST) missing" >&2; exit 1; \
 	fi
 
-ensure-mcp-app:
-	@if [ ! -f internal/mcpapp/dist/app.html ]; then \
-		$(MAKE) build-mcp-app; \
-	fi
+$(MCP_APP_DIST): $(MCP_APP_DEPS)
+	@$(MAKE) build-mcp-app
+
+ensure-mcp-app: $(MCP_APP_DIST)
 
 build: ensure-mcp-app
 	@mkdir -p bin
@@ -69,7 +71,12 @@ build-app: build-desktop
 		'<key>NSHighResolutionCapable</key><true/>' \
 		'<key>NSPrincipalClass</key><string>NSApplication</string>' \
 		'</dict></plist>' > bin/AgyMate.app/Contents/Info.plist
-	@codesign --force --deep --sign - bin/AgyMate.app >/dev/null 2>&1 || true
+	@SIGN_ID="$${AGYMATE_CODESIGN_IDENTITY:--}"; \
+		if [ "$$SIGN_ID" = "-" ]; then \
+			codesign --force --deep --sign - bin/AgyMate.app >/dev/null 2>&1 || echo "warn: ad-hoc codesign failed for bin/AgyMate.app" >&2; \
+		else \
+			codesign --force --options runtime --timestamp --sign "$$SIGN_ID" bin/AgyMate.app; \
+		fi
 	@echo "Built bin/AgyMate.app"
 
 install-app: build build-app
@@ -81,10 +88,15 @@ install-app: build build-app
 		fi
 	@mkdir -p "$$HOME/.local/bin"
 	@TMP_CLI="$$HOME/.local/bin/.$(BINARY).new.$$$$"; \
+		SIGN_ID="$${AGYMATE_CODESIGN_IDENTITY:--}"; \
 		cp bin/$(BINARY) "$$TMP_CLI" && \
 		chmod 755 "$$TMP_CLI" && \
-		(codesign --force --sign - "$$TMP_CLI" >/dev/null 2>&1 || true) && \
-		mv -f "$$TMP_CLI" "$$HOME/.local/bin/$(BINARY)"
+		(if [ "$$SIGN_ID" = "-" ]; then \
+			codesign --force --identifier io.agymate.cli --sign - "$$TMP_CLI" >/dev/null 2>&1 || echo "warn: ad-hoc codesign failed for $$TMP_CLI" >&2; \
+		else \
+			codesign --force --options runtime --timestamp --identifier io.agymate.cli --sign "$$SIGN_ID" "$$TMP_CLI"; \
+		fi) && \
+		mv -f "$$TMP_CLI" "$$HOME/.local/bin/$(BINARY)" || (rm -f "$$TMP_CLI"; exit 1)
 	@HEALTH_ADDR="$$( "$$HOME/.local/bin/$(BINARY)" config show 2>/dev/null | sed -n 's/.*"listenAddr"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 )"; \
 		HEALTH_ADDR="$${HEALTH_ADDR:-127.0.0.1:3778}"; \
 		SVC="gui/$$(id -u)/io.agymate.hub"; \
@@ -96,9 +108,14 @@ install-app: build build-app
 			sleep 0.5; i=$$((i + 1)); \
 		done; \
 		if [ $$ready -ne 1 ]; then echo "warn: io.agymate.hub not ready on http://$${HEALTH_ADDR} after 14s; launching AgyMate.app anyway" >&2; fi
-	@rm -rf /Applications/AgyMate.app
-	@cp -R bin/AgyMate.app /Applications/AgyMate.app
-	@xattr -cr /Applications/AgyMate.app
+	@TMP_APP="/Applications/.AgyMate.app.new.$$$$"; \
+		OLD_APP="/Applications/.AgyMate.app.old.$$$$"; \
+		rm -rf "$$TMP_APP" "$$OLD_APP" && \
+		ditto bin/AgyMate.app "$$TMP_APP" && \
+		xattr -cr "$$TMP_APP" && \
+		(if [ -d /Applications/AgyMate.app ]; then mv /Applications/AgyMate.app "$$OLD_APP"; fi) && \
+		(mv "$$TMP_APP" /Applications/AgyMate.app || (if [ -d "$$OLD_APP" ]; then mv "$$OLD_APP" /Applications/AgyMate.app; fi; exit 1)) && \
+		rm -rf "$$OLD_APP" || (rm -rf "$$TMP_APP"; exit 1)
 	@touch /Applications/AgyMate.app
 	@/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/AgyMate.app >/dev/null 2>&1 || true
 	@open /Applications/AgyMate.app
@@ -138,13 +155,34 @@ js-check:
 		echo "node not found, skipping JS syntax check"; \
 	fi
 
+version-check:
+	@VER="$$(sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' internal/version/version.go | head -n 1)"; \
+		if [ -z "$$VER" ]; then echo "error: failed to parse Version from internal/version/version.go" >&2; exit 1; fi; \
+		fail=0; \
+		check_json() { \
+			file="$$1"; \
+			got="$$(sed -n 's/^[[:space:]]*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$$file" | head -n 1)"; \
+			if [ "$$got" != "$$VER" ]; then echo "version mismatch: $$file has '$$got', expected '$$VER'" >&2; fail=1; fi; \
+		}; \
+		check_json antigravity-plugin/plugin.json; \
+		check_json magpie-plugin/package.json; \
+		check_json mcpapp-ui/package.json; \
+		if ! grep -q '__AGYMATE_VERSION__' mcpapp-ui/src/main.js; then \
+			echo "version mismatch: mcpapp-ui/src/main.js must read __AGYMATE_VERSION__" >&2; fail=1; \
+		fi; \
+		if [ ! -f $(MCP_APP_DIST) ] || ! grep -qF "\"$$VER\"" $(MCP_APP_DIST); then \
+			echo "version mismatch: $(MCP_APP_DIST) missing or does not contain \"$$VER\"" >&2; fail=1; \
+		fi; \
+		if [ "$$fail" -ne 0 ]; then exit 1; fi; \
+		echo "Version OK: $$VER (all manifests and MCP App dist aligned)"
+
 fmt:
 	gofmt -w .
 
 tidy:
 	go mod tidy
 
-verify: vet test-race js-check
+verify: vet test-race js-check version-check
 
 check: verify build
 

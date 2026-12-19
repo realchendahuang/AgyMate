@@ -15,28 +15,38 @@ import (
 	"time"
 )
 
+func parseTelemetryFilterParams(r *http.Request, defaultPreset, defaultMode string) (preset, mode, instFilter, wsFilter string) {
+	q := r.URL.Query()
+	preset = firstNonEmpty(q.Get("preset"), defaultPreset)
+	mode = firstNonEmpty(q.Get("mode"), defaultMode)
+	instFilter = firstNonEmpty(q.Get("instance"), "all")
+	wsFilter = firstNonEmpty(q.Get("workspace"), "all")
+	return preset, mode, instFilter, wsFilter
+}
+
+func parseTelemetrySourceParam(raw string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" || trimmed == "all" {
+		return "", nil
+	}
+	norm := telemetry.NormalizeSource(trimmed)
+	if norm == "" {
+		return "", fmt.Errorf("invalid source %q (expected all|antigravity|gemini-cli)", raw)
+	}
+	return norm, nil
+}
+
 func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 	cfg := s.Config()
-	q := r.URL.Query()
-	preset := q.Get("preset")
-	if preset == "" {
-		preset = "today"
-	}
-	mode := q.Get("mode")
-	if mode == "" {
-		mode = cfg.Pricing.Mode
-	}
-	instFilter := q.Get("instance")
-	if instFilter == "" {
-		instFilter = "all"
-	}
-	wsFilter := q.Get("workspace")
-	if wsFilter == "" {
-		wsFilter = "all"
+	preset, mode, instFilter, wsFilter := parseTelemetryFilterParams(r, "today", cfg.Pricing.Mode)
+	sourceFilter, err := parseTelemetrySourceParam(r.URL.Query().Get("source"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	instList := s.cachedInstancesOrDiscover(cfg)
-	rep := s.store.QueryTelemetryFiltered(instList, preset, mode, instFilter, wsFilter, s.effectiveMonthlySubUSD(cfg))
+	rep := s.store.QueryTelemetryBySource(instList, preset, mode, instFilter, wsFilter, sourceFilter, s.effectiveMonthlySubUSD(cfg))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"report":  rep,
 		"pricing": cfg.Pricing,
@@ -45,26 +55,15 @@ func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleTelemetryCSV(w http.ResponseWriter, r *http.Request) {
 	cfg := s.Config()
-	q := r.URL.Query()
-	preset := q.Get("preset")
-	if preset == "" {
-		preset = "last_7d"
-	}
-	mode := q.Get("mode")
-	if mode == "" {
-		mode = cfg.Pricing.Mode
-	}
-	instFilter := q.Get("instance")
-	if instFilter == "" {
-		instFilter = "all"
-	}
-	wsFilter := q.Get("workspace")
-	if wsFilter == "" {
-		wsFilter = "all"
+	preset, mode, instFilter, wsFilter := parseTelemetryFilterParams(r, "last_7d", cfg.Pricing.Mode)
+	sourceFilter, err := parseTelemetrySourceParam(r.URL.Query().Get("source"))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 
 	instList := s.cachedInstancesOrDiscover(cfg)
-	rep := s.store.QueryTelemetryFiltered(instList, preset, mode, instFilter, wsFilter, s.effectiveMonthlySubUSD(cfg))
+	rep := s.store.QueryTelemetryBySource(instList, preset, mode, instFilter, wsFilter, sourceFilter, s.effectiveMonthlySubUSD(cfg))
 	csvBytes := s.store.ExportCSV(rep)
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="agymate-telemetry-%s.csv"`, sanitizeFilenameToken(preset)))
@@ -80,21 +79,30 @@ func (s *Server) handleTelemetrySaveCSV(w http.ResponseWriter, r *http.Request) 
 		Mode      string `json:"mode"`
 		Instance  string `json:"instance"`
 		Workspace string `json:"workspace"`
+		Source    string `json:"source"`
 	}
-	_ = decodeOptionalJSON(r, &req)
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
 
 	preset := firstNonEmpty(req.Preset, q.Get("preset"), "last_7d")
 	mode := firstNonEmpty(req.Mode, q.Get("mode"), cfg.Pricing.Mode)
 	instFilter := firstNonEmpty(req.Instance, q.Get("instance"), "all")
 	wsFilter := firstNonEmpty(req.Workspace, q.Get("workspace"), "all")
+	sourceFilter, serr := parseTelemetrySourceParam(firstNonEmpty(req.Source, q.Get("source")))
+	if serr != nil {
+		writeJSONError(w, http.StatusBadRequest, serr.Error())
+		return
+	}
 	safePreset := sanitizeFilenameToken(preset)
 
 	instList := s.cachedInstancesOrDiscover(cfg)
-	rep := s.store.QueryTelemetryFiltered(instList, preset, mode, instFilter, wsFilter, s.effectiveMonthlySubUSD(cfg))
+	rep := s.store.QueryTelemetryBySource(instList, preset, mode, instFilter, wsFilter, sourceFilter, s.effectiveMonthlySubUSD(cfg))
 	csvBytes := s.store.ExportCSV(rep)
 
 	outDir := os.TempDir()
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	if home := config.HostHomeDir(); home != "" {
 		dl := filepath.Join(home, "Downloads")
 		if mkErr := os.MkdirAll(dl, 0o755); mkErr == nil {
 			outDir = dl
@@ -102,26 +110,7 @@ func (s *Server) handleTelemetrySaveCSV(w http.ResponseWriter, r *http.Request) 
 	}
 	filename := fmt.Sprintf("agymate-telemetry-%s-%s.csv", safePreset, time.Now().Format("20060102-150405"))
 	outPath := filepath.Join(outDir, filename)
-
-	tmpFile, err := os.CreateTemp(outDir, ".agymate-csv-*")
-	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	tmpPath := tmpFile.Name()
-	if _, err := tmpFile.Write(csvBytes); err != nil {
-		_ = tmpFile.Close()
-		_ = os.Remove(tmpPath)
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := tmpFile.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if err := os.Rename(tmpPath, outPath); err != nil {
-		_ = os.Remove(tmpPath)
+	if err := config.WriteBytesAtomic(outPath, csvBytes, 0o600); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -250,7 +239,16 @@ func (s *Server) handleConversation(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if cascadeID != "" && inst.Hub != nil && inst.Hub.HTTPPort > 0 && s.rpcClient != nil {
-			if cw := s.rpcClient.FetchConversationContext(r.Context(), inst.ID, inst.Hub, rpc.TrajectoryInfo{CascadeID: cascadeID}); cw != nil {
+			tr := rpc.TrajectoryInfo{CascadeID: cascadeID}
+			if snap, ok := snaps[inst.ID]; ok {
+				for _, cand := range snap.Trajectories {
+					if cand.CascadeID == cascadeID {
+						tr = cand
+						break
+					}
+				}
+			}
+			if cw := s.rpcClient.FetchConversationContext(r.Context(), inst.ID, inst.Hub, tr); cw != nil {
 				rpcCtx = cw
 				break
 			}
@@ -319,7 +317,11 @@ func (s *Server) handleConversationExport(w http.ResponseWriter, r *http.Request
 		Lang:   lang,
 	})
 	if err != nil {
-		writeJSONError(w, http.StatusNotFound, err.Error())
+		status := http.StatusNotFound
+		if strings.Contains(strings.ToLower(err.Error()), "invalid cascadeid") {
+			status = http.StatusBadRequest
+		}
+		writeJSONError(w, status, err.Error())
 		return
 	}
 	if download {
@@ -390,8 +392,15 @@ func (s *Server) handleCacheClean(w http.ResponseWriter, r *http.Request) {
 		KeepCount int    `json:"keepCount"`
 		Instance  string `json:"instance"`
 	}
-	_ = decodeOptionalJSON(r, &req)
-	if req.KeepCount < 1 {
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if req.KeepCount < 0 {
+		writeJSONError(w, http.StatusBadRequest, "keepCount 不能为负数")
+		return
+	}
+	if req.KeepCount == 0 {
 		req.KeepCount = 20
 	}
 	if req.Instance == "" {

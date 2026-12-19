@@ -8,6 +8,8 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -413,17 +415,33 @@ func FitFixed(variants []GGUFVariant, quant string, inp QuantFitInput) (*QuantCh
 	return nil, fitting
 }
 
-// InspectHFRepo queries the Hugging Face tree API for GGUF files and computes fit previews
-// across Colab's standard GPU VRAM tiers (T4 16GB, L4 24GB, A100 40GB, A100/H100 80GB).
-func InspectHFRepo(ctx context.Context, repo, hfToken, apiBase string, hc *http.Client) (*HFRepoInspection, error) {
-	repo = strings.TrimSpace(repo)
+var hfRepoSegmentRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+func normalizeHFRepo(raw string) (string, error) {
+	repo := strings.TrimSpace(raw)
 	repo = strings.TrimPrefix(repo, "https://huggingface.co/")
 	repo = strings.TrimPrefix(repo, "http://huggingface.co/")
 	repo = strings.Trim(repo, "/")
-	if parts := strings.Split(repo, "/"); len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return nil, fmt.Errorf("无效的 Hugging Face 仓库格式 %q（应为 owner/repo，例如 unsloth/Qwen3-30B-A3B-GGUF）", repo)
-	} else {
-		repo = parts[0] + "/" + parts[1]
+	if strings.ContainsAny(repo, "?# \t\r\n") || strings.Contains(repo, "..") {
+		return "", fmt.Errorf("无效的 Hugging Face 仓库格式 %q（不允许包含 ../?/#/空白）", raw)
+	}
+	parts := strings.Split(repo, "/")
+	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
+		return "", fmt.Errorf("无效的 Hugging Face 仓库格式 %q（应为 owner/repo，例如 unsloth/Qwen3-30B-A3B-GGUF）", raw)
+	}
+	owner, name := parts[0], parts[1]
+	if !hfRepoSegmentRe.MatchString(owner) || !hfRepoSegmentRe.MatchString(name) {
+		return "", fmt.Errorf("无效的 Hugging Face 仓库格式 %q（仅允许字母/数字/._-）", raw)
+	}
+	return owner + "/" + name, nil
+}
+
+// InspectHFRepo queries the Hugging Face tree API for GGUF files and computes fit previews
+// across Colab's standard GPU VRAM tiers (T4 16GB, L4 24GB, A100 40GB, A100/H100 80GB).
+func InspectHFRepo(ctx context.Context, repo, hfToken, apiBase string, hc *http.Client) (*HFRepoInspection, error) {
+	repo, err := normalizeHFRepo(repo)
+	if err != nil {
+		return nil, err
 	}
 
 	if strings.TrimSpace(apiBase) == "" {
@@ -433,25 +451,40 @@ func InspectHFRepo(ctx context.Context, repo, hfToken, apiBase string, hc *http.
 		hc = &http.Client{Timeout: 15 * time.Second}
 	}
 
-	url := strings.TrimRight(apiBase, "/") + "/api/models/" + repo + "/tree/main?recursive=true"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	if tok := strings.TrimSpace(hfToken); tok != "" {
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
-
-	resp, err := hc.Do(req)
+	base := strings.TrimRight(apiBase, "/")
+	body, status, err := fetchHFJSON(ctx, hc, base+"/api/models/"+repo+"/tree/main?recursive=true", hfToken)
 	if err != nil {
 		return nil, fmt.Errorf("请求 Hugging Face 失败：%w", err)
 	}
-	defer resp.Body.Close()
-
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("Hugging Face 返回 HTTP %d（若为受限仓库请提供 HF_TOKEN）", resp.StatusCode)
+	if status == http.StatusNotFound {
+		// Fallback to master or repo metadata's sha/defaultBranch.
+		body, status, err = fetchHFJSON(ctx, hc, base+"/api/models/"+repo+"/tree/master?recursive=true", hfToken)
+		if err != nil {
+			return nil, fmt.Errorf("请求 Hugging Face 失败：%w", err)
+		}
+		if status == http.StatusNotFound {
+			if metaBody, mStatus, mErr := fetchHFJSON(ctx, hc, base+"/api/models/"+repo, hfToken); mErr == nil && mStatus == http.StatusOK {
+				var meta struct {
+					DefaultBranch string `json:"defaultBranch"`
+					SHA           string `json:"sha"`
+				}
+				if json.Unmarshal(metaBody, &meta) == nil {
+					ref := strings.TrimSpace(meta.DefaultBranch)
+					if ref == "" {
+						ref = strings.TrimSpace(meta.SHA)
+					}
+					if ref != "" && ref != "main" && ref != "master" {
+						body, status, err = fetchHFJSON(ctx, hc, base+"/api/models/"+repo+"/tree/"+url.PathEscape(ref)+"?recursive=true", hfToken)
+						if err != nil {
+							return nil, fmt.Errorf("请求 Hugging Face 失败：%w", err)
+						}
+					}
+				}
+			}
+		}
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("Hugging Face 返回 HTTP %d（若为受限仓库请提供 HF_TOKEN）", status)
 	}
 
 	var rawEntries []struct {
@@ -546,6 +579,27 @@ func ParseSemverAtLeast(raw string, wantMaj, wantMin, wantPatch int) (string, bo
 		return ver, patch >= wantPatch
 	}
 	return strings.TrimSpace(raw), false
+}
+
+func fetchHFJSON(ctx context.Context, hc *http.Client, targetURL, hfToken string) ([]byte, int, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if tok := strings.TrimSpace(hfToken); tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer resp.Body.Close()
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if rerr != nil {
+		return nil, resp.StatusCode, rerr
+	}
+	return body, resp.StatusCode, nil
 }
 
 func digitsPrefix(s string) string {

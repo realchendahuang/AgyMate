@@ -233,4 +233,87 @@ func TestRedactTextPatterns(t *testing.T) {
 	if !strings.Contains(out, "home=~/code/AgyMate") {
 		t.Fatalf("expected homeDir replaced with ~, got:\n%s", out)
 	}
+
+	extra := "X-AgyMate-Token: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n" +
+		"access=ya29.a0AfH6SMC_abcdefghijklmnop1234567890\n" +
+		"refresh=1//0g_abcdefghijklmnopqrstuvwxyz1234567890"
+	redExtra := RedactText(extra, "")
+	for _, leak := range []string{"0123456789abcdef", "ya29.a0AfH6SMC", "1//0g_abcdef"} {
+		if strings.Contains(redExtra, leak) {
+			t.Fatalf("RedactText leaked %q in:\n%s", leak, redExtra)
+		}
+	}
+}
+
+func TestExportConversationRejectsPathTraversalAndCSVSafe(t *testing.T) {
+	store := NewStore(nil)
+	instList := []instances.Instance{{ID: "main", GeminiDirs: []string{t.TempDir()}}}
+	for _, bad := range []string{"../../etc/passwd", "../secret", "not-a-uuid"} {
+		if _, err := store.ExportConversation(context.Background(), instList, "main", bad, "std", ExportOptions{}); err == nil {
+			t.Errorf("expected ExportConversation to reject %q", bad)
+		}
+	}
+
+	csvBytes := store.ExportCSV(TelemetryReport{
+		Instance: "main",
+		ByModel: []ModelAggregate{
+			{ModelName: "=CMD|'/C calc'!A0", Calls: 1, TotalUSD: 0.5},
+		},
+		RecentCalls: []RecentCall{
+			{Title: "@SUM(1+1)", InstanceID: "main", USD: 0.1},
+		},
+	})
+	csvStr := string(csvBytes)
+	if strings.Contains(csvStr, ",=CMD") || strings.Contains(csvStr, ",@SUM") {
+		t.Fatalf("ExportCSV did not neutralize formula injection:\n%s", csvStr)
+	}
+	if !strings.Contains(csvStr, "'=CMD") || !strings.Contains(csvStr, "'@SUM") {
+		t.Fatalf("expected leading quote neutralization in ExportCSV:\n%s", csvStr)
+	}
+}
+
+func TestScanCacheDeduplicatesSharedGeminiDir(t *testing.T) {
+	gdir := filepath.Join(t.TempDir(), "shared")
+	cid := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	convDir := filepath.Join(gdir, "conversations")
+	if err := os.MkdirAll(convDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(convDir, cid+".db"), make([]byte, 4096), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewStore(nil)
+	sum := store.ScanCache([]instances.Instance{
+		{ID: "main", Account: "a@example.com", GeminiDirs: []string{gdir}},
+		{ID: "ide", Account: "a@example.com", GeminiDirs: []string{gdir}},
+	}, 1, nil)
+	if len(sum.Items) != 1 || sum.TotalBytes != 4096 {
+		t.Fatalf("expected shared GeminiDir deduplicated to 1 item / 4096 bytes, got len=%d bytes=%d", len(sum.Items), sum.TotalBytes)
+	}
+}
+
+func TestCheckStepWaitingApprovalIgnoresWaitingTextInPayload(t *testing.T) {
+	gdir := t.TempDir()
+	convDir := filepath.Join(gdir, "conversations")
+	if err := os.MkdirAll(convDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cid := "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+	dbPath := filepath.Join(convDir, cid+".db")
+	con, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := con.Exec(`CREATE TABLE steps (idx integer PRIMARY KEY, status integer, permissions blob, metadata blob, step_payload blob)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := con.Exec(`INSERT INTO steps (idx, status, permissions, metadata, step_payload) VALUES (1, 0, NULL, NULL, ?)`, []byte("just discussing waiting state in code")); err != nil {
+		t.Fatal(err)
+	}
+	con.Close()
+
+	if CheckStepWaitingApproval([]string{gdir}, cid) {
+		t.Fatal("CheckStepWaitingApproval falsely matched literal 'waiting' inside step_payload")
+	}
 }

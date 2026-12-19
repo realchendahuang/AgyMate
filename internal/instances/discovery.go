@@ -437,6 +437,32 @@ func classifyAuthState(acc AccountInfo, emptyDefault string) string {
 	return emptyDefault
 }
 
+func walkAncestors(procByPID map[int]procEntry, startPID int, includeSelf bool, match func(procEntry) bool) bool {
+	if startPID <= 0 {
+		return false
+	}
+	cur := startPID
+	seen := make(map[int]bool, 8)
+	for hop := 0; hop < 16 && cur > 0; hop++ {
+		if seen[cur] {
+			break
+		}
+		seen[cur] = true
+		ent, ok := procByPID[cur]
+		if !ok {
+			break
+		}
+		if (hop > 0 || includeSelf) && match(ent) {
+			return true
+		}
+		if ent.PPID <= 1 {
+			break
+		}
+		cur = ent.PPID
+	}
+	return false
+}
+
 func hasAncestorPID(procByPID map[int]procEntry, pid, targetPID int) bool {
 	if pid <= 0 || targetPID <= 0 {
 		return false
@@ -444,23 +470,9 @@ func hasAncestorPID(procByPID map[int]procEntry, pid, targetPID int) bool {
 	if pid == targetPID {
 		return true
 	}
-	cur := pid
-	seen := make(map[int]bool, 8)
-	for hop := 0; hop < 16 && cur > 1; hop++ {
-		if seen[cur] {
-			break
-		}
-		seen[cur] = true
-		ent, ok := procByPID[cur]
-		if !ok || ent.PPID <= 0 {
-			break
-		}
-		if ent.PPID == targetPID {
-			return true
-		}
-		cur = ent.PPID
-	}
-	return false
+	return walkAncestors(procByPID, pid, true, func(ent procEntry) bool {
+		return ent.PPID == targetPID
+	})
 }
 
 func isIDECmd(cmd string) bool {
@@ -471,26 +483,9 @@ func isIDECmd(cmd string) bool {
 }
 
 func hasIDEInAncestry(procByPID map[int]procEntry, pid int) bool {
-	cur := pid
-	seen := make(map[int]bool, 8)
-	for hop := 0; hop < 16 && cur > 1; hop++ {
-		if seen[cur] {
-			break
-		}
-		seen[cur] = true
-		ent, ok := procByPID[cur]
-		if !ok {
-			break
-		}
-		if isIDECmd(ent.Command) {
-			return true
-		}
-		if ent.PPID <= 1 {
-			break
-		}
-		cur = ent.PPID
-	}
-	return false
+	return walkAncestors(procByPID, pid, true, func(ent procEntry) bool {
+		return isIDECmd(ent.Command)
+	})
 }
 
 func assignHubsByAncestry(procs []procEntry, sharedHubs []HubInfo, mainPID, idePID int, adhoc []*Instance) (mainHub *HubInfo, ideHub *HubInfo) {
@@ -661,11 +656,22 @@ func readAliveHubCandidates(daemonDir string, procs []procEntry) []hubCandidate 
 	return list
 }
 
+func hasBinaryPrefix(cmd, prefix string) bool {
+	if prefix == "" || !strings.HasPrefix(cmd, prefix) {
+		return false
+	}
+	if len(cmd) == len(prefix) {
+		return true
+	}
+	ch := cmd[len(prefix)]
+	return ch == ' ' || ch == '\t'
+}
+
 func findMainAppPID(procs []procEntry, mainAppPath, _ string) int {
 	if runtime.GOOS == "darwin" {
 		binSuffix := filepath.Join(mainAppPath, "Contents", "MacOS", "Antigravity")
 		for _, p := range procs {
-			if strings.HasPrefix(p.Command, binSuffix) &&
+			if hasBinaryPrefix(p.Command, binSuffix) &&
 				!strings.Contains(p.Command, "Helper") &&
 				!strings.Contains(p.Command, "--user-data-dir=") {
 				return p.PID
@@ -678,7 +684,7 @@ func findMainAppPID(procs []procEntry, mainAppPath, _ string) int {
 			continue
 		}
 		lower := strings.ToLower(p.Command)
-		if (mainAppPath != "" && strings.HasPrefix(p.Command, mainAppPath)) ||
+		if (mainAppPath != "" && hasBinaryPrefix(p.Command, mainAppPath)) ||
 			strings.Contains(lower, "antigravity") {
 			if !strings.Contains(lower, "agymate") && !strings.Contains(lower, "language_server") {
 				return p.PID
@@ -702,7 +708,7 @@ func findIDEAppPID(procs []procEntry, ideAppPath, _ string) int {
 		return 0
 	}
 	for _, p := range procs {
-		if !strings.Contains(p.Command, "--type=") && strings.HasPrefix(p.Command, ideAppPath) {
+		if !strings.Contains(p.Command, "--type=") && hasBinaryPrefix(p.Command, ideAppPath) {
 			return p.PID
 		}
 	}
@@ -826,26 +832,52 @@ func addKnownDir(m map[string]bool, dir string) {
 
 func extractUserDataDir(cmd string) string {
 	const flag = "--user-data-dir="
-	idx := strings.Index(cmd, flag)
-	if idx < 0 {
-		return ""
-	}
-	rest := cmd[idx+len(flag):]
-	if len(rest) == 0 {
-		return ""
-	}
-	if rest[0] == '"' || rest[0] == '\'' {
-		quote := rest[0]
-		rest = rest[1:]
-		if end := strings.IndexByte(rest, quote); end >= 0 {
-			return rest[:end]
+	idx := 0
+	for {
+		rel := strings.Index(cmd[idx:], flag)
+		if rel < 0 {
+			return ""
 		}
-		return rest
+		pos := idx + rel
+		if pos > 0 && cmd[pos-1] != ' ' && cmd[pos-1] != '\t' && cmd[pos-1] != '"' && cmd[pos-1] != '\'' {
+			idx = pos + len(flag)
+			continue
+		}
+		rest := cmd[pos+len(flag):]
+		if len(rest) == 0 {
+			return ""
+		}
+		if rest[0] == '"' || rest[0] == '\'' {
+			quote := rest[0]
+			rest = rest[1:]
+			var b strings.Builder
+			for i := 0; i < len(rest); i++ {
+				if quote == '"' && rest[i] == '\\' && i+1 < len(rest) && (rest[i+1] == '"' || rest[i+1] == '\\') {
+					i++
+					b.WriteByte(rest[i])
+					continue
+				}
+				if rest[i] == quote {
+					return b.String()
+				}
+				b.WriteByte(rest[i])
+			}
+			return b.String()
+		}
+		var b strings.Builder
+		for i := 0; i < len(rest); i++ {
+			if rest[i] == '\\' && i+1 < len(rest) && (rest[i+1] == ' ' || rest[i+1] == '\t' || rest[i+1] == '\\') {
+				i++
+				b.WriteByte(rest[i])
+				continue
+			}
+			if rest[i] == ' ' || rest[i] == '\t' || rest[i] == '\r' || rest[i] == '\n' {
+				break
+			}
+			b.WriteByte(rest[i])
+		}
+		return b.String()
 	}
-	if end := strings.IndexAny(rest, " \t\r\n"); end >= 0 {
-		return rest[:end]
-	}
-	return rest
 }
 
 func findProfilePID(profileDir, dataDir string, procs []procEntry) int {
@@ -895,11 +927,14 @@ func hasExactArgToken(cmd, token string) bool {
 		if idx < 0 {
 			return false
 		}
-		end := start + idx + len(token)
-		if end == len(cmd) || cmd[end] == ' ' {
+		pos := start + idx
+		end := pos + len(token)
+		leadOK := pos == 0 || cmd[pos-1] == ' ' || cmd[pos-1] == '\t'
+		trailOK := end == len(cmd) || cmd[end] == ' ' || cmd[end] == '\t'
+		if leadOK && trailOK {
 			return true
 		}
-		start += idx + 1
+		start = pos + 1
 	}
 }
 

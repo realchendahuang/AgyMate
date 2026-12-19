@@ -118,7 +118,7 @@ func SyncProfiles(cfg config.Config, opts SyncOptions) SyncReport {
 			res.NeedsRestart = hrep.NeedsRestart
 			if hrep.VersionChanged || len(hrep.CachesPurged) > 0 || hrep.PolicyUpgraded ||
 				len(hrep.SymlinksRepaired) > 0 || len(hrep.SymlinksMigrated) > 0 ||
-				len(hrep.ShellBridgeUpdated) > 0 || hrep.UpdaterSuppressed {
+				len(hrep.ShellBridgeUpdated) > 0 || len(hrep.GeminiSynced) > 0 || hrep.UpdaterSuppressed {
 				res.Status = "synced"
 				report.Synced++
 			} else {

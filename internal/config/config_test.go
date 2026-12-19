@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -563,5 +564,168 @@ func TestNoteHostAppVersionDetectsBumpAndPreservesResumeSnapshot(t *testing.T) {
 	vu3, _ := reloaded.VersionUpdate()
 	if vu3.AckedAt == 0 || len(vu3.ResumeCandidates) != 0 {
 		t.Fatalf("expected acknowledged update with cleared candidates, got %+v", vu3)
+	}
+}
+
+func TestConfigUpdateDeepMergeAndBounds(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Pricing.Mode = "promo"
+	cfg.Pricing.USDToCNY = 7.35
+	cfg.Pricing.UltraMonthlyUSD = 200
+	cfg.Colab.Enabled = true
+	cfg.Colab.CLIPath = "/custom/colab-safe"
+	cfg.Colab.PollIntervalSec = 45
+	cfg.CDP.HUDPosition = "bottom-left"
+	cfg.CDP.HUDInstances = []string{"main", "p1"}
+
+	var upd ConfigUpdate
+	if err := json.Unmarshal([]byte(`{
+		"pricing": {"currency": "CNY"},
+		"colab": {"enabled": false},
+		"cdp": {"zhInject": true, "hudInstances": null}
+	}`), &upd); err != nil {
+		t.Fatalf("unmarshal partial ConfigUpdate: %v", err)
+	}
+	cfg.ApplyUpdate(upd)
+
+	if cfg.Pricing.Currency != "CNY" || cfg.Pricing.Mode != "promo" || cfg.Pricing.USDToCNY != 7.35 || cfg.Pricing.UltraMonthlyUSD != 200 {
+		t.Fatalf("pricing partial update clobbered siblings: %+v", cfg.Pricing)
+	}
+	if cfg.Colab.Enabled || cfg.Colab.CLIPath != "/custom/colab-safe" || cfg.Colab.PollIntervalSec != 45 {
+		t.Fatalf("colab partial disable failed or clobbered siblings: %+v", cfg.Colab)
+	}
+	if !cfg.CDP.ZhInject || cfg.CDP.HUDPosition != "bottom-left" || len(cfg.CDP.HUDInstances) != 2 {
+		t.Fatalf("cdp partial update clobbered siblings or null: %+v", cfg.CDP)
+	}
+
+	// Verify PollIntervalSec unified clamp [5, 120].
+	cfg.PollIntervalSec = 2
+	applyDefaults(&cfg)
+	if cfg.PollIntervalSec != 15 {
+		t.Fatalf("expected PollIntervalSec < 5 defaulted to 15, got %d", cfg.PollIntervalSec)
+	}
+	cfg.PollIntervalSec = 500
+	applyDefaults(&cfg)
+	if cfg.PollIntervalSec != 120 {
+		t.Fatalf("expected PollIntervalSec > 120 clamped to 120, got %d", cfg.PollIntervalSec)
+	}
+}
+
+func TestLoadStatePreservesCorruptBackupAndHubTokenTightensPerms(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+	if err := os.WriteFile(statePath, []byte("{not valid json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := LoadState(statePath)
+	if st == nil || st.QuotaHistory == nil {
+		t.Fatal("expected initialized state after corrupt load")
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundBackup := false
+	for _, ent := range ents {
+		if strings.HasPrefix(ent.Name(), "state.json.corrupt.") {
+			foundBackup = true
+		}
+	}
+	if !foundBackup {
+		t.Fatalf("expected corrupt backup file created in %s, entries=%v", dir, ents)
+	}
+
+	// EvaluateQuotaRefill with resetTS==0 must not churn dirty on repeated low polls.
+	now := time.Unix(1_700_000_000, 0)
+	st.EvaluateQuotaRefill("k:5h", 10, 20, 0, now)
+	if err := st.SaveIfDirty(); err != nil {
+		t.Fatal(err)
+	}
+	st.EvaluateQuotaRefill("k:5h", 10, 20, 0, now.Add(30*time.Second))
+	if st.IsDirty() {
+		t.Fatal("expected repeated low poll with resetTS==0 not to re-dirty state")
+	}
+
+	if runtime.GOOS != "windows" {
+		tokPath := filepath.Join(dir, "hub.token")
+		t.Setenv("AGYMATE_HUB_TOKEN", tokPath)
+		if err := os.WriteFile(tokPath, []byte("abcdef123456\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadOrCreateHubToken(); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(tokPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("expected hub.token tightened to 0600, got %o", info.Mode().Perm())
+		}
+	}
+}
+
+func TestWorkspaceBindingsMergeAndResolve(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	realRoot := filepath.Join(home, "code", "app")
+	subDir := filepath.Join(realRoot, "services", "api")
+	siblingDir := filepath.Join(home, "code", "app2")
+	for _, dir := range []string{subDir, siblingDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkRoot := filepath.Join(home, "app-link")
+	if err := os.Symlink(realRoot, linkRoot); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := DefaultConfig()
+	if err := cfg.ApplyJSONUpdate([]byte(`{"workspaceBindings":{"~/code":"main","~/code/app":"p2","~/code/app/services":"p3"}}`)); err != nil {
+		t.Fatalf("initial workspaceBindings update failed: %v", err)
+	}
+	if len(cfg.WorkspaceBindings) != 3 {
+		t.Fatalf("expected 3 bindings, got %+v", cfg.WorkspaceBindings)
+	}
+
+	// Empty object must preserve all existing bindings.
+	if err := cfg.ApplyJSONUpdate([]byte(`{"workspaceBindings":{}}`)); err != nil {
+		t.Fatalf("empty workspaceBindings update failed: %v", err)
+	}
+	if len(cfg.WorkspaceBindings) != 3 {
+		t.Fatalf("empty object should not delete bindings, got %+v", cfg.WorkspaceBindings)
+	}
+
+	// Exact, nested, symlink, non-existent child, and sibling boundary checks.
+	if inst, pfx, ok := cfg.ResolveWorkspaceBinding(realRoot); !ok || inst != "p2" || pfx != "~/code/app" {
+		t.Fatalf("exact match failed: inst=%q pfx=%q ok=%v", inst, pfx, ok)
+	}
+	if inst, pfx, ok := cfg.ResolveWorkspaceBinding(filepath.Join(subDir, "nonexistent-child")); !ok || inst != "p3" || pfx != "~/code/app/services" {
+		t.Fatalf("longest nested match failed: inst=%q pfx=%q ok=%v", inst, pfx, ok)
+	}
+	if inst, pfx, ok := cfg.ResolveWorkspaceBinding(filepath.Join(linkRoot, "pkg")); !ok || inst != "p2" || pfx != "~/code/app" {
+		t.Fatalf("symlink match failed: inst=%q pfx=%q ok=%v", inst, pfx, ok)
+	}
+	if inst, pfx, ok := cfg.ResolveWorkspaceBinding(siblingDir); !ok || inst != "main" || pfx != "~/code" {
+		t.Fatalf("sibling /code/app2 must not match /code/app (want main via ~/code): inst=%q pfx=%q ok=%v", inst, pfx, ok)
+	}
+	if _, _, ok := cfg.ResolveWorkspaceBinding(filepath.Join(home, "other")); ok {
+		t.Fatalf("expected unrelated path not to match")
+	}
+
+	// Partial delete via null and empty string keeps untouched keys.
+	if err := cfg.ApplyJSONUpdate([]byte(`{"workspaceBindings":{"~/code/app":null,"~/code/app/services":""}}`)); err != nil {
+		t.Fatalf("delete workspaceBindings update failed: %v", err)
+	}
+	if len(cfg.WorkspaceBindings) != 1 || cfg.WorkspaceBindings["~/code"] != "main" {
+		t.Fatalf("expected only ~/code -> main remaining, got %+v", cfg.WorkspaceBindings)
+	}
+
+	// Non-JSON ApplyUpdate handles add/delete and cleans empty map to nil.
+	cfg.ApplyUpdate(ConfigUpdate{WorkspaceBindings: map[string]string{"~/code": ""}})
+	if cfg.WorkspaceBindings != nil {
+		t.Fatalf("expected empty WorkspaceBindings normalized to nil, got %+v", cfg.WorkspaceBindings)
 	}
 }

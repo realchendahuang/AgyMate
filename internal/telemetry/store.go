@@ -84,20 +84,22 @@ type inflightCollect struct {
 // Snapshot pointers without copying cached slices or maps.
 type Store struct {
 	// snapMu protects only atomic pointer swaps (nanosecond critical sections; never I/O).
-	snapMu       sync.RWMutex
-	latestSnap   *Snapshot
-	latestSumKey string
-	latestSumGen uint64
-	latestSumMap map[string]summaryMeta
+	snapMu          sync.RWMutex
+	latestSnap      *Snapshot
+	latestSumKey    string
+	latestSumGen    uint64
+	latestSumMap    map[string]summaryMeta
+	geminiCLITmpDir string
 
 	// sumCollectMu serializes conversation_summaries.db refreshes independently of dbCache.
 	sumCollectMu sync.Mutex
 	summarySigs  map[string]fileSig
 	summaryByDB  map[string][]summaryMeta
 
-	// collectMu serializes conversations/*.db incremental cache updates (outside snapMu).
-	collectMu sync.Mutex
-	dbCache   map[string]cachedDB
+	// collectMu serializes conversations/*.db and Gemini CLI session cache updates (outside snapMu).
+	collectMu      sync.Mutex
+	dbCache        map[string]cachedDB
+	geminiCLICache map[string]cachedGeminiFile
 
 	// sfMu coalesces concurrent Snapshot/collect requests for the same instance set.
 	sfMu       sync.Mutex
@@ -116,12 +118,13 @@ type Store struct {
 // NewStore constructs a read-only SQLite telemetry store.
 func NewStore(labelFn func(string) string) *Store {
 	return &Store{
-		dbCache:     make(map[string]cachedDB),
-		summarySigs: make(map[string]fileSig),
-		summaryByDB: make(map[string][]summaryMeta),
-		sfInflight:  make(map[string]*inflightCollect),
-		detailCache: make(map[string]cachedDetail),
-		labelFn:     labelFn,
+		dbCache:        make(map[string]cachedDB),
+		geminiCLICache: make(map[string]cachedGeminiFile),
+		summarySigs:    make(map[string]fileSig),
+		summaryByDB:    make(map[string][]summaryMeta),
+		sfInflight:     make(map[string]*inflightCollect),
+		detailCache:    make(map[string]cachedDetail),
+		labelFn:        labelFn,
 	}
 }
 
@@ -296,14 +299,14 @@ func cleanWorkspaceURI(raw string) string {
 	return raw
 }
 
-func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent) {
+func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent, bool) {
 	base := filepath.Base(dbPath)
 	cid := strings.TrimSuffix(base, ".db")
 	enumOverrides, _ := loadActivePricingOverrides()
 
 	con, err := openReadOnlySQLite(dbPath)
 	if err != nil {
-		return nil, nil
+		return nil, nil, false
 	}
 	defer con.Close()
 
@@ -316,9 +319,12 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 	stepMap := make(map[string]stepEntry)
 	stepIdxTS := make(map[int]int64)
 	var imgEvents []ImageEvent
+	ok := true
 
 	rows, err := con.Query(`SELECT idx, step_type, metadata FROM steps WHERE metadata IS NOT NULL`)
-	if err == nil {
+	if err != nil {
+		ok = false
+	} else {
 		for rows.Next() {
 			var idx, stype int
 			var meta []byte
@@ -350,6 +356,9 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 				stepMap[botID] = stepEntry{ts: ts, sidx: idx, stype: stype, u9: u9}
 			}
 		}
+		if rows.Err() != nil {
+			ok = false
+		}
 		rows.Close()
 	}
 
@@ -357,7 +366,9 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 	seenBots := make(map[string]bool)
 
 	grows, err := con.Query(`SELECT idx, data FROM gen_metadata`)
-	if err == nil {
+	if err != nil {
+		ok = false
+	} else {
 		for grows.Next() {
 			var gidx int
 			var blob []byte
@@ -425,6 +436,7 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 			streamMs := parseProtoDurationMs(m1.firstBytes(12))
 
 			records = append(records, CallRecord{
+				Source:      antigravitySource,
 				GenIndex:    gidx,
 				Timestamp:   ts,
 				InstanceID:  instID,
@@ -440,6 +452,9 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 				TTFTMs:      ttftMs,
 				StreamMs:    streamMs,
 			})
+		}
+		if grows.Err() != nil {
+			ok = false
 		}
 		grows.Close()
 	}
@@ -458,6 +473,7 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 			continue
 		}
 		records = append(records, CallRecord{
+			Source:      antigravitySource,
 			Timestamp:   se.ts,
 			InstanceID:  instID,
 			CascadeID:   cid,
@@ -471,7 +487,7 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 		})
 	}
 
-	return records, imgEvents
+	return records, imgEvents, ok
 }
 
 // LatestSnapshot returns the most recently published immutable snapshot without
@@ -491,7 +507,8 @@ func (s *Store) Snapshot(instList []instances.Instance) *Snapshot {
 }
 
 func (s *Store) collectSnapshot(instList []instances.Instance) (*Snapshot, float64) {
-	instKey := buildInstListKey(instList)
+	geminiTmpDir := s.effectiveGeminiCLITmpDir()
+	instKey := buildInstListKey(instList) + "\x1d" + geminiTmpDir
 
 	s.sfMu.Lock()
 	if in, ok := s.sfInflight[instKey]; ok {
@@ -504,19 +521,34 @@ func (s *Store) collectSnapshot(instList []instances.Instance) (*Snapshot, float
 	s.sfMu.Unlock()
 
 	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "[agymate] error: telemetry collect panicked: %v\n", r)
+			if call.snap == nil {
+				s.snapMu.RLock()
+				fallback := s.latestSnap
+				s.snapMu.RUnlock()
+				if fallback == nil {
+					fallback = &Snapshot{}
+				}
+				call.snap = fallback
+			}
+		}
 		s.sfMu.Lock()
 		delete(s.sfInflight, instKey)
 		s.sfMu.Unlock()
 		close(call.done)
 	}()
 
-	snap, elapsedMs := s.collectLocked(instList, instKey)
+	snap, elapsedMs := s.collectLocked(instList, instKey, geminiTmpDir)
+	if snap == nil {
+		snap = &Snapshot{}
+	}
 	call.snap = snap
 	call.scanMs = elapsedMs
 	return snap, elapsedMs
 }
 
-func (s *Store) collectLocked(instList []instances.Instance, instKey string) (*Snapshot, float64) {
+func (s *Store) collectLocked(instList []instances.Instance, instKey, geminiTmpDir string) (*Snapshot, float64) {
 	t0 := time.Now()
 	sumMeta, sumGen := s.getSummaries(instList)
 
@@ -567,12 +599,14 @@ func (s *Store) collectLocked(instList []instances.Instance, instKey string) (*S
 		dirty = append(dirty, tgt)
 	}
 
+	geminiRecs, geminiChanged := s.collectGeminiCLIRecords(geminiTmpDir)
+
 	s.snapMu.RLock()
 	prev := s.latestSnap
 	s.snapMu.RUnlock()
 
 	// Fast unchanged path: zero slice/map allocations or deep copies!
-	if prev != nil && prev.instKey == instKey && prev.sumGen == sumGen && !staleRemoved && len(dirty) == 0 {
+	if prev != nil && prev.instKey == instKey && prev.sumGen == sumGen && !staleRemoved && len(dirty) == 0 && !geminiChanged {
 		elapsedMs := float64(time.Since(t0).Microseconds()) / 1000.0
 		return prev, elapsedMs
 	}
@@ -580,17 +614,24 @@ func (s *Store) collectLocked(instList []instances.Instance, instKey string) (*S
 	if len(dirty) > 0 {
 		parseFn := s.parseSingleDB
 		if s.parseDBHook != nil {
-			parseFn = s.parseDBHook
+			hook := s.parseDBHook
+			parseFn = func(instID, dbPath string) ([]CallRecord, []ImageEvent, bool) {
+				r, im := hook(instID, dbPath)
+				return r, im, true
+			}
 		}
 		if len(dirty) == 1 {
-			recs, imgs := parseFn(dirty[0].instID, dirty[0].path)
-			s.dbCache[dirty[0].path] = cachedDB{sig: dirty[0].sig, records: recs, images: imgs}
+			recs, imgs, ok := parseFn(dirty[0].instID, dirty[0].path)
+			if ok {
+				s.dbCache[dirty[0].path] = cachedDB{sig: dirty[0].sig, records: recs, images: imgs}
+			}
 		} else {
 			type parsedEntry struct {
 				path string
 				sig  fileSig
 				recs []CallRecord
 				imgs []ImageEvent
+				ok   bool
 			}
 			results := make([]parsedEntry, len(dirty))
 			workers := len(dirty)
@@ -609,19 +650,21 @@ func (s *Store) collectLocked(instList []instances.Instance, instKey string) (*S
 					defer wg.Done()
 					for idx := range jobs {
 						d := dirty[idx]
-						recs, imgs := parseFn(d.instID, d.path)
-						results[idx] = parsedEntry{path: d.path, sig: d.sig, recs: recs, imgs: imgs}
+						recs, imgs, ok := parseFn(d.instID, d.path)
+						results[idx] = parsedEntry{path: d.path, sig: d.sig, recs: recs, imgs: imgs, ok: ok}
 					}
 				}()
 			}
 			wg.Wait()
 			for _, res := range results {
-				s.dbCache[res.path] = cachedDB{sig: res.sig, records: res.recs, images: res.imgs}
+				if res.ok {
+					s.dbCache[res.path] = cachedDB{sig: res.sig, records: res.recs, images: res.imgs}
+				}
 			}
 		}
 	}
 
-	totalRecs := 0
+	totalRecs := len(geminiRecs)
 	totalImgs := 0
 	for _, tgt := range targets {
 		if c, ok := s.dbCache[tgt.path]; ok {
@@ -636,6 +679,9 @@ func (s *Store) collectLocked(instList []instances.Instance, instKey string) (*S
 			allRecords = append(allRecords, c.records...)
 			allImages = append(allImages, c.images...)
 		}
+	}
+	if len(geminiRecs) > 0 {
+		allRecords = append(allRecords, geminiRecs...)
 	}
 
 	nextSnap := &Snapshot{
@@ -661,22 +707,24 @@ func (s *Store) collect(instList []instances.Instance) ([]CallRecord, []ImageEve
 
 // TelemetryReport is the JSON/CLI payload returned by QueryTelemetry.
 type TelemetryReport struct {
-	Preset      string               `json:"preset"`
-	PresetLabel string               `json:"presetLabel"`
-	Mode        string               `json:"mode"`
-	Instance    string               `json:"instance"`
-	Workspace   string               `json:"workspace,omitempty"`
-	Granularity string               `json:"granularity"`
-	ScanMs      float64              `json:"scanMs"`
-	Summary     TelemetrySummary     `json:"summary"`
-	BurnRate15m BurnRate             `json:"burnRate15m"`
-	ByModel     []ModelAggregate     `json:"byModel"`
-	ByInstance  []InstAggregate      `json:"byInstance"`
-	ByAccount   []AccountAggregate   `json:"byAccount"`
-	ByWorkspace []WorkspaceAggregate `json:"byWorkspace"`
-	Trend       []TrendBucket        `json:"trend"`
-	RecentCalls []RecentCall         `json:"recentCalls"`
-	MonthROI    MonthlyROI           `json:"monthRoi"`
+	Preset           string               `json:"preset"`
+	PresetLabel      string               `json:"presetLabel"`
+	Mode             string               `json:"mode"`
+	Instance         string               `json:"instance"`
+	Workspace        string               `json:"workspace,omitempty"`
+	Source           string               `json:"source,omitempty"`
+	AvailableSources []string             `json:"availableSources,omitempty"`
+	Granularity      string               `json:"granularity"`
+	ScanMs           float64              `json:"scanMs"`
+	Summary          TelemetrySummary     `json:"summary"`
+	BurnRate15m      BurnRate             `json:"burnRate15m"`
+	ByModel          []ModelAggregate     `json:"byModel"`
+	ByInstance       []InstAggregate      `json:"byInstance"`
+	ByAccount        []AccountAggregate   `json:"byAccount"`
+	ByWorkspace      []WorkspaceAggregate `json:"byWorkspace"`
+	Trend            []TrendBucket        `json:"trend"`
+	RecentCalls      []RecentCall         `json:"recentCalls"`
+	MonthROI         MonthlyROI           `json:"monthRoi"`
 }
 
 // TelemetrySummary totals for the selected time window.
@@ -781,6 +829,7 @@ type TrendBucket struct {
 
 // RecentCall describes one recent LLM call for the live feed table.
 type RecentCall struct {
+	Source        string  `json:"source,omitempty"`
 	Timestamp     int64   `json:"timestamp"`
 	TimeStr       string  `json:"timeStr"`
 	InstanceID    string  `json:"instanceId"`
@@ -951,6 +1000,12 @@ func (s *Store) QueryTelemetry(instList []instances.Instance, preset, mode, inst
 // QueryTelemetryFiltered computes aggregated token telemetry, per-workspace rollup, and cache health
 // with optional account/instance and project workspace filtering.
 func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mode, instanceFilter, workspaceFilter string, ultraSubUSD float64) TelemetryReport {
+	return s.QueryTelemetryBySource(instList, preset, mode, instanceFilter, workspaceFilter, "", ultraSubUSD)
+}
+
+// QueryTelemetryBySource computes aggregated token telemetry filtered by source
+// ("", "all", "antigravity", or "gemini-cli") in addition to account/instance and workspace filters.
+func (s *Store) QueryTelemetryBySource(instList []instances.Instance, preset, mode, instanceFilter, workspaceFilter, sourceFilter string, ultraSubUSD float64) TelemetryReport {
 	if preset == "" {
 		preset = "today"
 	}
@@ -961,12 +1016,35 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 	if workspaceFilter == "" {
 		workspaceFilter = "all"
 	}
+	normSource := NormalizeSource(sourceFilter)
 	if ultraSubUSD < 0 {
 		ultraSubUSD = 0
 	}
 
 	snap, scanMs := s.collectSnapshot(instList)
 	records, imgs, metas := snap.records, snap.images, snap.summaryMeta
+
+	var hasAgy, hasGemini bool
+	if len(imgs) > 0 {
+		hasAgy = true
+	}
+	for _, r := range records {
+		if recordSource(r.Source) == geminiCLISource {
+			hasGemini = true
+		} else {
+			hasAgy = true
+		}
+		if hasAgy && hasGemini {
+			break
+		}
+	}
+	var availableSources []string
+	if hasAgy {
+		availableSources = append(availableSources, antigravitySource)
+	}
+	if hasGemini {
+		availableSources = append(availableSources, geminiCLISource)
+	}
 	pr := newPricingResolver()
 	now := time.Now()
 	nowUnix := now.Unix()
@@ -1013,6 +1091,9 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 	var totalWorkspaceUSD float64
 
 	for _, r := range records {
+		if !matchesSource(r.Source, normSource) {
+			continue
+		}
 		acct := acctByInst[r.InstanceID]
 		inMonth := r.Timestamp >= monthStart && r.Timestamp <= nowUnix
 		instMatch := matchesFilter(r.InstanceID, acct, instanceFilter)
@@ -1234,6 +1315,9 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 	}
 
 	for _, img := range imgs {
+		if !matchesSource(antigravitySource, normSource) {
+			break
+		}
 		if !matchesFilter(img.InstanceID, acctByInst[img.InstanceID], instanceFilter) {
 			continue
 		}
@@ -1250,6 +1334,7 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 			summary.ImageCalls++
 			summary.ImageUSD += imageGenUnitCost
 			summary.TotalUSD += imageGenUnitCost
+			summary.CostBreakdown.TotalUSD += imageGenUnitCost
 		}
 	}
 
@@ -1350,9 +1435,14 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 			}
 		}
 		sm := computeSpeedMetrics(r.Input, r.CacheRead, r.Output, r.ResponseOut, r.TTFTMs, r.StreamMs)
+		timeStr := ""
+		if r.Timestamp > 0 {
+			timeStr = time.Unix(r.Timestamp, 0).Format("01-02 15:04:05")
+		}
 		recent = append(recent, RecentCall{
+			Source:        recordSource(r.Source),
 			Timestamp:     r.Timestamp,
-			TimeStr:       time.Unix(r.Timestamp, 0).Format("01-02 15:04:05"),
+			TimeStr:       timeStr,
 			InstanceID:    r.InstanceID,
 			Account:       cand.acct,
 			CascadeID:     r.CascadeID,
@@ -1378,16 +1468,22 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 	if workspaceFilter != "all" {
 		wsOut = workspaceFilter
 	}
+	srcOut := "all"
+	if normSource != "" {
+		srcOut = normSource
+	}
 
 	return TelemetryReport{
-		Preset:      preset,
-		PresetLabel: presetLabel,
-		Mode:        mode,
-		Instance:    instanceFilter,
-		Workspace:   wsOut,
-		Granularity: gran,
-		ScanMs:      scanMs,
-		Summary:     summary,
+		Preset:           preset,
+		PresetLabel:      presetLabel,
+		Mode:             mode,
+		Instance:         instanceFilter,
+		Workspace:        wsOut,
+		Source:           srcOut,
+		AvailableSources: availableSources,
+		Granularity:      gran,
+		ScanMs:           scanMs,
+		Summary:          summary,
 		BurnRate15m: BurnRate{
 			TokensPerMin: float64(tokens15m) / 15.0,
 			USDPerHour:   usd15m * 4.0,
@@ -1414,6 +1510,18 @@ func (s *Store) QueryTelemetryFiltered(instList []instances.Instance, preset, mo
 	}
 }
 
+func csvSafeCell(s string) string {
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	default:
+		return s
+	}
+}
+
 // ExportCSV renders the telemetry project/model breakdown & recent calls as a UTF-8 BOM CSV.
 func (s *Store) ExportCSV(rep TelemetryReport) []byte {
 	var buf bytes.Buffer
@@ -1423,8 +1531,8 @@ func (s *Store) ExportCSV(rep TelemetryReport) []byte {
 	for _, ws := range rep.ByWorkspace {
 		_ = w.Write([]string{
 			"Workspace",
-			ws.Name,
-			rep.Instance,
+			csvSafeCell(ws.Name),
+			csvSafeCell(rep.Instance),
 			strconv.Itoa(ws.Calls),
 			strconv.FormatInt(ws.Input, 10),
 			strconv.FormatInt(ws.Cache, 10),
@@ -1435,8 +1543,8 @@ func (s *Store) ExportCSV(rep TelemetryReport) []byte {
 	for _, m := range rep.ByModel {
 		_ = w.Write([]string{
 			"Model",
-			m.ModelName,
-			rep.Instance,
+			csvSafeCell(m.ModelName),
+			csvSafeCell(rep.Instance),
 			strconv.Itoa(m.Calls),
 			strconv.FormatInt(m.Input, 10),
 			strconv.FormatInt(m.Cache, 10),
@@ -1447,8 +1555,8 @@ func (s *Store) ExportCSV(rep TelemetryReport) []byte {
 	for _, rc := range rep.RecentCalls {
 		_ = w.Write([]string{
 			"Call",
-			rc.TimeStr + " " + rc.Title,
-			rc.InstanceID,
+			csvSafeCell(strings.TrimSpace(rc.TimeStr + " " + rc.Title)),
+			csvSafeCell(rc.InstanceID),
 			"1",
 			strconv.FormatInt(rc.Input, 10),
 			strconv.FormatInt(rc.Cache, 10),
@@ -1591,11 +1699,17 @@ func (s *Store) SearchConversationsFiltered(ctx context.Context, instList []inst
 	seen := make(map[string]bool)
 
 	for _, inst := range instList {
+		if ctx != nil && ctx.Err() != nil {
+			break
+		}
 		acct := strings.TrimSpace(inst.Account)
 		if !matchesFilter(inst.ID, acct, instFilter) {
 			continue
 		}
 		for _, gdir := range inst.GeminiDirs {
+			if ctx != nil && ctx.Err() != nil {
+				break
+			}
 			sumDB := filepath.Join(gdir, "conversation_summaries.db")
 			if _, err := os.Stat(sumDB); err != nil {
 				continue
@@ -1628,12 +1742,13 @@ func (s *Store) SearchConversationsFiltered(ctx context.Context, instList []inst
 				}
 			}
 
-			// Fallback LIKE search on title / workspace_uris
-			likePattern := "%" + query + "%"
+			// Fallback LIKE search on title / workspace_uris (matching top-level conversations only)
+			escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(query)
+			likePattern := "%" + escaped + "%"
 			lrows, err := con.QueryContext(ctx,
 				`SELECT conversation_id, COALESCE(title, ''), COALESCE(workspace_uris, ''), COALESCE(status, ''), COALESCE(step_count, 0), COALESCE(last_modified_time, '')
 				 FROM conversation_summaries
-				 WHERE title LIKE ? OR workspace_uris LIKE ?
+				 WHERE COALESCE(parent_conversation_id, '') = '' AND (title LIKE ? ESCAPE '\' OR workspace_uris LIKE ? ESCAPE '\')
 				 ORDER BY last_modified_time DESC LIMIT ?`, likePattern, likePattern, fetchLimit)
 			if err == nil {
 				for lrows.Next() {
@@ -1749,17 +1864,21 @@ func CheckStepWaitingApproval(geminiDirs []string, cascadeID string) bool {
 		if err != nil {
 			continue
 		}
-		var perms, payload []byte
-		var status int
-		err = con.QueryRow(`SELECT status, permissions, step_payload FROM steps ORDER BY idx DESC LIMIT 1`).Scan(&status, &perms, &payload)
+		var perms, meta []byte
+		err = con.QueryRow(`SELECT permissions, metadata FROM steps ORDER BY idx DESC LIMIT 1`).Scan(&perms, &meta)
 		con.Close()
 		if err == nil {
 			if len(perms) > 0 {
 				return true
 			}
-			low := strings.ToLower(string(payload))
-			if strings.Contains(low, "ask_question") || strings.Contains(low, "waiting") {
-				return true
+			if len(meta) > 0 {
+				md := parseProtoDict(meta)
+				if b4 := md.firstBytes(4); len(b4) > 0 {
+					tc := parseProtoDict(b4)
+					if strings.EqualFold(strings.TrimSpace(tc.firstString(2)), "ask_question") {
+						return true
+					}
+				}
 			}
 		}
 	}
@@ -1809,9 +1928,15 @@ func (s *Store) ScanCache(instList []instances.Instance, keepCount int, activeID
 		ByAccount:  make(map[string]int64),
 	}
 
+	seenGDirs := make(map[string]bool)
 	for _, inst := range instList {
 		acct := strings.TrimSpace(inst.Account)
 		for _, gdir := range inst.GeminiDirs {
+			cleanGDir := filepath.Clean(gdir)
+			if seenGDirs[cleanGDir] {
+				continue
+			}
+			seenGDirs[cleanGDir] = true
 			itemMap := make(map[string]*CacheItem)
 			ensureItem := func(id string) *CacheItem {
 				it := itemMap[id]
@@ -1907,6 +2032,7 @@ func (s *Store) CleanCache(instList []instances.Instance, keepCount int, instFil
 	scan := s.ScanCache(instList, keepCount, activeIDs)
 	acctByInst, _ := buildAccountLookup(instList)
 	var res CleanResult
+	var removedDBPaths []string
 	for _, it := range scan.Items {
 		if it.Protected {
 			continue
@@ -1927,23 +2053,58 @@ func (s *Store) CleanCache(instList []instances.Instance, keepCount int, instFil
 		convDir := filepath.Join(it.GeminiDir, "conversations")
 		dbPath := filepath.Join(convDir, it.UUID+".db")
 		dbRemoved := true
-		if _, err := os.Stat(dbPath); err == nil {
+		var dbSize int64
+		if info, err := os.Stat(dbPath); err == nil {
+			dbSize = info.Size()
 			if err := os.Remove(dbPath); err != nil {
 				dbRemoved = false
+			} else {
+				freed += dbSize
+				removedDBPaths = append(removedDBPaths, dbPath)
 			}
 		}
 		if dbRemoved {
 			for _, ext := range []string{".db-wal", ".db-shm", ".pb"} {
-				_ = os.Remove(filepath.Join(convDir, it.UUID+ext))
+				p := filepath.Join(convDir, it.UUID+ext)
+				if info, err := os.Stat(p); err == nil {
+					if os.Remove(p) == nil {
+						freed += info.Size()
+					}
+				}
 			}
-			freed += it.ConvBytes
 		}
 		if freed > 0 {
 			res.DeletedCount++
 			res.FreedBytes += freed
 		}
 	}
+	if len(removedDBPaths) > 0 {
+		s.evictDeletedDBs(removedDBPaths)
+	}
 	return res
+}
+
+func (s *Store) evictDeletedDBs(dbPaths []string) {
+	s.collectMu.Lock()
+	for _, p := range dbPaths {
+		delete(s.dbCache, p)
+	}
+	s.collectMu.Unlock()
+
+	s.detailMu.Lock()
+	for k := range s.detailCache {
+		for _, p := range dbPaths {
+			if strings.HasPrefix(k, p+"\x00") {
+				delete(s.detailCache, k)
+				break
+			}
+		}
+	}
+	s.detailMu.Unlock()
+
+	s.snapMu.Lock()
+	s.latestSnap = nil
+	s.snapMu.Unlock()
 }
 
 func stripConvExt(name string) string {

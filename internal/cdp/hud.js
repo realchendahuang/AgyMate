@@ -1459,9 +1459,14 @@
     return /[\u4e00-\u9fa5]/.test(String(s || ''));
   }
 
+  function resolveHubBaseURL() {
+    const raw = String(latestData?.hubUrl || '').trim();
+    return raw ? raw.replace(/#.*$/, '').replace(/\/+$/, '') : '';
+  }
+
   function zhBadge(raw) {
     const s = String(raw || '').trim();
-    if (!s || /^main$/i.test(s)) return '主窗口';
+    if (!s || /^main$/i.test(s)) return currentLang === 'en' ? 'Main' : '主窗口';
     if (/^ide$/i.test(s)) return 'IDE';
     return s;
   }
@@ -1475,8 +1480,14 @@
   }
 
   function zhStateText(state, stateLabel) {
-    if (stateLabel && hasChinese(stateLabel)) return String(stateLabel).trim();
     const s = String(state || '').toLowerCase();
+    if (currentLang === 'en') {
+      if (s === 'waiting' || s === 'waiting_approval') return 'Waiting';
+      if (s === 'running') return 'Running';
+      if (s === 'offline') return 'Offline';
+      return 'Idle';
+    }
+    if (stateLabel && hasChinese(stateLabel)) return String(stateLabel).trim();
     if (s === 'waiting' || s === 'waiting_approval') return '待确认';
     if (s === 'running') return '运行中';
     if (s === 'offline') return '离线';
@@ -1526,14 +1537,14 @@
     const win = /5\s*-?\s*h|five\s*hour|5\s*小时/i.test(winRaw)
       ? '5h'
       : /week|7\s*-?\s*d|周/i.test(winRaw)
-        ? '周'
+        ? (currentLang === 'en' ? 'W' : '周')
         : /day|daily|24\s*-?\s*h|日/i.test(winRaw)
-          ? '日'
+          ? (currentLang === 'en' ? 'D' : '日')
           : /month|30\s*-?\s*d|月/i.test(winRaw)
-            ? '月'
+            ? (currentLang === 'en' ? 'M' : '月')
             : '';
     if (grp && win) return `${grp} ${win}`;
-    return grp || win || '配额';
+    return grp || win || (currentLang === 'en' ? 'Quota' : '配额');
   }
 
   function bucketWinRank(b) {
@@ -1566,10 +1577,12 @@
 
   function zhShortWindow(raw, winHint) {
     const combined = `${raw || ''} ${winHint || ''}`.trim();
-    if (/five\s*hour|5\s*-?\s*h(our)?s?|5\s*小时/i.test(combined)) return '5小时';
-    if (/week(ly)?|7\s*-?\s*d(ay)?s?|周配额|周限额|每周/i.test(combined)) return '周配额';
-    if (/day|daily|24\s*-?\s*h|日配额/i.test(combined)) return '日配额';
-    if (/month(ly)?|30\s*-?\s*d|月配额/i.test(combined)) return '月配额';
+    const en = currentLang === 'en';
+    if (/five\s*hour|5\s*-?\s*h(our)?s?|5\s*小时/i.test(combined)) return en ? '5h' : '5小时';
+    if (/week(ly)?|7\s*-?\s*d(ay)?s?|周配额|周限额|每周/i.test(combined)) return en ? 'Weekly' : '周配额';
+    if (/day|daily|24\s*-?\s*h|日配额/i.test(combined)) return en ? 'Daily' : '日配额';
+    if (/month(ly)?|30\s*-?\s*d|月配额/i.test(combined)) return en ? 'Monthly' : '月配额';
+    if (en) return 'Quota';
     return hasChinese(raw) ? String(raw).trim() : '配额';
   }
 
@@ -1714,7 +1727,12 @@
   let sidecarTimer = null;
 
   let latestData = null;
+  let currentLang = 'zh';
   let convCache = new Map(); // cascadeId -> { detail, context, fetchedAt }
+  let convFetchCtrl = null;
+  let convFetchSeq = 0;
+  let composerCidCache = new WeakMap(); // footerEl -> { cid, urlCid, checkedAt }
+  let lastObservedUrlCid = '';
   let activeTab = 'context';
   try {
     const savedTab = localStorage.getItem(TAB_KEY);
@@ -1822,7 +1840,7 @@
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 4v5h-5"/></svg>
               </button>
               <button type="button" class="tone-btn tone-focus h-btn" id="pop-sidecar" title="打开侧栏">侧栏</button>
-              <a class="tone-btn tone-focus h-btn primary" id="pop-console" href="http://127.0.0.1:3778" target="_blank" rel="noopener noreferrer">控制台</a>
+              <a class="tone-btn tone-focus h-btn primary" id="pop-console" href="#" target="_blank" rel="noopener noreferrer">控制台</a>
             </div>
           </div>
           <div class="tabs" role="tablist">
@@ -2007,14 +2025,13 @@
 
   // ---- Sidecar Activation Helper ----
   function openSidecarOrFallback() {
-    const hubURL = latestData?.hubUrl || 'http://127.0.0.1:3778';
+    const hubURL = resolveHubBaseURL();
     try {
       const root = document.getElementById('root') || document.querySelector('#app, body > div');
       const fk = root ? Object.keys(root).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactContainer$')) : null;
       if (fk) {
         const q = [root[fk]];
         const visited = new Set();
-        let store = null;
         let featCtx = null;
         while (q.length && visited.size < 4500) {
           const f = q.shift();
@@ -2022,9 +2039,10 @@
           visited.add(f);
           const v = f.memoizedProps?.value;
           if (v && typeof v === 'object') {
-            if (v.store?.dispatch && !store) store = v.store;
-            if (typeof v.get === 'function' && Array.isArray(v.featureNames) && v.featureNames.length > 0 && !featCtx) featCtx = v;
-            if (store && featCtx) break;
+            if (typeof v.get === 'function' && Array.isArray(v.featureNames) && v.featureNames.length > 0 && !featCtx) {
+              featCtx = v;
+              break;
+            }
           }
           if (f.child) q.push(f.child);
           if (f.sibling) q.push(f.sibling);
@@ -2051,30 +2069,46 @@
         }
       }
     } catch {}
-    window.open(hubURL + '/?mode=sidecar', '_blank', 'noopener,noreferrer');
+    if (hubURL) window.open(hubURL + '/?mode=sidecar', '_blank', 'noopener,noreferrer');
   }
 
   // ---- Async Deep Conversation Fetch (/api/conversation) ----
   function maybeFetchConversation(cascadeId, force) {
-    if (typeof fetch !== 'function' || !latestData?.hubUrl || !cascadeId || cascadeId === '__draft__') return;
+    const hubURL = resolveHubBaseURL();
+    if (typeof fetch !== 'function' || !hubURL || !cascadeId || cascadeId === '__draft__') return;
     const cached = convCache.get(cascadeId);
     if (!force && cached && Date.now() - cached.fetchedAt < 3500) return;
 
-    const query = `cascadeId=${encodeURIComponent(cascadeId)}`
-      + (latestData.instanceId ? `&instance=${encodeURIComponent(latestData.instanceId)}` : '');
+    if (convFetchCtrl) {
+      try { convFetchCtrl.abort(); } catch {}
+      convFetchCtrl = null;
+    }
+    const seq = ++convFetchSeq;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    convFetchCtrl = ctrl;
+    const timeoutId = ctrl ? setTimeout(() => {
+      try { ctrl.abort(); } catch {}
+    }, 6000) : null;
 
-    fetch(`${latestData.hubUrl}/api/conversation?${query}`, { mode: 'cors' })
+    const query = `cascadeId=${encodeURIComponent(cascadeId)}`
+      + (latestData?.instanceId ? `&instance=${encodeURIComponent(latestData.instanceId)}` : '');
+
+    fetch(`${hubURL}/api/conversation?${query}`, ctrl ? { mode: 'cors', signal: ctrl.signal } : { mode: 'cors' })
       .then((r) => (r.ok ? r.json() : null))
       .then((payload) => {
-        if (!payload || !payload.ok) return;
+        if (seq !== convFetchSeq || !payload || !payload.ok) return;
         convCache.set(cascadeId, {
           fetchedAt: Date.now(),
           context: payload.context || null,
           detail: payload.detail || null,
         });
-        if (popoverOpen) renderPopover();
+        if (popoverOpen && popoverCascadeId === cascadeId) renderPopover();
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (timeoutId) clearTimeout(timeoutId);
+        if (convFetchCtrl === ctrl) convFetchCtrl = null;
+      });
   }
 
   // ---- SVG Renderers (Claude Circular Quota Rings & Editorial Curves) ----
@@ -2289,8 +2323,8 @@
     return `
       <div class="tone-card card" data-slot="card">
         <div class="card-h">
-          <span class="c-title" title="${esc(title)}">${esc(title)}</span>
-          ${tagTxt ? `<span class="tone-badge badge-mini ${badgeCls}">${esc(tagTxt)}</span>` : ''}
+          <span class="c-title" data-no-i18n="1" title="${esc(title)}">${esc(title)}</span>
+          ${tagTxt ? `<span class="tone-badge badge-mini ${badgeCls}"${compacted ? '' : ' data-no-i18n="1"'}>${esc(tagTxt)}</span>` : ''}
         </div>
         <div class="ctx-hero">
           ${renderRingWrap(pct, tier.tone)}
@@ -2364,7 +2398,7 @@
         <details class="turn-item" data-turn="${t.turn}">
           <summary class="turn-sum">
             <span class="turn-idx">#${t.turn}</span>
-            <span class="turn-snip" title="${esc(snip)}">${esc(snip)}</span>
+            <span class="turn-snip" data-no-i18n="1" title="${esc(snip)}">${esc(snip)}</span>
             <span class="turn-delta">${esc(deltaStr)}</span>
             <span class="turn-tps">${t.tps > 0 ? t.tps.toFixed(1) + ' t/s' : '--'}</span>
             <span class="turn-delta">${fmtMs(t.ttftMs)}</span>
@@ -2377,7 +2411,7 @@
               <div class="td-kv"><span class="k">读取 / 命中</span><span class="v">${t.prefillTps > 0 ? fmtTok(t.prefillTps) + '/s' : '--'} · ${Math.round(t.cacheHitPct || 0)}%</span></div>
             </div>
             ${tools.length > 0 ? tools.slice(0, 5).map((tl) => `
-              <div class="tool-row">
+              <div class="tool-row" data-no-i18n="1">
                 <span class="mono tool-name">${esc(tl.name)}</span>
                 <span class="tool-sum">${esc(tl.summary || '')}</span>
                 <span class="tool-tok">${tl.tokens > 0 ? fmtTok(tl.tokens) : ''}</span>
@@ -2508,7 +2542,7 @@
 
     if (models.length > 0) {
       out += `
-        <details class="turn-item standalone">
+        <details class="turn-item standalone" data-detail-key="models">
           <summary class="turn-sum">
             <span class="c-kicker">模型明细</span>
             <span class="c-count">${models.length}</span>
@@ -2521,7 +2555,7 @@
               const tCls = tier.tone === 'danger' || tier.tone === 'warn' ? tier.tone : '';
               return `
                 <div class="mq-row" title="${esc(m.label)}${m.resetLeft ? ` · ${esc(zhResetLeft(m.resetLeft))}` : ''}">
-                  <span class="mq-name">${esc(m.label)}</span>
+                  <span class="mq-name" data-no-i18n="1">${esc(m.label)}</span>
                   <span class="mq-bar"><i class="${tCls}" style="width:${pct}%"></i></span>
                   <span class="mq-pct${tCls ? ' ' + tCls : ''}">${Math.round(pct)}%</span>
                   <span class="mq-reset">${esc(fmtResetShort(m.resetLeft) || '—')}</span>
@@ -2600,9 +2634,16 @@
     const acctEl = s.getElementById('pop-acct');
     acctEl.textContent = shortAcctName(data.account);
     acctEl.title = [data.account || '未登录', plan].filter(Boolean).join(' · ');
-    const baseHub = String(data.hubUrl || 'http://127.0.0.1:3778').replace(/#.*$/, '');
+    const baseHub = resolveHubBaseURL();
     const deepHash = activeTab === 'heatmap' ? '#telemetry' : (activeTab === 'context' || activeTab === 'turns') ? '#sessions' : '#overview';
-    s.getElementById('pop-console').href = baseHub + deepHash;
+    const consoleLink = s.getElementById('pop-console');
+    if (baseHub) {
+      consoleLink.href = baseHub + deepHash;
+      consoleLink.style.display = '';
+    } else {
+      consoleLink.removeAttribute?.('href');
+      consoleLink.style.display = 'none';
+    }
 
     s.querySelectorAll('.tab[data-tab]').forEach((btn) => {
       btn.classList.toggle('on', btn.getAttribute('data-tab') === activeTab);
@@ -2619,15 +2660,22 @@
     else bodyHTML = renderHeatmapTab(data);
 
     const bodyEl = s.getElementById('pop-body');
-    const key = activeTab + '|' + cid + '|' + bodyHTML;
+    const key = currentLang + '|' + activeTab + '|' + cid + '|' + bodyHTML;
     if (key !== lastPopBodyKey) {
       const openTurns = new Set();
+      const openDetails = new Set();
       bodyEl.querySelectorAll('details[data-turn][open]').forEach((d) => openTurns.add(d.getAttribute('data-turn')));
+      bodyEl.querySelectorAll('details[data-detail-key][open]').forEach((d) => openDetails.add(d.getAttribute('data-detail-key')));
       lastPopBodyKey = key;
       bodyEl.innerHTML = bodyHTML;
       if (openTurns.size > 0) {
         bodyEl.querySelectorAll('details[data-turn]').forEach((d) => {
           if (openTurns.has(d.getAttribute('data-turn'))) d.open = true;
+        });
+      }
+      if (openDetails.size > 0) {
+        bodyEl.querySelectorAll('details[data-detail-key]').forEach((d) => {
+          if (openDetails.has(d.getAttribute('data-detail-key'))) d.open = true;
         });
       }
     }
@@ -2690,7 +2738,7 @@
           <span class="bolt" aria-hidden="true">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M13 2 4 14h7l-1 8 10-12h-7l0-8z"/></svg>
           </span>
-          <span class="val" id="tb-tps">-- tok/s</span>
+          <span class="val" id="tb-tps">-- t/s</span>
         </button>
         <button type="button" class="tone-btn tone-focus unit" id="u-cost" title="今日消费">
           <span class="val" id="tb-cost">$0.00</span>
@@ -2710,7 +2758,8 @@
         el.addEventListener('click', (e) => {
           e.stopPropagation();
           if (id === 'u-console') {
-            window.open(latestData?.hubUrl || 'http://127.0.0.1:3778', '_blank', 'noopener,noreferrer');
+            const hubURL = resolveHubBaseURL();
+            if (hubURL) window.open(hubURL, '_blank', 'noopener,noreferrer');
             return;
           }
           openPopover(el, tab, 'down', getUrlCascadeId());
@@ -2787,8 +2836,8 @@
       }));
       bindUnit('u-console', '', () => ({
         title: 'AgyMate',
-        tag: latestData.hubUrl || '127.0.0.1:3778',
-        hero: '打开控制台',
+        tag: resolveHubBaseURL().replace(/^https?:\/\//, ''),
+        hero: currentLang === 'en' ? 'Open Console' : '打开控制台',
         cls: '',
         sub: '',
       }));
@@ -2885,7 +2934,15 @@
       const leftSlot = footer.querySelector(':scope > div.flex.min-w-0.flex-1') || footer.firstElementChild;
       if (!leftSlot) continue;
 
-      let cid = resolveComposerPaneCascadeId(footer);
+      const nowMs = Date.now();
+      let cachedCid = composerCidCache.get(footer);
+      let cid;
+      if (cachedCid && cachedCid.urlCid === urlCid && (cachedCid.cid || nowMs - cachedCid.checkedAt < 2000)) {
+        cid = cachedCid.cid;
+      } else {
+        cid = resolveComposerPaneCascadeId(footer);
+        composerCidCache.set(footer, { cid, urlCid, checkedAt: nowMs });
+      }
       let ctx = null;
       if (cid && cid !== '__draft__') {
         ctx = data.cascadeContexts?.[cid] || (cid === data.activeCascadeId ? {
@@ -2929,7 +2986,6 @@
         ch.setAttribute(COMPOSER_ATTR, '1');
         ch.setAttribute('translate', 'no');
         ch.classList.add('notranslate');
-        ch.innerHTML = '';
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'tone-app tone-btn tone-focus cap';
@@ -3068,7 +3124,7 @@
 
     // Generation Speed & Cost
     const tps = Number(c?.lastTps || data.lastTps || 0);
-    s.getElementById('tb-tps').textContent = tps > 0 ? `${tps.toFixed(1)} tok/s` : '-- tok/s';
+    s.getElementById('tb-tps').textContent = tps > 0 ? `${tps.toFixed(1)} t/s` : '-- t/s';
     s.getElementById('tb-cost').textContent = String(data.todayCostLabel || '$0.00');
   }
 
@@ -3152,8 +3208,12 @@
           return;
         }
         if (relayoutRAF || domRelayoutTimer) return;
+        const curUrlCid = getUrlCascadeId();
+        const urlChanged = curUrlCid !== lastObservedUrlCid;
+        if (urlChanged) lastObservedUrlCid = curUrlCid;
         const now = Date.now();
-        if (now - lastDomRelayoutAt >= 280) {
+        const throttleMs = (popoverOpen || urlChanged) ? 280 : 900;
+        if (urlChanged || now - lastDomRelayoutAt >= throttleMs) {
           lastDomRelayoutAt = now;
           scheduleRelayout();
         } else {
@@ -3162,7 +3222,7 @@
             domRelayoutTimer = null;
             lastDomRelayoutAt = Date.now();
             scheduleRelayout();
-          }, 160);
+          }, 220);
         }
       });
       ensureDomObserverAttached();
@@ -3262,41 +3322,22 @@
   function translateHudText(raw) {
     if (!raw || !/[\u4e00-\u9fff]/.test(raw)) return raw;
     const trimmed = raw.trim();
-    let out = HUD_EN_EXACT[trimmed];
-    if (!out) {
-      out = trimmed
-        .replace(/^Gemini 周$/, 'Gemini W')
-        .replace(/^Claude 周$/, 'Claude W')
-        .replace(/^Gemini 日$/, 'Gemini D')
-        .replace(/^Claude 日$/, 'Claude D')
-        .replace(/^上下文已达 (\d+%)，建议执行 \/compact.*$/, 'Context at $1 — consider /compact')
-        .replace(/膨胀 (\d+)/g, 'Spikes $1')
-        .replace(/断崖 (\d+)/g, 'Busts $1')
-        .replace(/浪费 /g, 'Waste ')
-        .replace(/^剩余 ([\d.]+%)$/, 'Free $1')
-        .replace(/^峰值 (.+)$/, 'Peak $1')
-        .replace(/^约 ([\d.]+h)$/, '~$1')
-        .replace(/5小时/g, '5h')
-        .replace(/周配额/g, 'Weekly')
-        .replace(/日配额/g, 'Daily')
-        .replace(/月配额/g, 'Monthly')
-        .replace(/台实例/g, ' VMs')
-        .replace(/空闲/g, 'Idle')
-        .replace(/运行中/g, 'Running')
-        .replace(/待确认/g, 'Waiting')
-        .replace(/离线/g, 'Offline')
-        .replace(/小时/g, 'h')
-        .replace(/分钟/g, 'm')
-        .replace(/分/g, 'm')
-        .replace(/天/g, 'd')
-        .replace(/后重置/g, ' reset')
-        .replace(/已用完/g, 'exhausted')
-        .replace(/今日 /g, 'Today ')
-        .replace(/约 /g, '~');
-    }
+    // Exact static-label dictionary lookup only — never run broad single-char regex
+    // substitutions that can corrupt user conversation titles or snippets.
+    const exact = HUD_EN_EXACT[trimmed];
+    if (!exact) return raw;
     const lead = raw.match(/^\s*/)[0];
     const trail = raw.match(/\s*$/)[0];
-    return lead + out + trail;
+    return lead + exact + trail;
+  }
+
+  function isSkippedI18nNode(el) {
+    let cur = el;
+    while (cur) {
+      if (cur.nodeType === 1 && cur.hasAttribute && cur.hasAttribute('data-no-i18n')) return true;
+      cur = cur.parentElement;
+    }
+    return false;
   }
 
   function localizeShadowTree(root, lang) {
@@ -3306,10 +3347,10 @@
     while ((n = walker.nextNode())) {
       if (n.nodeType === 3) {
         const p = n.parentElement;
-        if (p && (p.tagName === 'STYLE' || p.tagName === 'SCRIPT')) continue;
+        if (!p || p.tagName === 'STYLE' || p.tagName === 'SCRIPT' || isSkippedI18nNode(p)) continue;
         const next = translateHudText(n.nodeValue || '');
         if (next !== n.nodeValue) n.nodeValue = next;
-      } else if (n.nodeType === 1 && n.hasAttribute('title')) {
+      } else if (n.nodeType === 1 && n.hasAttribute('title') && !isSkippedI18nNode(n)) {
         const cur = n.getAttribute('title') || '';
         const next = translateHudText(cur);
         if (next !== cur) n.setAttribute('title', next);
@@ -3322,6 +3363,7 @@
     if (!data) return;
     latestData = data;
     const hudLang = resolveHudLang(data);
+    currentLang = hudLang;
     ensureGlobalListeners();
     applyThemeToAllHosts(true);
     const topHost = ensureTopbarHost(data.position);
@@ -3362,9 +3404,18 @@
       cancelAnimationFrame(themeRAF);
       themeRAF = 0;
     }
+    if (convFetchCtrl) {
+      try { convFetchCtrl.abort(); } catch {}
+      convFetchCtrl = null;
+    }
+    convCache.clear();
+    composerCidCache = new WeakMap();
     popoverOpen = false;
+    popoverAnchorEl = null;
+    tipTargetEl = null;
     latestData = null;
     lastPopBodyKey = '';
+    lastObservedUrlCid = '';
     observedTitlebarEl = null;
     observedBodyEl = null;
     try { domObserver?.disconnect(); } catch {}

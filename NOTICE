@@ -35,5 +35,6 @@ Third-Party Notices & Attributions
 5. Direct Go & JS Open-Source Dependencies
    - github.com/spf13/cobra (Apache-2.0)
    - github.com/coder/websocket (ISC)
+   - github.com/wailsapp/wails/v3 (MIT)
    - modernc.org/sqlite (BSD-3-Clause)
    - @modelcontextprotocol/ext-apps (MIT)

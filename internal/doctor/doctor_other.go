@@ -147,7 +147,17 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	}
 	extraDetail += cdpNote
 
-	fixable := installed != total || !pluginOK || !sidecarOK || !zhOK
+	fixable := installed != total || !sidecarOK
+	var hintParts []string
+	if !pluginOK {
+		hintParts = append(hintParts, "插件请运行 `agymate setup` 安装")
+	}
+	if zhNeeded && !zhOK {
+		hintParts = append(hintParts, "汉化引擎请运行 `agymate zh on --builtin` 恢复")
+	}
+	if len(hintParts) > 0 {
+		extraDetail += " · " + strings.Join(hintParts, "，")
+	}
 	cHooks := CheckResult{
 		ID:        "companion_hooks_sidecar",
 		Title:     "Hooks · 插件 MCP App · Sidecar",
@@ -157,10 +167,13 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		Fixable:   fixable,
 		FixAction: "install_integrations",
 	}
-	if fixable || len(missingCDP) > 0 {
+	if fixable || !pluginOK || !zhOK || len(missingCDP) > 0 {
 		cHooks.Status = "warn"
 	}
 	checks = append(checks, cHooks)
+
+	// Read-only Agent config integrity check (MCP / Hooks / Skills / Rules)
+	checks = append(checks, buildAgentConfigCheck(cfg, instList))
 
 	rep := Report{
 		CheckedAt: time.Now().Unix(),

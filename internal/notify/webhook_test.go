@@ -58,6 +58,7 @@ func TestSendWebhookGenericWithHMACAndFeishu(t *testing.T) {
 	defer ts.Close()
 
 	cli := NewClient()
+	cli.allowLoopback = true
 	secret := "my-webhook-secret"
 	err := cli.SendWebhook(context.Background(), ts.URL, "generic", secret, "AgyMate Test", "<b>Hello</b> <code>world</code>")
 	if err != nil {
@@ -114,10 +115,82 @@ func TestDispatchWebhookOnly(t *testing.T) {
 	cfg.Webhook.Format = "slack"
 
 	cli := NewClient()
+	cli.allowLoopback = true
 	if err := cli.Dispatch(context.Background(), cfg, "Quota", "<b>Quota Warning</b>"); err != nil {
 		t.Fatalf("Dispatch failed: %v", err)
 	}
 	if !called {
 		t.Fatal("expected webhook server to be invoked")
+	}
+}
+
+func TestDetectWebhookFormatExactDomain(t *testing.T) {
+	if got := DetectWebhookFormat("https://notdiscord.com/hook", "auto"); got != "generic" {
+		t.Fatalf("expected generic for spoofed domain notdiscord.com, got %q", got)
+	}
+	if got := DetectWebhookFormat("https://discord.com.evil.test/hook", "auto"); got != "generic" {
+		t.Fatalf("expected generic for spoofed domain discord.com.evil.test, got %q", got)
+	}
+	if got := DetectWebhookFormat("https://ptb.discord.com/api/webhooks/1/a", "auto"); got != "discord" {
+		t.Fatalf("expected discord for subdomain ptb.discord.com, got %q", got)
+	}
+}
+
+func TestSendWebhookBlocksSSRFAndRedirects(t *testing.T) {
+	cli := NewClient()
+	for _, badURL := range []string{
+		"http://127.0.0.1:3778/api/overview",
+		"http://localhost:8080/hook",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://10.0.0.1/internal",
+		"http://192.168.1.10/hook",
+		"http://[::1]:8080/hook",
+		"http://metadata.google.internal/computeMetadata/v1/",
+	} {
+		if err := cli.SendWebhook(context.Background(), badURL, "generic", "", "t", "hi"); err == nil {
+			t.Errorf("expected SSRF block for %q, got nil error", badURL)
+		}
+	}
+
+	redirTargetHit := false
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		redirTargetHit = true
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer redir.Close()
+
+	testCli := NewClient()
+	testCli.allowLoopback = true
+	if err := testCli.SendWebhook(context.Background(), redir.URL, "generic", "", "t", "hi"); err == nil {
+		t.Fatal("expected redirect response to be rejected without following")
+	}
+	if redirTargetHit {
+		t.Fatal("webhook client followed redirect blindly")
+	}
+}
+
+func TestSendWebhookDetectsProviderHTTPError(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		if r.URL.Path == "/feishu" {
+			_, _ = w.Write([]byte(`{"code":19024,"msg":"Key Words Not Found"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"errcode":310000,"errmsg":"sign not match"}`))
+	}))
+	defer ts.Close()
+
+	cli := NewClient()
+	cli.allowLoopback = true
+	if err := cli.SendWebhook(context.Background(), ts.URL+"/feishu", "feishu", "", "t", "hi"); err == nil || !strings.Contains(err.Error(), "19024") {
+		t.Fatalf("expected feishu code error, got %v", err)
+	}
+	if err := cli.SendWebhook(context.Background(), ts.URL+"/dingtalk", "dingtalk", "", "t", "hi"); err == nil || !strings.Contains(err.Error(), "310000") {
+		t.Fatalf("expected dingtalk errcode error, got %v", err)
 	}
 }

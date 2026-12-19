@@ -9,6 +9,7 @@ import (
 	"html"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -17,8 +18,24 @@ var defaultNotifyHTTPClient = &http.Client{Timeout: 6 * time.Second}
 
 // Client sends HTML messages through a dedicated Telegram Bot API endpoint.
 type Client struct {
-	httpClient *http.Client
-	baseURL    string // empty uses https://api.telegram.org
+	httpClient    *http.Client
+	baseURL       string // empty uses https://api.telegram.org
+	allowLoopback bool   // internal test seam for httptest.Server
+}
+
+func redactSecretInError(err error, secret string) error {
+	if err == nil || secret == "" {
+		return err
+	}
+	msg := err.Error()
+	msg = strings.ReplaceAll(msg, secret, "[REDACTED]")
+	if esc := url.PathEscape(secret); esc != secret {
+		msg = strings.ReplaceAll(msg, esc, "[REDACTED]")
+	}
+	if esc := url.QueryEscape(secret); esc != secret {
+		msg = strings.ReplaceAll(msg, esc, "[REDACTED]")
+	}
+	return fmt.Errorf("%s", msg)
 }
 
 func (c *Client) client() *http.Client {
@@ -57,29 +74,29 @@ func (c *Client) SendHTML(ctx context.Context, botToken, chatID, messageHTML str
 	if base == "" {
 		base = "https://api.telegram.org"
 	}
-	url := fmt.Sprintf("%s/bot%s/sendMessage", base, botToken)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(raw))
+	reqURL := fmt.Sprintf("%s/bot%s/sendMessage", base, botToken)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, reqURL, bytes.NewReader(raw))
 	if err != nil {
-		return err
+		return redactSecretInError(err, botToken)
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.client().Do(req)
 	if err != nil {
-		return err
+		return redactSecretInError(err, botToken)
 	}
 	defer resp.Body.Close()
 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("Telegram 接口返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return redactSecretInError(fmt.Errorf("Telegram 接口返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body))), botToken)
 	}
 	var parsed struct {
 		OK          bool   `json:"ok"`
 		Description string `json:"description"`
 	}
 	if json.Unmarshal(body, &parsed) == nil && !parsed.OK {
-		return fmt.Errorf("Telegram 接口错误: %s", parsed.Description)
+		return redactSecretInError(fmt.Errorf("Telegram 接口错误: %s", parsed.Description), botToken)
 	}
 	return nil
 }

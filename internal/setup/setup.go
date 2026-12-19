@@ -5,12 +5,15 @@ package setup
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -77,6 +80,89 @@ func resolveHome(override string) (string, error) {
 	return os.UserHomeDir()
 }
 
+type envIsolation struct {
+	homeIsolated    bool
+	dataEnvIsolated bool
+	reason          string
+}
+
+func (e envIsolation) any() bool {
+	return e.homeIsolated || e.dataEnvIsolated
+}
+
+func realUserHome() string {
+	u, err := user.Current()
+	if err != nil || strings.TrimSpace(u.HomeDir) == "" {
+		return ""
+	}
+	return filepath.Clean(u.HomeDir)
+}
+
+func sameResolvedPath(a, b string) bool {
+	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
+		return false
+	}
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if ca == cb {
+		return true
+	}
+	ra, ea := filepath.EvalSymlinks(ca)
+	rb, eb := filepath.EvalSymlinks(cb)
+	return ea == nil && eb == nil && ra == rb
+}
+
+func isPathWithin(cand, base string) bool {
+	if strings.TrimSpace(cand) == "" || strings.TrimSpace(base) == "" {
+		return false
+	}
+	c, b := filepath.Clean(cand), filepath.Clean(base)
+	if rc, err := filepath.EvalSymlinks(c); err == nil {
+		c = rc
+	}
+	if rb, err := filepath.EvalSymlinks(b); err == nil {
+		b = rb
+	}
+	rel, err := filepath.Rel(b, c)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func detectEnvIsolation(home, explicitHomeDir string) envIsolation {
+	var iso envIsolation
+	var reasons []string
+	realHome := realUserHome()
+	if realHome != "" {
+		if strings.TrimSpace(explicitHomeDir) != "" && !sameResolvedPath(explicitHomeDir, realHome) {
+			iso.homeIsolated = true
+			reasons = append(reasons, "指定自定义 HomeDir")
+		} else if envHome := strings.TrimSpace(os.Getenv("HOME")); envHome != "" && !sameResolvedPath(envHome, realHome) {
+			iso.homeIsolated = true
+			reasons = append(reasons, "HOME 与系统用户主目录不一致")
+		} else if strings.TrimSpace(home) != "" && !sameResolvedPath(home, realHome) {
+			iso.homeIsolated = true
+			reasons = append(reasons, "目标目录与系统用户主目录不一致")
+		}
+		cfgRoot := filepath.Join(realHome, ".config", "agymate")
+		dataRoot := filepath.Join(realHome, ".local", "share", "agymate")
+		for _, envKey := range []string{"AGYMATE_CONFIG", "AGYMATE_STATE", "AGYMATE_HUB_TOKEN"} {
+			val := strings.TrimSpace(os.Getenv(envKey))
+			if val == "" {
+				continue
+			}
+			expanded := config.ExpandPath(val)
+			if !isPathWithin(expanded, cfgRoot) && !isPathWithin(expanded, dataRoot) {
+				iso.dataEnvIsolated = true
+				reasons = append(reasons, envKey+" 指向非默认宿主路径")
+				break
+			}
+		}
+	} else if strings.TrimSpace(explicitHomeDir) != "" {
+		iso.homeIsolated = true
+		reasons = append(reasons, "指定自定义 HomeDir")
+	}
+	iso.reason = strings.Join(reasons, "，")
+	return iso
+}
+
 // ResolveCLIBin determines the canonical path of the agymate binary to register
 // in background services, hooks, and Sidecar manifests.
 func ResolveCLIBin(explicit string) string {
@@ -115,14 +201,29 @@ func Run(ctx context.Context, opts Options) Report {
 	}
 
 	// Step 1: Config initialization & smooth migration + hub.token
-	cfgStep, listenAddr := stepConfigMigrate(opts.DryRun)
+	iso := detectEnvIsolation(home, opts.HomeDir)
+	skipHostComponents := iso.dataEnvIsolated && !iso.homeIsolated
+	cfgPath, tokPath, statePath := resolveSetupDataPaths(home, opts.HomeDir)
+	cfgStep, listenAddr := stepConfigMigrate(cfgPath, tokPath, opts.DryRun)
 	rep.ListenAddr = listenAddr
 	rep.Steps = append(rep.Steps, cfgStep)
 	if cfgStep.Status == "error" {
 		rep.OK = false
+		return rep
 	}
 
-	cfg, _ := config.Load()
+	cfg, cfgErr := loadConfigFromPath(cfgPath)
+	if cfgErr != nil {
+		rep.OK = false
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "config_load",
+			Title:   "读取配置",
+			Status:  "error",
+			Summary: fmt.Sprintf("解析 %s 失败: %v", cfgPath, cfgErr),
+		})
+		return rep
+	}
+	_ = statePath
 	if strings.TrimSpace(cfg.ListenAddr) != "" {
 		rep.ListenAddr = normalizeLoopbackAddr(cfg.ListenAddr)
 	}
@@ -134,6 +235,13 @@ func Run(ctx context.Context, opts Options) Report {
 			Title:   "后台守护服务",
 			Status:  "skipped",
 			Summary: "已通过 --no-service 跳过",
+		})
+	} else if iso.any() {
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "service",
+			Title:   "后台守护服务",
+			Status:  "skipped",
+			Summary: fmt.Sprintf("检测到隔离环境（%s），跳过宿主机服务管理器注册", iso.reason),
 		})
 	} else if opts.DryRun {
 		unit := previewServiceUnitPath(home)
@@ -170,6 +278,13 @@ func Run(ctx context.Context, opts Options) Report {
 			Title:   "Antigravity 生命周期 Hooks",
 			Status:  "skipped",
 			Summary: skipReason(opts.Minimal, "--no-hooks"),
+		})
+	} else if skipHostComponents {
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "hooks",
+			Title:   "Antigravity 生命周期 Hooks",
+			Status:  "skipped",
+			Summary: fmt.Sprintf("检测到隔离环境（%s），跳过宿主机 Hooks 更新", iso.reason),
 		})
 	} else if opts.DryRun {
 		targets := hooks.InstallTargets(cfg)
@@ -218,14 +333,38 @@ func Run(ctx context.Context, opts Options) Report {
 			Summary: fmt.Sprintf("将注册 %d 个 Sidecar 清单", len(scTargets)),
 			Paths:   scTargets,
 		})
+	} else if skipHostComponents {
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "sidecar",
+			Title:   "Antigravity 原生 Sidecar",
+			Status:  "skipped",
+			Summary: fmt.Sprintf("检测到隔离环境（%s），跳过宿主机 Sidecar 注册", iso.reason),
+		})
 	} else {
-		scPaths, serr := doctor.EnsureSidecarForProfiles(cfg, binPath)
+		var scPaths []string
+		var serr error
+		if iso.homeIsolated {
+			var errs []string
+			for _, h := range collectTargetHomes(home, cfg, false) {
+				if p, pErr := doctor.EnsureSidecarIn(h, binPath); pErr != nil {
+					errs = append(errs, fmt.Sprintf("%s: %v", h, pErr))
+				} else {
+					scPaths = append(scPaths, p)
+				}
+			}
+			if len(errs) > 0 {
+				serr = fmt.Errorf("%s", strings.Join(errs, "; "))
+			}
+		} else {
+			scPaths, serr = doctor.EnsureSidecarForProfiles(cfg, binPath)
+		}
 		if serr != nil {
 			rep.Steps = append(rep.Steps, StepResult{
 				ID:      "sidecar",
 				Title:   "Antigravity 原生 Sidecar",
 				Status:  "warn",
 				Summary: serr.Error(),
+				Paths:   scPaths,
 			})
 		} else {
 			rep.Steps = append(rep.Steps, StepResult{
@@ -253,8 +392,15 @@ func Run(ctx context.Context, opts Options) Report {
 			Status:  "skipped",
 			Summary: "未提供内置插件资源",
 		})
+	} else if skipHostComponents {
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "plugin",
+			Title:   "Antigravity 原生插件 & MCP App",
+			Status:  "skipped",
+			Summary: fmt.Sprintf("检测到隔离环境（%s），跳过宿主机插件安装", iso.reason),
+		})
 	} else {
-		pStep := stepInstallAntigravityPlugin(home, cfg, binPath, opts.AntigravityPluginFS, opts.DryRun)
+		pStep := stepInstallAntigravityPlugin(ctx, home, cfg, binPath, opts.AntigravityPluginFS, opts.DryRun)
 		rep.Steps = append(rep.Steps, pStep)
 		if pStep.Status == "error" {
 			rep.OK = false
@@ -269,16 +415,25 @@ func Run(ctx context.Context, opts Options) Report {
 			Status:  "skipped",
 			Summary: skipReason(opts.Minimal, "--no-magpie"),
 		})
+	} else if iso.any() {
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "magpie",
+			Title:   "Magpie 页面插件（可选）",
+			Status:  "skipped",
+			Summary: fmt.Sprintf("检测到隔离环境（%s），跳过宿主机 Magpie 插件操作", iso.reason),
+		})
 	} else {
-		mStep := stepInstallMagpiePlugin(home, opts.MagpiePluginFS, opts.WithMagpie, opts.MagpieDevDir, opts.DryRun)
+		mStep := stepInstallMagpiePlugin(ctx, home, opts.MagpiePluginFS, opts.WithMagpie, opts.MagpieDevDir, opts.DryRun)
 		rep.Steps = append(rep.Steps, mStep)
 	}
 
 	// Step 7: Refresh running Language Servers + wait for Hub readiness + sync HUD
-	if opts.DryRun || opts.NoWait {
+	if opts.DryRun || opts.NoWait || iso.any() {
 		reason := "预览模式不触发运行时刷新"
-		if !opts.DryRun {
+		if !opts.DryRun && opts.NoWait {
 			reason = "已通过 --no-wait 跳过运行时刷新"
+		} else if !opts.DryRun && iso.any() {
+			reason = fmt.Sprintf("检测到隔离环境（%s），跳过宿主机运行时刷新", iso.reason)
 		}
 		rep.Steps = append(rep.Steps, StepResult{
 			ID:      "runtime",
@@ -296,7 +451,9 @@ func Run(ctx context.Context, opts Options) Report {
 
 // Uninstall cleanly removes background services, Hooks, Sidecars, and plugins installed by AgyMate.
 func Uninstall(ctx context.Context, opts UninstallOptions) Report {
-	_ = ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	rep := Report{
 		OK:     true,
 		DryRun: opts.DryRun,
@@ -314,7 +471,19 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 		return rep
 	}
 
-	cfg, _ := config.Load()
+	iso := detectEnvIsolation(home, opts.HomeDir)
+	skipHostComponents := iso.dataEnvIsolated && !iso.homeIsolated
+	cfgPath, tokPath, statePath := resolveSetupDataPaths(home, opts.HomeDir)
+	cfg, cfgErr := loadConfigFromPath(cfgPath)
+	if cfgErr != nil {
+		cfg = config.DefaultConfig()
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "config_load",
+			Title:   "读取配置",
+			Status:  "warn",
+			Summary: fmt.Sprintf("解析 %s 失败（按默认路径继续卸载）: %v", cfgPath, cfgErr),
+		})
+	}
 
 	// 1. Background service
 	if opts.NoService {
@@ -323,6 +492,13 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 			Title:   "停止并移除后台守护服务",
 			Status:  "skipped",
 			Summary: "已通过 --no-service 跳过",
+		})
+	} else if iso.any() {
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "service",
+			Title:   "停止并移除后台守护服务",
+			Status:  "skipped",
+			Summary: fmt.Sprintf("检测到隔离环境（%s），跳过宿主机服务管理器卸载", iso.reason),
 		})
 	} else if opts.DryRun {
 		unit := previewServiceUnitPath(home)
@@ -353,7 +529,14 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 	}
 
 	// 2. Non-destructive Hooks cleanup
-	if opts.DryRun {
+	if skipHostComponents {
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "hooks",
+			Title:   "无损清理 Antigravity Hooks",
+			Status:  "skipped",
+			Summary: fmt.Sprintf("检测到隔离环境（%s），跳过宿主机 Hooks 清理", iso.reason),
+		})
+	} else if opts.DryRun {
 		targets := hooks.InstallTargets(cfg)
 		rep.Steps = append(rep.Steps, StepResult{
 			ID:      "hooks",
@@ -384,7 +567,14 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 	}
 
 	// 3. Remove Sidecar registrations
-	if opts.DryRun {
+	if skipHostComponents {
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "sidecar",
+			Title:   "移除 Antigravity Sidecar",
+			Status:  "skipped",
+			Summary: fmt.Sprintf("检测到隔离环境（%s），跳过宿主机 Sidecar 移除", iso.reason),
+		})
+	} else if opts.DryRun {
 		targets := collectSidecarTargets(home, cfg)
 		rep.Steps = append(rep.Steps, StepResult{
 			ID:      "sidecar",
@@ -394,7 +584,31 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 			Paths:   targets,
 		})
 	} else {
-		removed, serr := doctor.RemoveSidecarForProfiles(cfg)
+		var removed []string
+		var serr error
+		if iso.homeIsolated {
+			var errs []string
+			for _, scFile := range collectSidecarTargets(home, cfg) {
+				scDir := filepath.Dir(scFile)
+				if _, statErr := os.Stat(scDir); statErr != nil {
+					if os.IsNotExist(statErr) {
+						continue
+					}
+					errs = append(errs, fmt.Sprintf("%s: %v", scDir, statErr))
+					continue
+				}
+				if rmErr := os.RemoveAll(scDir); rmErr != nil {
+					errs = append(errs, fmt.Sprintf("%s: %v", scDir, rmErr))
+					continue
+				}
+				removed = append(removed, scDir)
+			}
+			if len(errs) > 0 {
+				serr = fmt.Errorf("%s", strings.Join(errs, "; "))
+			}
+		} else {
+			removed, serr = doctor.RemoveSidecarForProfiles(cfg)
+		}
 		if serr != nil {
 			rep.Steps = append(rep.Steps, StepResult{
 				ID:      "sidecar",
@@ -416,7 +630,14 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 
 	// 4. Remove Antigravity Plugin directories
 	pluginDirs := collectPluginTargets(home, cfg)
-	if opts.DryRun {
+	if skipHostComponents {
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "plugin",
+			Title:   "移除 Antigravity 原生插件",
+			Status:  "skipped",
+			Summary: fmt.Sprintf("检测到隔离环境（%s），跳过宿主机插件目录移除", iso.reason),
+		})
+	} else if opts.DryRun {
 		rep.Steps = append(rep.Steps, StepResult{
 			ID:      "plugin",
 			Title:   "移除 Antigravity 原生插件",
@@ -453,7 +674,14 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 
 	// 5. Remove Magpie Page Plugin registration & directory
 	magpieDir := filepath.Join(home, ".local", "share", "agymate", "magpie-plugin")
-	if opts.DryRun {
+	if skipHostComponents {
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "magpie",
+			Title:   "移除 Magpie 页面插件",
+			Status:  "skipped",
+			Summary: fmt.Sprintf("检测到隔离环境（%s），跳过宿主机 Magpie 插件移除", iso.reason),
+		})
+	} else if opts.DryRun {
 		rep.Steps = append(rep.Steps, StepResult{
 			ID:      "magpie",
 			Title:   "移除 Magpie 页面插件",
@@ -462,29 +690,45 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 			Paths:   []string{magpieDir},
 		})
 	} else {
-		if magpieBin := findMagpieBinary(); magpieBin != "" {
-			_ = exec.Command(magpieBin, "plugin", "rm", magpieDir).Run()
-			_ = exec.Command(magpieBin, "plugin", "rm", "agymate").Run()
+		var magpieErrs []string
+		if !iso.any() {
+			if magpieBin := findMagpieBinary(); magpieBin != "" {
+				if err := runCmdWithTimeout(ctx, 10*time.Second, magpieBin, "plugin", "rm", magpieDir); err != nil {
+					magpieErrs = append(magpieErrs, err.Error())
+				}
+				if err := runCmdWithTimeout(ctx, 10*time.Second, magpieBin, "plugin", "rm", "agymate"); err != nil {
+					magpieErrs = append(magpieErrs, err.Error())
+				}
+			}
 		}
-		_ = os.RemoveAll(magpieDir)
+		if err := os.RemoveAll(magpieDir); err != nil && !os.IsNotExist(err) {
+			magpieErrs = append(magpieErrs, fmt.Sprintf("移除 %s 失败: %v", magpieDir, err))
+		}
+		status := "ok"
+		summary := "已清理 Magpie 插件目录与注册项"
+		if len(magpieErrs) > 0 {
+			status = "warn"
+			summary = fmt.Sprintf("已清理 Magpie 插件目录，部分步骤提示: %s", strings.Join(magpieErrs, "; "))
+		}
 		rep.Steps = append(rep.Steps, StepResult{
 			ID:      "magpie",
 			Title:   "移除 Magpie 页面插件",
-			Status:  "ok",
-			Summary: "已清理 Magpie 插件目录与注册项",
+			Status:  status,
+			Summary: summary,
 			Paths:   []string{magpieDir},
 		})
 	}
 
 	// 6. Optional data purge (--purge)
-	cfgDir := filepath.Dir(config.ConfigPath())
-	stateDir := filepath.Dir(config.StatePath())
+	cfgDir := filepath.Dir(cfgPath)
+	stateDir := filepath.Dir(statePath)
+	purgeTargets := collectPurgeTargets(home, cfgPath, tokPath, statePath)
 	if !opts.PurgeData {
 		rep.Steps = append(rep.Steps, StepResult{
 			ID:      "data",
 			Title:   "用户配置与历史快照",
 			Status:  "skipped",
-			Summary: fmt.Sprintf("默认保留用户配置与 14 天配额快照（如需彻底删除请附加 --purge）"),
+			Summary: "默认保留用户配置与 14 天配额快照（如需彻底删除请附加 --purge）",
 			Paths:   []string{cfgDir, stateDir},
 		})
 	} else if opts.DryRun {
@@ -492,29 +736,27 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 			ID:      "data",
 			Title:   "彻底清理配置与数据目录 (--purge)",
 			Status:  "dry_run",
-			Summary: "将删除配置目录与状态目录",
-			Paths:   []string{cfgDir, stateDir},
+			Summary: fmt.Sprintf("将安全删除 %d 处配置/数据目标（仅对名为 agymate 的专用目录递归删除）", len(purgeTargets)),
+			Paths:   purgeTargets,
 		})
 	} else {
 		var purged []string
 		var purgeErrs []string
-		for _, dir := range []string{cfgDir, stateDir} {
-			if dir != "" && dir != home && dir != "/" && dir != "." {
-				if _, statErr := os.Stat(dir); statErr != nil && os.IsNotExist(statErr) {
-					continue
-				}
-				if err := os.RemoveAll(dir); err == nil {
-					purged = append(purged, dir)
-				} else {
-					purgeErrs = append(purgeErrs, fmt.Sprintf("%s: %v", dir, err))
-				}
+		for _, target := range purgeTargets {
+			if _, statErr := os.Stat(target); statErr != nil && os.IsNotExist(statErr) {
+				continue
+			}
+			if err := os.RemoveAll(target); err == nil {
+				purged = append(purged, target)
+			} else {
+				purgeErrs = append(purgeErrs, fmt.Sprintf("%s: %v", target, err))
 			}
 		}
 		status := "ok"
-		summary := fmt.Sprintf("已清理 %d 个数据目录", len(purged))
+		summary := fmt.Sprintf("已清理 %d 个数据目标", len(purged))
 		if len(purgeErrs) > 0 {
 			status = "warn"
-			summary = fmt.Sprintf("已清理 %d 个数据目录，%d 处失败: %s", len(purged), len(purgeErrs), strings.Join(purgeErrs, "; "))
+			summary = fmt.Sprintf("已清理 %d 个数据目标，%d 处失败: %s", len(purged), len(purgeErrs), strings.Join(purgeErrs, "; "))
 		}
 		rep.Steps = append(rep.Steps, StepResult{
 			ID:      "data",
@@ -528,9 +770,102 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 	return rep
 }
 
-func stepConfigMigrate(dryRun bool) (StepResult, string) {
-	cfgPath := config.ConfigPath()
-	tokPath := config.HubTokenPath()
+func resolveSetupDataPaths(home, overrideHome string) (cfgPath, tokPath, statePath string) {
+	customHome := strings.TrimSpace(overrideHome) != "" && filepath.Clean(overrideHome) != filepath.Clean(config.HostHomeDir())
+	if env := strings.TrimSpace(os.Getenv("AGYMATE_CONFIG")); env != "" {
+		cfgPath = env
+	} else if customHome {
+		cfgPath = filepath.Join(home, ".config", "agymate", "config.json")
+	} else {
+		cfgPath = config.ConfigPath()
+	}
+	if env := strings.TrimSpace(os.Getenv("AGYMATE_HUB_TOKEN")); env != "" {
+		tokPath = env
+	} else if customHome {
+		tokPath = filepath.Join(filepath.Dir(cfgPath), "hub.token")
+	} else {
+		tokPath = config.HubTokenPath()
+	}
+	if env := strings.TrimSpace(os.Getenv("AGYMATE_STATE")); env != "" {
+		statePath = env
+	} else if customHome {
+		statePath = filepath.Join(home, ".local", "share", "agymate", "state.json")
+	} else {
+		statePath = config.StatePath()
+	}
+	return cfgPath, tokPath, statePath
+}
+
+func loadConfigFromPath(cfgPath string) (config.Config, error) {
+	if filepath.Clean(cfgPath) == filepath.Clean(config.ConfigPath()) {
+		return config.Load()
+	}
+	cfg := config.DefaultConfig()
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return cfg, nil
+		}
+		return cfg, err
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+// collectPurgeTargets returns dedicated `agymate` parent directories to RemoveAll,
+// or individual files when an env override points inside a shared directory like /tmp or ~/.config.
+func collectPurgeTargets(home, cfgPath, tokPath, statePath string) []string {
+	cleanHome := filepath.Clean(home)
+	seen := make(map[string]bool)
+	var out []string
+	add := func(p string) {
+		c := filepath.Clean(strings.TrimSpace(p))
+		if c == "" || c == "." || c == "/" || c == cleanHome || seen[c] {
+			return
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	handleFile := func(filePath string, siblingFiles ...string) {
+		if strings.TrimSpace(filePath) == "" {
+			return
+		}
+		dir := filepath.Clean(filepath.Dir(filePath))
+		if dir != cleanHome && dir != "/" && dir != "." && strings.EqualFold(filepath.Base(dir), "agymate") {
+			add(dir)
+			return
+		}
+		add(filePath)
+		for _, sib := range siblingFiles {
+			if strings.TrimSpace(sib) != "" && filepath.Clean(filepath.Dir(sib)) == dir {
+				add(sib)
+			}
+		}
+	}
+	handleFile(cfgPath, tokPath, config.PricingPath(), config.ColabAccountsPath())
+	handleFile(statePath)
+	return out
+}
+
+func runCmdWithTimeout(parent context.Context, timeout time.Duration, name string, args ...string) error {
+	if parent == nil {
+		parent = context.Background()
+	}
+	cctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	out, err := exec.CommandContext(cctx, name, args...).CombinedOutput()
+	if err != nil {
+		if msg := firstLine(string(out)); msg != "" {
+			return fmt.Errorf("%s %s: %w (%s)", filepath.Base(name), strings.Join(args, " "), err, msg)
+		}
+		return fmt.Errorf("%s %s: %w", filepath.Base(name), strings.Join(args, " "), err)
+	}
+	return nil
+}
+
+func stepConfigMigrate(cfgPath, tokPath string, dryRun bool) (StepResult, string) {
 	addr := "127.0.0.1:3778"
 
 	if dryRun {
@@ -556,7 +891,24 @@ func stepConfigMigrate(dryRun bool) (StepResult, string) {
 			}, addr
 		}
 		cfg := config.DefaultConfig()
-		if serr := config.Save(cfg); serr != nil {
+		if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+			return StepResult{
+				ID:      "config",
+				Title:   "配置文件初始化与迁移",
+				Status:  "error",
+				Summary: err.Error(),
+			}, addr
+		}
+		data, merr := json.MarshalIndent(cfg, "", "  ")
+		if merr != nil {
+			return StepResult{
+				ID:      "config",
+				Title:   "配置文件初始化与迁移",
+				Status:  "error",
+				Summary: merr.Error(),
+			}, addr
+		}
+		if serr := writeConfigAtomic(cfgPath, append(data, '\n')); serr != nil {
 			return StepResult{
 				ID:      "config",
 				Title:   "配置文件初始化与迁移",
@@ -571,63 +923,85 @@ func stepConfigMigrate(dryRun bool) (StepResult, string) {
 		var doc map[string]any
 		if len(bytes.TrimSpace(raw)) == 0 {
 			doc = map[string]any{}
+		} else if jerr := json.Unmarshal(raw, &doc); jerr != nil {
+			return StepResult{
+				ID:      "config",
+				Title:   "配置文件初始化与迁移",
+				Status:  "error",
+				Summary: fmt.Sprintf("配置文件 %s JSON 解析失败（已拒绝覆盖以保护原数据）: %v", cfgPath, jerr),
+				Paths:   []string{cfgPath},
+			}, addr
 		}
-		if len(bytes.TrimSpace(raw)) == 0 || json.Unmarshal(raw, &doc) == nil {
-			if doc == nil {
-				doc = map[string]any{}
-			}
-			if rawAddr, ok := doc["listenAddr"].(string); ok && strings.TrimSpace(rawAddr) != "" {
-				addr = normalizeLoopbackAddr(rawAddr)
-			}
-			cdpRaw, hasCDP := doc["cdp"]
-			if !hasCDP || cdpRaw == nil {
-				doc["cdp"] = map[string]any{"hudPosition": "top-right"}
+		if doc == nil {
+			doc = map[string]any{}
+		}
+		if rawAddr, ok := doc["listenAddr"].(string); ok && strings.TrimSpace(rawAddr) != "" {
+			addr = normalizeLoopbackAddr(rawAddr)
+		}
+		cdpRaw, hasCDP := doc["cdp"]
+		if !hasCDP || cdpRaw == nil {
+			doc["cdp"] = map[string]any{"hudPosition": "top-right"}
+			migrated = true
+		} else if cdpMap, ok := cdpRaw.(map[string]any); ok {
+			pos, _ := cdpMap["hudPosition"].(string)
+			if strings.TrimSpace(pos) == "" {
+				cdpMap["hudPosition"] = "top-right"
 				migrated = true
-			} else if cdpMap, ok := cdpRaw.(map[string]any); ok {
-				pos, _ := cdpMap["hudPosition"].(string)
-				if strings.TrimSpace(pos) == "" || strings.EqualFold(strings.TrimSpace(pos), "bottom-right") {
-					cdpMap["hudPosition"] = "top-right"
-					migrated = true
-				}
 			}
-			if migrated {
-				out, merr := json.MarshalIndent(doc, "", "  ")
-				if merr != nil {
-					return StepResult{
-						ID:      "config",
-						Title:   "配置文件初始化与迁移",
-						Status:  "error",
-						Summary: fmt.Sprintf("序列化迁移配置失败: %v", merr),
-					}, addr
-				}
-				out = append(out, '\n')
-				if werr := writeConfigAtomic(cfgPath, out); werr != nil {
-					return StepResult{
-						ID:      "config",
-						Title:   "配置文件初始化与迁移",
-						Status:  "error",
-						Summary: fmt.Sprintf("写入迁移配置 %s 失败: %v", cfgPath, werr),
-					}, addr
-				}
+		}
+		if migrated {
+			out, merr := json.MarshalIndent(doc, "", "  ")
+			if merr != nil {
+				return StepResult{
+					ID:      "config",
+					Title:   "配置文件初始化与迁移",
+					Status:  "error",
+					Summary: fmt.Sprintf("序列化迁移配置失败: %v", merr),
+				}, addr
+			}
+			out = append(out, '\n')
+			if werr := writeConfigAtomic(cfgPath, out); werr != nil {
+				return StepResult{
+					ID:      "config",
+					Title:   "配置文件初始化与迁移",
+					Status:  "error",
+					Summary: fmt.Sprintf("写入迁移配置 %s 失败: %v", cfgPath, werr),
+				}, addr
 			}
 		}
 	}
 
-	if _, terr := config.LoadOrCreateHubToken(); terr != nil {
-		return StepResult{
-			ID:      "config",
-			Title:   "配置文件初始化与迁移",
-			Status:  "warn",
-			Summary: fmt.Sprintf("配置已就绪，但生成 hub.token 失败: %v", terr),
-			Paths:   []string{cfgPath},
-		}, addr
+	if filepath.Clean(tokPath) == filepath.Clean(config.HubTokenPath()) {
+		if _, terr := config.LoadOrCreateHubToken(); terr != nil {
+			return StepResult{
+				ID:      "config",
+				Title:   "配置文件初始化与迁移",
+				Status:  "warn",
+				Summary: fmt.Sprintf("配置已就绪，但生成 hub.token 失败: %v", terr),
+				Paths:   []string{cfgPath},
+			}, addr
+		}
+	} else if _, statErr := os.Stat(tokPath); os.IsNotExist(statErr) {
+		if err := os.MkdirAll(filepath.Dir(tokPath), 0o700); err != nil {
+			return StepResult{
+				ID:      "config",
+				Title:   "配置文件初始化与迁移",
+				Status:  "warn",
+				Summary: fmt.Sprintf("配置已就绪，但创建 token 目录失败: %v", err),
+				Paths:   []string{cfgPath},
+			}, addr
+		}
+		buf := make([]byte, 32)
+		if _, rerr := rand.Read(buf); rerr == nil {
+			_ = writeConfigAtomic(tokPath, []byte(hex.EncodeToString(buf)+"\n"))
+		}
 	}
 
 	summary := "配置无需迁移: " + cfgPath
 	if created {
 		summary = "已初始化默认配置: " + cfgPath
 	} else if migrated {
-		summary = fmt.Sprintf("已平滑迁移 %s（cdp.hudPosition → top-right，其余字段保留）", cfgPath)
+		summary = fmt.Sprintf("已平滑迁移 %s（补全默认 cdp.hudPosition，其余字段保留）", cfgPath)
 	}
 	return StepResult{
 		ID:      "config",
@@ -638,7 +1012,7 @@ func stepConfigMigrate(dryRun bool) (StepResult, string) {
 	}, addr
 }
 
-func stepInstallAntigravityPlugin(home string, cfg config.Config, binPath string, pluginFS fs.FS, dryRun bool) StepResult {
+func stepInstallAntigravityPlugin(ctx context.Context, home string, cfg config.Config, binPath string, pluginFS fs.FS, dryRun bool) StepResult {
 	targets := collectPluginTargets(home, cfg)
 	if dryRun {
 		return StepResult{
@@ -667,7 +1041,10 @@ func stepInstallAntigravityPlugin(home string, cfg config.Config, binPath string
 	validateNote := ""
 	if len(installed) > 0 {
 		if agyBin := findAgyBinary(home); agyBin != "" {
-			if out, err := exec.Command(agyBin, "plugin", "validate", "--strict", installed[0]).CombinedOutput(); err == nil {
+			vctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			out, err := exec.CommandContext(vctx, agyBin, "plugin", "validate", "--strict", installed[0]).CombinedOutput()
+			cancel()
+			if err == nil {
 				validateNote = " · 已通过 agy plugin validate --strict"
 			} else {
 				validateNote = fmt.Sprintf(" · agy 校验提示: %s", firstLine(string(out)))
@@ -684,7 +1061,7 @@ func stepInstallAntigravityPlugin(home string, cfg config.Config, binPath string
 	}
 }
 
-func stepInstallMagpiePlugin(home string, magpieFS fs.FS, force bool, devDir string, dryRun bool) StepResult {
+func stepInstallMagpiePlugin(ctx context.Context, home string, magpieFS fs.FS, force bool, devDir string, dryRun bool) StepResult {
 	magpieBin := findMagpieBinary()
 	if magpieBin == "" && !force && strings.TrimSpace(devDir) == "" {
 		return StepResult{
@@ -731,12 +1108,27 @@ func stepInstallMagpiePlugin(home string, magpieFS fs.FS, force bool, devDir str
 	}
 
 	if magpieBin != "" {
+		var errs []string
 		if strings.TrimSpace(devDir) != "" {
-			_ = exec.Command(magpieBin, "plugin", "rm", dst).Run()
+			_ = runCmdWithTimeout(ctx, 10*time.Second, magpieBin, "plugin", "rm", dst)
 		}
-		_ = exec.Command(magpieBin, "plugin", "add", target).Run()
-		_ = exec.Command(magpieBin, "plugin", "on", target).Run()
-		_ = exec.Command(magpieBin, "plugin", "on", "agymate").Run()
+		if err := runCmdWithTimeout(ctx, 10*time.Second, magpieBin, "plugin", "add", target); err != nil {
+			errs = append(errs, err.Error())
+		}
+		if err := runCmdWithTimeout(ctx, 10*time.Second, magpieBin, "plugin", "on", target); err != nil {
+			if err2 := runCmdWithTimeout(ctx, 10*time.Second, magpieBin, "plugin", "on", "agymate"); err2 != nil {
+				errs = append(errs, err.Error())
+			}
+		}
+		if len(errs) > 0 {
+			return StepResult{
+				ID:      "magpie",
+				Title:   "Magpie 页面插件（可选）",
+				Status:  "warn",
+				Summary: fmt.Sprintf("Magpie 插件注册存在异常: %s", strings.Join(errs, "; ")),
+				Paths:   []string{target},
+			}
+		}
 		return StepResult{
 			ID:      "magpie",
 			Title:   "Magpie 页面插件（可选）",
@@ -764,32 +1156,7 @@ func newSetupLoopbackClient(timeout time.Duration) *http.Client {
 }
 
 func writeConfigAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".config-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	cleanup := func() { _ = os.Remove(tmp) }
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		cleanup()
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		cleanup()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		cleanup()
-		return err
-	}
-	return nil
+	return config.WriteBytesAtomic(path, data, 0o600)
 }
 
 func stepRefreshRuntime(ctx context.Context, home string, cfg config.Config, listenAddr string) StepResult {
@@ -798,10 +1165,7 @@ func stepRefreshRuntime(ctx context.Context, home string, cfg config.Config, lis
 	hc := newSetupLoopbackClient(1200 * time.Millisecond)
 	ready := false
 	healthURL := "http://" + listenAddr + "/api/health"
-	for i := 0; i < 40; i++ {
-		if ctx.Err() != nil {
-			break
-		}
+	for i := 0; i < 40 && ctx.Err() == nil; i++ {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
 		if err == nil {
 			resp, rerr := hc.Do(req)
@@ -817,11 +1181,7 @@ func stepRefreshRuntime(ctx context.Context, home string, cfg config.Config, lis
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			break
 		case <-timer.C:
-		}
-		if ctx.Err() != nil {
-			break
 		}
 	}
 
@@ -837,22 +1197,14 @@ func stepRefreshRuntime(ctx context.Context, home string, cfg config.Config, lis
 	syncOK := false
 	tok := config.LoadHubToken()
 	syncClient := newSetupLoopbackClient(5 * time.Second)
-	for _, ep := range []string{"/api/cdp/sync", "/api/cdp/inject-now"} {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+listenAddr+ep, bytes.NewReader([]byte("{}")))
-		if err != nil {
-			continue
-		}
+	if req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+listenAddr+"/api/cdp/sync", bytes.NewReader([]byte("{}"))); err == nil {
 		req.Header.Set("Content-Type", "application/json")
 		if tok != "" {
 			req.Header.Set("X-AgyMate-Token", tok)
 		}
-		resp, rerr := syncClient.Do(req)
-		if rerr == nil {
+		if resp, rerr := syncClient.Do(req); rerr == nil {
 			_ = resp.Body.Close()
-			if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				syncOK = true
-				break
-			}
+			syncOK = resp.StatusCode >= 200 && resp.StatusCode < 300
 		}
 	}
 
@@ -1014,8 +1366,8 @@ func extractPluginTree(srcFS fs.FS, dst, binPath string, isAntigravityPlugin boo
 	return nil
 }
 
-func collectPluginTargets(home string, cfg config.Config) []string {
-	targets := []string{doctor.PluginPathIn(home)}
+func collectTargetHomes(home string, cfg config.Config, requireGeminiConfig bool) []string {
+	homes := []string{home}
 	profilesDir := config.ExpandPath(cfg.Paths.ProfilesDir)
 	if entries, err := os.ReadDir(profilesDir); err == nil {
 		for _, ent := range entries {
@@ -1023,27 +1375,32 @@ func collectPluginTargets(home string, cfg config.Config) []string {
 				continue
 			}
 			profHome := filepath.Join(profilesDir, ent.Name(), "home")
-			if st, err := os.Stat(filepath.Join(profHome, ".gemini", "config")); err == nil && st.IsDir() {
-				targets = append(targets, doctor.PluginPathIn(profHome))
+			checkPath := profHome
+			if requireGeminiConfig {
+				checkPath = filepath.Join(profHome, ".gemini", "config")
+			}
+			if st, err := os.Stat(checkPath); err == nil && st.IsDir() {
+				homes = append(homes, profHome)
 			}
 		}
+	}
+	return homes
+}
+
+func collectPluginTargets(home string, cfg config.Config) []string {
+	homes := collectTargetHomes(home, cfg, true)
+	targets := make([]string, 0, len(homes))
+	for _, h := range homes {
+		targets = append(targets, doctor.PluginPathIn(h))
 	}
 	return targets
 }
 
 func collectSidecarTargets(home string, cfg config.Config) []string {
-	targets := []string{doctor.SidecarPathIn(home)}
-	profilesDir := config.ExpandPath(cfg.Paths.ProfilesDir)
-	if entries, err := os.ReadDir(profilesDir); err == nil {
-		for _, ent := range entries {
-			if !ent.IsDir() {
-				continue
-			}
-			profHome := filepath.Join(profilesDir, ent.Name(), "home")
-			if st, err := os.Stat(profHome); err == nil && st.IsDir() {
-				targets = append(targets, doctor.SidecarPathIn(profHome))
-			}
-		}
+	homes := collectTargetHomes(home, cfg, false)
+	targets := make([]string, 0, len(homes))
+	for _, h := range homes {
+		targets = append(targets, doctor.SidecarPathIn(h))
 	}
 	return targets
 }

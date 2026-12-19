@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/realchendahuang/AgyMate/internal/config"
@@ -240,28 +241,7 @@ func EnsureSidecarIn(homeDir, cliBin string) (string, error) {
 		return "", err
 	}
 	raw = append(raw, '\n')
-	f, err := os.CreateTemp(filepath.Dir(p), ".sidecar-*.tmp")
-	if err != nil {
-		return "", err
-	}
-	tmp := f.Name()
-	cleanup := func() { _ = os.Remove(tmp) }
-	if err := f.Chmod(0o644); err != nil {
-		_ = f.Close()
-		cleanup()
-		return "", err
-	}
-	if _, err := f.Write(raw); err != nil {
-		_ = f.Close()
-		cleanup()
-		return "", err
-	}
-	if err := f.Close(); err != nil {
-		cleanup()
-		return "", err
-	}
-	if err := os.Rename(tmp, p); err != nil {
-		cleanup()
+	if err := config.WriteBytesAtomic(p, raw, 0o644); err != nil {
 		return "", err
 	}
 	return p, nil
@@ -312,7 +292,7 @@ func RunSidecarProxy(ctx context.Context, hubListenAddr string) error {
 
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.FlushInterval = -1 // immediate flush for SSE /api/events
-	proxy.Transport = &sidecarTokenTransport{
+	tokenTransport := &sidecarTokenTransport{
 		base: &http.Transport{
 			Proxy: nil, // local loopback Hub must never route through system HTTP proxy
 			DialContext: (&net.Dialer{
@@ -325,6 +305,7 @@ func RunSidecarProxy(ctx context.Context, hubListenAddr string) error {
 			ExpectContinueTimeout: 1 * time.Second,
 		},
 	}
+	proxy.Transport = tokenTransport
 	origDirector := proxy.Director
 	proxy.Director = func(req *http.Request) {
 		origDirector(req)
@@ -340,7 +321,7 @@ func RunSidecarProxy(ctx context.Context, hubListenAddr string) error {
 			req.URL.RawQuery = q.Encode()
 		}
 		if authed, _ := req.Context().Value(sidecarAuthedKey).(bool); authed && req.Header.Get("X-AgyMate-Token") == "" {
-			if tok := strings.TrimSpace(config.LoadHubToken()); tok != "" {
+			if tok := tokenTransport.cachedToken(); tok != "" {
 				req.Header.Set("X-AgyMate-Token", tok)
 			}
 		}
@@ -418,7 +399,33 @@ func RunSidecarProxy(ctx context.Context, hubListenAddr string) error {
 const maxSidecarRetryBodyBytes = 2 << 20
 
 type sidecarTokenTransport struct {
-	base http.RoundTripper
+	base  http.RoundTripper
+	mu    sync.RWMutex
+	token string
+}
+
+func (t *sidecarTokenTransport) cachedToken() string {
+	t.mu.RLock()
+	tok := t.token
+	t.mu.RUnlock()
+	if tok != "" {
+		return tok
+	}
+	fresh := strings.TrimSpace(config.LoadHubToken())
+	if fresh != "" {
+		t.mu.Lock()
+		t.token = fresh
+		t.mu.Unlock()
+	}
+	return fresh
+}
+
+func (t *sidecarTokenTransport) refreshToken() string {
+	fresh := strings.TrimSpace(config.LoadHubToken())
+	t.mu.Lock()
+	t.token = fresh
+	t.mu.Unlock()
+	return fresh
 }
 
 type sidecarMultiReadCloser struct {
@@ -491,7 +498,7 @@ func (t *sidecarTokenTransport) RoundTrip(req *http.Request) (*http.Response, er
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusUnauthorized && canRetryBody {
-		if freshTok := strings.TrimSpace(config.LoadHubToken()); freshTok != "" && freshTok != sentTok {
+		if freshTok := t.refreshToken(); freshTok != "" && freshTok != sentTok {
 			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 			_ = resp.Body.Close()
 			return base.RoundTrip(buildAttempt(freshTok))
@@ -517,44 +524,42 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
 <style>
   :root {
     color-scheme: dark light;
-    --bg: #262624;
-    --card: #30302e;
-    --card-border: #3d3d3a;
-    --code-bg: #1f1e1d;
-    --text: #faf9f5;
-    --muted: #c2c0b6;
-    --subtle: #9c9a92;
-    --accent: #faf9f5;
-    --accent-hover: #e8e6dc;
-    --accent-fg: #141413;
-    --warn: #e69274;
-    --warn-bg: rgba(217, 119, 87, 0.18);
-    --ok: #84bfa9;
-    --ok-bg: rgba(98, 153, 135, 0.18);
-    --focus: #c46849;
-    --btn-ghost: rgba(250, 249, 245, 0.08);
-    --btn-ghost-hover: rgba(250, 249, 245, 0.14);
-    --shadow: 0 12px 36px rgba(0, 0, 0, 0.44), 0 0 0 1px rgba(250, 249, 245, 0.08);
+    --bg: #111110;
+    --card: #191918;
+    --card-border: #252522;
+    --code-bg: #141412;
+    --text: #f0f0ec;
+    --muted: #b3b1a9;
+    --subtle: #8a8880;
+    --accent: #eeeeec;
+    --accent-hover: #dcdcd8;
+    --accent-fg: #111110;
+    --warn: #f5a623;
+    --warn-bg: rgba(245, 166, 35, 0.14);
+    --ok: #56c2a0;
+    --ok-bg: rgba(86, 194, 160, 0.14);
+    --focus: #e54d2e;
+    --btn-ghost: rgba(240, 240, 236, 0.08);
+    --btn-ghost-hover: rgba(240, 240, 236, 0.14);
   }
   @media (prefers-color-scheme: light) {
     :root {
-      --bg: #faf9f5;
+      --bg: #f7f7f5;
       --card: #ffffff;
-      --card-border: #e8e6dc;
-      --code-bg: #f5f4ed;
-      --text: #141413;
-      --muted: #4d4c48;
-      --subtle: #5e5d59;
-      --accent: #141413;
-      --accent-hover: #30302e;
-      --accent-fg: #faf9f5;
-      --warn: #b55432;
-      --warn-bg: rgba(235, 201, 183, 0.44);
-      --ok: #3c6e5d;
-      --ok-bg: rgba(188, 209, 202, 0.42);
-      --btn-ghost: rgba(20, 20, 19, 0.06);
-      --btn-ghost-hover: rgba(20, 20, 19, 0.11);
-      --shadow: 0 4px 20px rgba(20, 20, 19, 0.06), 0 0 0 1px rgba(20, 20, 19, 0.06);
+      --card-border: #e6e6e1;
+      --code-bg: #f2f2ee;
+      --text: #1a1a17;
+      --muted: #504f4a;
+      --subtle: #6d6c65;
+      --accent: #1a1a17;
+      --accent-hover: #2d2d28;
+      --accent-fg: #ffffff;
+      --warn: #b25a08;
+      --warn-bg: rgba(245, 166, 35, 0.14);
+      --ok: #1a7e64;
+      --ok-bg: rgba(26, 126, 100, 0.12);
+      --btn-ghost: rgba(26, 26, 23, 0.06);
+      --btn-ghost-hover: rgba(26, 26, 23, 0.11);
     }
   }
   * { box-sizing: border-box; }
@@ -578,7 +583,6 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
     border: 1px solid var(--card-border);
     border-radius: 16px;
     padding: 22px 20px 20px;
-    box-shadow: var(--shadow);
   }
   .badge {
     display: inline-flex;
@@ -606,10 +610,9 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
   }
   h1 {
     margin: 0 0 6px;
-    font-family: "Newsreader", Georgia, "PingFang SC", "Noto Sans SC", serif;
-    font-size: 19px;
-    font-weight: 500;
-    letter-spacing: -0.01em;
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.015em;
   }
   .desc {
     margin: 0 0 14px;
@@ -617,7 +620,7 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
     color: var(--muted);
   }
   .desc code {
-    font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
     font-size: 11.5px;
     padding: 1px 6px;
     border-radius: 6px;
@@ -654,7 +657,7 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
   .copy-btn:hover { background: var(--btn-ghost-hover); }
   .copy-btn:focus-visible, .retry-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
   .cmd-line {
-    font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
     font-size: 12px;
     font-weight: 500;
     word-break: break-all;
@@ -701,7 +704,7 @@ func renderSidecarOfflineHTML(hubListenAddr string, perr error) string {
   summary { cursor: pointer; user-select: none; }
   .err-raw {
     margin-top: 6px;
-    font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    font-family: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
     font-size: 11px;
     word-break: break-word;
     opacity: 0.88;

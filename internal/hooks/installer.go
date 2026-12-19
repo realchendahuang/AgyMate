@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -243,39 +244,50 @@ func mergeHooksFile(path string, spec map[string]any) error {
 }
 
 func writeHooksAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".hooks-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	cleanup := func() { _ = os.Remove(tmp) }
-	if err := f.Chmod(0o600); err != nil {
-		_ = f.Close()
-		cleanup()
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		cleanup()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		cleanup()
-		return err
-	}
-	return nil
+	return config.WriteBytesAtomic(path, data, 0o600)
 }
 
 func shellQuote(s string) string {
+	return shellQuoteForGOOS(s, runtime.GOOS)
+}
+
+func shellQuoteForGOOS(s, goos string) string {
+	if goos == "windows" {
+		if s == "" {
+			return `""`
+		}
+		if !strings.ContainsAny(s, " \t\"&|^<>()") {
+			return s
+		}
+		return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+	}
 	if !strings.ContainsAny(s, " \t'\"\\$`") {
 		return s
 	}
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+func matchProfileAfterMarker(p, marker string) (string, bool) {
+	if marker == "" {
+		return "", false
+	}
+	rest := ""
+	switch {
+	case strings.HasPrefix(p, marker):
+		rest = p[len(marker):]
+	case strings.Contains(p, "/"+marker):
+		idx := strings.Index(p, "/"+marker)
+		rest = p[idx+1+len(marker):]
+	default:
+		return "", false
+	}
+	if slash := strings.IndexByte(rest, '/'); slash > 0 {
+		return rest[:slash], true
+	}
+	if rest != "" {
+		return rest, true
+	}
+	return "", false
 }
 
 // InferInstanceID determines whether a hook event originated from main, ide, or an isolated profile.
@@ -305,24 +317,12 @@ func InferInstanceIDForDir(profilesDir string, ev EventPayload) string {
 			continue
 		}
 		if customMarker != "" {
-			if idx := strings.Index(p, customMarker); idx >= 0 {
-				rest := p[idx+len(customMarker):]
-				if slash := strings.IndexByte(rest, '/'); slash > 0 {
-					return rest[:slash]
-				}
-				if rest != "" {
-					return rest
-				}
+			if id, ok := matchProfileAfterMarker(p, customMarker); ok {
+				return id
 			}
 		}
-		if idx := strings.Index(p, ".antigravity-profiles/"); idx >= 0 {
-			rest := p[idx+len(".antigravity-profiles/"):]
-			if slash := strings.IndexByte(rest, '/'); slash > 0 {
-				return rest[:slash]
-			}
-			if rest != "" {
-				return rest
-			}
+		if id, ok := matchProfileAfterMarker(p, ".antigravity-profiles/"); ok {
+			return id
 		}
 		if strings.Contains(p, "antigravity-ide/") {
 			return "ide"

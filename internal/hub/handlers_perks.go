@@ -2,6 +2,7 @@
 package hub
 
 import (
+	"math"
 	"net/http"
 	"strings"
 
@@ -146,7 +147,10 @@ func (s *Server) handlePerksAPIKeyVerify(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		APIKey string `json:"apiKey"`
 	}
-	_ = decodeOptionalJSON(r, &req)
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
 	st := s.perksMgr.VerifyCurrentKey(r.Context(), req.APIKey)
 	snap := s.perksMgr.Snapshot(s.perksLiveInputs())
 	s.broadcast("perks")
@@ -167,7 +171,11 @@ func (s *Server) handlePerksBudgetCreate(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	if req.AmountUSD <= 0 {
+	if math.IsNaN(req.AmountUSD) || math.IsInf(req.AmountUSD, 0) || req.AmountUSD < 0 {
+		writeJSONError(w, http.StatusBadRequest, "amountUsd 必须为非负有限数字")
+		return
+	}
+	if req.AmountUSD == 0 {
 		snap := s.perksMgr.Snapshot(s.perksLiveInputs())
 		req.AmountUSD = snap.Plan.RecommendedGuardUSD
 	}

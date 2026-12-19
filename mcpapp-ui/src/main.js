@@ -23,14 +23,19 @@ const state = {
   doctor: null,
   cache: null,
   loading: false,
+  loadingCount: 0,
   actionBusy: false,
   toast: "",
   toastErr: false,
   canOpenLinks: false,
 };
 
+let toastTimer = null;
+const APP_VERSION = typeof __AGYMATE_VERSION__ === "string" ? __AGYMATE_VERSION__ : "0.0.0";
+const VALID_TABS = new Set(["overview", "telemetry", "sessions", "profiles", "doctor"]);
+
 let hostThemeLocked = false;
-const app = new App({ name: "AgyMate", version: "0.7.2" }, {});
+const app = new App({ name: "AgyMate", version: APP_VERSION }, {});
 
 const SVG_ICONS = {
   check:
@@ -218,30 +223,16 @@ function translateMcpText(raw) {
       .replace(/^(\d+) 个 Google 账号$/, "$1 Google account(s)")
       .replace(/^(\d+) 条记录$/, "$1 items")
       .replace(/^(\d+) 步$/, "$1 steps")
-      .replace(/^上下文水位/, "Context")
-      .replace(/^环境健康体检/, "Health Audit")
-      .replace(/受上级窗口限制，暂不适用/g, "Limited by parent quota window")
-      .replace(/Hub 未连接，已切至直连采集 · 运行/g, "Hub offline; using direct mode · Run")
-      .replace(/恢复$/g, "to restore")
-      .replace(/可释放/g, "Reclaimable")
-      .replace(/实时读到 /g, "Detected ")
-      .replace(/，期望 /g, ", expected ")
-      .replace(/；请先修复再重启/g, "; repair before relaunch")
-      .replace(/可安全回收（保留最近 (\d+) 条）：/g, "Reclaimable (keeping latest $1): ")
-      .replace(/后重置/g, " to reset")
-      .replace(/预计\s*([\d.]+h)\s*耗尽/g, "empty in ~$1")
-      .replace(/离线快照/g, "Cached snapshot")
-      .replace(/槽位:/g, "Slots:")
-      .replace(/今日 /g, "Today ")
-      .replace(/5小时/g, "5h")
-      .replace(/周配额/g, "Weekly")
-      .replace(/天/g, "d ")
-      .replace(/小时/g, "h ")
-      .replace(/分钟/g, "m")
-      .replace(/分/g, "m")
-      .replace(/(\d+) 步/g, "$1 steps")
-      .replace(/调用失败：/g, "Request failed: ")
-      .replace(/操作异常：/g, "Action error: ");
+      .replace(/^已切换币种为 (.+)$/, "Currency set to $1")
+      .replace(/^已置前窗口: (.+)$/, "Focused window: $1")
+      .replace(/^已启动实例: (.+)$/, "Launched profile: $1")
+      .replace(/^已重启并开启浮窗: (.+)$/, "Restarted with HUD: $1")
+      .replace(/^已停止隔离实例: (.+)$/, "Stopped profile: $1")
+      .replace(/^已完成实例自愈修复: (.+)$/, "Healed profile: $1")
+      .replace(/^调用失败：(.+)$/, "Request failed: $1")
+      .replace(/^操作异常：(.+)$/, "Action error: $1")
+      .replace(/^(.+)后重置$/, "Resets in $1")
+      .replace(/^预计\s*([\d.]+h)\s*耗尽$/, "empty in ~$1");
   }
   const lead = raw.match(/^\s*/)[0];
   const trail = raw.match(/\s*$/)[0];
@@ -454,6 +445,17 @@ function renderEmpty(title) {
 function showToast(msg, isErr = false) {
   state.toast = msg;
   state.toastErr = isErr;
+  if (toastTimer) clearTimeout(toastTimer);
+  if (msg) {
+    toastTimer = setTimeout(() => {
+      toastTimer = null;
+      if (state.toast === msg) {
+        state.toast = "";
+        state.toastErr = false;
+        render();
+      }
+    }, isErr ? 5200 : 3200);
+  }
   render();
 }
 
@@ -481,7 +483,8 @@ function applyStructuredPayload(sc) {
 }
 
 async function querySection(section, extra = {}) {
-  state.loading = true;
+  state.loadingCount += 1;
+  state.loading = state.loadingCount > 0;
   render();
   try {
     const res = await app.callServerTool({
@@ -497,7 +500,8 @@ async function querySection(section, extra = {}) {
   } catch (err) {
     showToast("调用失败：" + (err?.message || String(err)), true);
   } finally {
-    state.loading = false;
+    state.loadingCount = Math.max(0, state.loadingCount - 1);
+    state.loading = state.loadingCount > 0;
     render();
   }
 }
@@ -563,7 +567,8 @@ function renderQuotaRings(buckets, ctx, cachedQuota) {
     .sort((a, b) => {
       const ga = String(a.groupName || "");
       const gb = String(b.groupName || "");
-      if (ga !== gb) return 0;
+      const cmp = ga.localeCompare(gb);
+      if (cmp !== 0) return cmp;
       return winRank(a) - winRank(b);
     });
   const items = active.slice(0, 4).map((b) => {
@@ -886,15 +891,7 @@ function renderProfilesTab() {
           );
         }
       }
-      const cdpBadge =
-        inst.running && !inst.cdpPort
-          ? renderToneBadge("无浮窗", "warning", {
-              iconic: true,
-              icon: "warn",
-              title: "未开启 CDP 端口，重启后启用浮窗",
-            })
-          : "";
-      const isoBadge = inst.accountMismatch
+      const warnBadge = inst.accountMismatch
         ? renderToneBadge("账号串号", "destructive", {
             iconic: true,
             icon: "error",
@@ -906,27 +903,36 @@ function renderProfilesTab() {
               icon: "warn",
               title: "沙盒软链宿主钥匙串，请先执行自愈修复",
             })
-          : "";
+          : inst.running && !inst.cdpPort
+            ? renderToneBadge("无浮窗", "warning", {
+                iconic: true,
+                icon: "warn",
+                title: "未开启 CDP 端口，重启后启用浮窗",
+              })
+            : "";
       const runBadge = inst.running
         ? renderToneBadge("运行中", "success", { iconic: true, icon: "check" })
-        : renderToneBadge("离线", "neutral", { iconic: true, icon: "offline" });
+        : "";
+      const statusText = inst.running ? "" : "离线";
       const mismatchSub = inst.accountMismatch ? ` · 实时读到 ${esc(inst.accountMismatch)}` : "";
+      const authTextMap = {
+        ok: "凭证有效",
+        keychain_managed: "钥匙串托管",
+        expired: "访问令牌过期",
+        no_refresh_token: "无刷新令牌",
+      };
+      const authTxt = authTextMap[inst.authState] || "未登录";
+      const subParts = [kindLabel(inst.kind), statusText, inst.account || "—", authTxt].filter(Boolean).join(" · ");
       return `
         <div class="tone-settings-row">
           <div class="mcp-row-main">
             <div class="mcp-row-title">
               <span>${esc(inst.label || inst.id)}</span>
-              ${renderToneBadge(kindLabel(inst.kind), "neutral")}
               ${runBadge}
-              ${isoBadge}
-              ${cdpBadge}
+              ${warnBadge}
             </div>
             <div class="mcp-row-sub">
-              <span class="tone-mono">${esc(inst.id)}</span>
-              <span>·</span>
-              <span>${esc(inst.account || "—")}</span>
-              <span>·</span>
-              ${authLabel(inst.authState)}${mismatchSub}
+              <span>${esc(subParts)}${mismatchSub}</span>
             </div>
           </div>
           <div class="mcp-row-acts">${acts.join("")}</div>
@@ -1025,6 +1031,7 @@ function render() {
     ? `<div class="tone-alert mcp-toast" role="${state.toastErr ? "alert" : "status"}" data-tone="${state.toastErr ? "destructive" : "success"}">
         <span class="tone-alert-icon" aria-hidden="true">${state.toastErr ? SVG_ICONS.error : SVG_ICONS.check}</span>
         <span class="mcp-toast-body">${esc(state.toast)}</span>
+        <button type="button" class="tone-btn tone-focus" data-variant="ghost" data-size="sm" id="mcp-toast-close" aria-label="关闭">×</button>
       </div>`
     : "";
 
@@ -1114,6 +1121,19 @@ function bindRovingFocus(container, itemSelector) {
 }
 
 function bindEvents(curNext) {
+  const toastClose = document.getElementById("mcp-toast-close");
+  if (toastClose) {
+    toastClose.addEventListener("click", () => {
+      if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+      }
+      state.toast = "";
+      state.toastErr = false;
+      render();
+    });
+  }
+
   const langBtn = document.getElementById("mcp-lang-btn");
   if (langBtn) {
     langBtn.addEventListener("click", () => {
@@ -1262,7 +1282,8 @@ function bindEvents(curNext) {
 
 app.ontoolinput = ({ arguments: args }) => {
   if (args && typeof args === "object" && args.tab) {
-    state.tab = String(args.tab);
+    const t = String(args.tab).trim().toLowerCase();
+    if (VALID_TABS.has(t)) state.tab = t;
   }
   render();
 };

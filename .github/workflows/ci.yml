@@ -27,6 +27,14 @@ jobs:
       - name: Verify embedded MCP App asset exists
         run: test -s internal/mcpapp/dist/app.html
 
+      - name: Verify go.mod/go.sum are tidy
+        if: matrix.os == 'ubuntu-latest'
+        run: go mod tidy -diff
+
+      - name: Check version consistency
+        if: matrix.os == 'ubuntu-latest'
+        run: make version-check
+
       - name: Check gofmt
         if: matrix.os == 'ubuntu-latest'
         run: |
@@ -41,7 +49,13 @@ jobs:
         run: go vet ./...
 
       - name: Go test (-race)
-        run: go test -race -count=1 ./...
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            SDK_VER="$(xcrun --show-sdk-version 2>/dev/null || echo 13.0)"
+            CGO_LDFLAGS="-O2 -g -mmacosx-version-min=${SDK_VER}" go test -race -count=1 ./...
+          else
+            go test -race -count=1 ./...
+          fi
 
       - name: Build macOS desktop companion (compile check)
         if: matrix.os == 'macos-latest'

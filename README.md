@@ -14,7 +14,7 @@ English | [简体中文](README_ZH.md)
 
 ## Highlights
 
-- **Zero-Friction Single-Account First Run (Plus Optional Multi-Profile Isolation)** — Works out of the box for single-account Antigravity users with locale-aware defaults, clean EN/ZH switching, and URL `#hash` deep-linking (`#overview`, `#telemetry`, `#sessions`, `#doctor`, `#storage`, `#settings`). Power users can also provision, heal, launch, stop, and delete isolated sandboxes (`agymate profile ...`) while official `main` and `ide` slots stay strictly read-only.
+- **Zero-Friction Single-Account First Run (Plus Optional Multi-Profile Isolation)** — Works out of the box for single-account Antigravity users with locale-aware defaults, clean EN/ZH switching, and URL `#hash` deep-linking (`#overview`, `#telemetry`, `#sessions`, `#dock`, `#colab`, `#perks`, `#doctor`, `#storage`, `#settings`). Power users can also provision, heal, launch, stop, and delete isolated sandboxes (`agymate profile ...`) while official `main` and `ide` slots stay strictly read-only.
 - **Context Forensics & Real-Time `/compact` Advisor** — Inspects per-turn context growth directly from local SQLite WAL files to flag **Context Spikes**, **Prompt-Cache Busts** (`model_switch`, `idle_ttl`, `compaction`, `prefix_change`), **estimated cache-miss waste**, and **top context-heavy tools**, with live `/compact` guidance inside both the Web Console and floating Window HUD.
 - **Per-Project SQLite Billing, Subagent Rollup & Subscription ROI** — Aggregates equivalent API cost (USD / CNY), prompt-cache savings, and Pro (`$20`) / Ultra (`$200`) ROI by **Project Workspace** (automatically rolling up child subagent calls into the parent workspace), model, and account across `today`, `yesterday`, `last_5h`, `last_7d`, `this_month`, and `all`. Supports custom model rates via `~/.config/agymate/pricing.json`.
 - **Dual-Engine Export, Session Handoff & Shareable Usage Recap Cards** —
@@ -25,7 +25,7 @@ English | [简体中文](README_ZH.md)
 - **Multi-Surface Native Experience**
   - **Antigravity Native Plugin & MCP App (v2.34+)** — Sidebar (`Plugins > AgyMate`), auxiliary pane (`+ > AgyMate`), and inline conversation cards (`agymate_hub`), with graceful text fallback in CLI/IDE.
   - **Standalone Web Dashboard** — `http://127.0.0.1:3778` (no browser-shell wrapper needed), featuring Tone UI surfaces and `⌘K` Quick Find.
-  - **macOS Desktop Companion (`AgyMate.app`)** — Optional native Wails v3 macOS app (`cmd/agymate-desktop`, built via `make build-app` / `make install-app`) with Dock icon, menu bar system tray, and quick status panel.
+  - **macOS Desktop Companion (`AgyMate.app`)** — Optional native Wails v3 macOS app (`cmd/agymate-desktop`, built via `make build-app` / `make install-app`) with Dock icon, menu bar system tray showing the tightest active quota bucket at a glance, and a 4-tab quick status panel.
   - **Floating Window HUD & Optional Chinese UI Localization** — Draggable Shadow-DOM status capsule plus a built-in Antigravity 2.x Chinese localization engine (auto-enabled on first run under Chinese system locales; toggle anytime via `agymate zh on|off`). Launch official Antigravity `2.33+` with `agymate launch` (or `agymate launch --install-app`) without modifying the app bundle.
   - **Multi-Account Google Colab Cloud Compute & Model Workbench (`agymate colab`)** — Built-in PKCE OAuth2 CCU pool tracking plus full [colab-playground](https://github.com/scarletkc/colab-playground) (MIT) workflow: GPU selection with A100 80GB VRAM lottery, VM-side self-unassigning watchdog, `proxy_guard`-protected `127.0.0.1` SSH port forwarding, one-click Hugging Face GGUF deployment as a local OpenAI-compatible API, and headless Notebook jobs.
   - **Google AI Ultra Full-Suite Perks Vault & GCP Anti-Overcharge Workbench (`agymate perks`)** — Combined ROI ledger across all 7 independent non-competing pools, monthly GCP/Gemini API credit claim guide, read-only `gcloud` billing & 95% budget guard audit, secure `0600` local `GEMINI_API_KEY` verification & tool export snippets, and local third-party coding agent pilot scanner.
@@ -39,7 +39,7 @@ English | [简体中文](README_ZH.md)
 | :--- | :---: | :---: | :---: | :--- |
 | **macOS** (`arm64` / `amd64`) | Yes | LaunchAgent (`io.agymate.hub`) | Yes (`~/Applications` launcher) | **Tier 1** |
 | **Linux** (`amd64` / `arm64`) | Yes | `systemd --user` (`agymate.service`) | Yes | **Tier 1** |
-| **Windows** (`amd64` / `arm64`) | Yes (Pure Go) | Manual (`agymate serve`) | Experimental | **Beta** |
+| **Windows** (`amd64` / `arm64`) | Yes (Pure Go; plugin `run-mcp.sh` requires Git Bash or WSL) | Manual (`agymate serve`) | Experimental | **Beta** |
 
 ---
 
@@ -123,24 +123,26 @@ agymate config set webhook.url "https://hooks.slack.com/services/..."
 
 ```bash
 # Setup, configuration & daemon
-agymate setup [--dry-run | --minimal]
+agymate setup [--dry-run | --minimal | --no-hooks | --no-sidecar | --no-plugin | --with-magpie]
 agymate uninstall [--dry-run | --purge]
-agymate config path | show | set <key> <val> | reset --yes
+agymate config path | show [--unmasked] | set <key> <val> | reset --yes
 agymate service status | install | restart | uninstall
 agymate serve [--addr 127.0.0.1:3778]
 
 # Status, quota, billing, search & export
 agymate status [--json]
-agymate quota [--json]
-agymate tokens --preset last_7d [--mode std|promo|nc_std|nc_promo] [--csv | --json]
+agymate quota [--best] [--pool auto|gemini|claude] [--json]
+agymate tokens --preset last_7d [--mode std|promo|nc_std|nc_promo] [--source all|antigravity|gemini-cli] [--instance main] [--csv | --json]
 agymate search "<keyword>" [--workspace <path>] [--limit 25]
 agymate export [cascade-id|latest] [--mode digest|full|handoff] [--redact] [--out recap.md]
 
 # Multi-profile isolation (main and ide are strictly read-only)
 agymate profile list
-agymate profile create <name> [--desc "Work"] [--launch]
-agymate profile launch|stop|heal|delete <name>
+agymate profile create <name> [--desc "Work"] [--links full|minimal|none] [--inherit host] [--no-mcp] [--launch]
+agymate profile launch|stop|delete <name>
+agymate profile heal [name|--all] [--sync-env] [--upgrade-links] [--policy full|minimal|none]
 agymate profile sync [name...] [--restart]        # Converge profiles after a client update (purge stale caches / graceful restart)
+agymate profile bind <path> <instance> | unbind <path> | bindings [--json]
 
 # Google Colab compute pool
 agymate colab [--json]
@@ -165,10 +167,13 @@ agymate dock prepare-pool --dir <parent-dir> [--count 2]
 agymate dock run --dir <project-dir> --brief <brief.md> [--timeout 15] [--quality-gate]
 agymate dock followup --conv-id <conv_id> --dir <project-dir> --text "Add unit tests"
 agymate dock stop --conv-id <conv_id> | resume | print-mcp-config
+agymate dock steer --conv-id <conv_id> --dir <project-dir> --text "Switch focus to tests"
+agymate dock conv-health --conv-id <conv_id> [--json]
+agymate dock rename-conv --conv-id <conv_id> --title "<title>"
 agymate dock mcp                                      # Zero-dependency Pure Go stdio MCP server
 
 # Health audit, cache, HUD & Antigravity Chinese UI localization
-agymate launch [workspace] [--ide] [--install-app]   # Launch official Antigravity with HUD + Chinese UI
+agymate launch [workspace] [--ide] [--no-cdp] [--restart] [--install-app]   # Launch official Antigravity with HUD + Chinese UI
 agymate zh on [--builtin | --script <path>] | off    # Toggle built-in Antigravity Chinese UI engine
 agymate zh status | inject
 agymate doctor [--fix] [--json] [--redact]
@@ -182,16 +187,17 @@ agymate cache scan | clean [--keep 20]
 See [SECURITY.md](SECURITY.md) for the full threat model and vulnerability reporting instructions. In short:
 
 - **100% Local Loopback**: Strictly enforces loopback remote IPs, `Host` allowlist, `Origin` filtering, and per-installation `X-AgyMate-Token` (`0600`) on all mutating HTTP routes.
-- **Strictly Read-Only Telemetry**: SQLite databases are opened with `mode=ro&_pragma=query_only(1)`.
+- **Strictly Read-Only Telemetry**: Antigravity SQLite databases are opened with `mode=ro&_pragma=query_only(1)`, and Gemini CLI session JSON logs (`~/.gemini/tmp/`) are scanned read-only.
+- **ToS-Safe Boundaries**: AgyMate provides compliant read-only monitoring, isolated `--user-data-dir` sandboxes, and `quota --best` recommendations only — it never builds OAuth reverse-proxy gateways, pools subscription tokens, spoofs device fingerprints, or sends synthetic wake-up crons.
 - **No Keychain Secret Extraction**: macOS health checks inspect Keychain metadata only and never pass `-w`.
-- **Safe Bug Reports**: Run `agymate doctor --redact --json` to strip home paths and email prefixes before sharing diagnostics.
+- **Safe Bug Reports**: Run `agymate doctor --redact --json` (including `agent_config` validation for MCP/Hooks/Skills/Rules) to strip home paths and email prefixes before sharing diagnostics.
 
 ---
 
 ## Development
 
 ```bash
-make verify       # go vet ./..., go test -race ./..., and JS syntax check
+make verify       # go vet ./..., go test -race ./..., JS syntax check, and version-check
 make cross-check  # Verify Pure Go (CGO_ENABLED=0) builds across darwin/linux/windows
 make build        # Build ./bin/agymate
 make build-app    # Build macOS desktop companion ./bin/AgyMate.app (darwin + CGO)

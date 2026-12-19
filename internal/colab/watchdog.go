@@ -145,15 +145,15 @@ print("AGYMATE_WD:" + json.dumps({"pid": p.pid, "deadlineEpoch": int(deadline)})
 	}
 	payload, ok := extractMarkerJSON(out, "AGYMATE_WD:")
 	if !ok {
-		return time.Now().Unix() + maxSec, nil
+		return 0, fmt.Errorf("未从 VM 输出中解析到看门狗状态（输出：%s）", strings.TrimSpace(out))
 	}
 	var parsed struct {
 		DeadlineEpoch int64 `json:"deadlineEpoch"`
 	}
-	if json.Unmarshal([]byte(payload), &parsed) == nil && parsed.DeadlineEpoch > 0 {
-		return parsed.DeadlineEpoch, nil
+	if err := json.Unmarshal([]byte(payload), &parsed); err != nil || parsed.DeadlineEpoch <= 0 {
+		return 0, fmt.Errorf("看门狗返回了无效截止时间：%s", payload)
 	}
-	return time.Now().Unix() + maxSec, nil
+	return parsed.DeadlineEpoch, nil
 }
 
 // ExtendWatchdog adds delta duration to the VM watchdog's deadline_epoch atomically via `colab exec`.
@@ -182,15 +182,17 @@ print("AGYMATE_WD_EXT:" + json.dumps({"deadlineEpoch": int(cfg["deadline_epoch"]
 	if err != nil {
 		return 0, fmt.Errorf("延长看门狗时长失败：%w", err)
 	}
-	if payload, ok := extractMarkerJSON(out, "AGYMATE_WD_EXT:"); ok {
-		var parsed struct {
-			DeadlineEpoch int64 `json:"deadlineEpoch"`
-		}
-		if json.Unmarshal([]byte(payload), &parsed) == nil && parsed.DeadlineEpoch > 0 {
-			return parsed.DeadlineEpoch, nil
-		}
+	payload, ok := extractMarkerJSON(out, "AGYMATE_WD_EXT:")
+	if !ok {
+		return 0, fmt.Errorf("未从 VM 输出中解析到续期结果（输出：%s）", strings.TrimSpace(out))
 	}
-	return time.Now().Unix() + addSec, nil
+	var parsed struct {
+		DeadlineEpoch int64 `json:"deadlineEpoch"`
+	}
+	if err := json.Unmarshal([]byte(payload), &parsed); err != nil || parsed.DeadlineEpoch <= 0 {
+		return 0, fmt.Errorf("看门狗续期返回了无效截止时间：%s", payload)
+	}
+	return parsed.DeadlineEpoch, nil
 }
 
 func nullableIntPy(v int64) string {

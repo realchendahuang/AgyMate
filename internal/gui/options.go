@@ -93,7 +93,7 @@ func buildShowMainJS(view string) (string, bool) {
 		return "", false
 	}
 	return fmt.Sprintf(
-		`(function(v){var el=document.querySelector('#main-nav [data-view="'+v+'"], #mobile-nav [data-view="'+v+'"]');if(el)el.click();})(%s)`,
+		`(function(v){function go(){var el=document.querySelector('#main-nav [data-view="'+v+'"], #mobile-nav [data-view="'+v+'"]');if(el)el.click();}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',go,{once:true});}else{go();}})(%s)`,
 		string(viewJSON),
 	), true
 }
@@ -156,11 +156,83 @@ func formatTraySummary(ov hub.OverviewPayload) (menuLine string, tooltip string)
 	}
 	if ov.Dock != nil {
 		if ov.Dock.Health.Paused {
-			parts = append(parts, "Dock 熔断")
+			parts = append(parts, "子代理熔断")
 		} else if len(ov.Dock.RunningTasks) > 0 {
-			parts = append(parts, fmt.Sprintf("Dock %d 跑中", len(ov.Dock.RunningTasks)))
+			parts = append(parts, fmt.Sprintf("子代理 %d 运行", len(ov.Dock.RunningTasks)))
 		}
 	}
 	line := strings.Join(parts, " · ")
 	return line, "AgyMate · " + line
+}
+
+// FormatMenuBarQuotaLabel returns a compact glanceable quota label (e.g. "G5h 62%", "C5h 40%", "Gw 18%")
+// for the macOS menu bar item, picking the lowest active quota bucket across accounts.
+// Returns "" when no valid active bucket is available.
+func FormatMenuBarQuotaLabel(ov hub.OverviewPayload) string {
+	bestPct := -1.0
+	bestRank := 99
+	bestGroup := 99
+	bestLabel := ""
+
+	for _, acct := range ov.Accounts {
+		for _, b := range acct.Buckets {
+			if b.Disabled || math.IsNaN(b.RemainingPct) || math.IsInf(b.RemainingPct, 0) || b.RemainingPct < 0 {
+				continue
+			}
+			pct := b.RemainingPct
+			if pct > 100 {
+				pct = 100
+			}
+			poolChar, poolRank := menuBarPoolToken(b.GroupName, b.DisplayName, b.BucketID)
+			winTok, winRank := menuBarWindowToken(b.Window, b.DisplayName, b.BucketID)
+
+			isBetter := bestPct < 0 || pct < bestPct-1e-9 ||
+				(math.Abs(pct-bestPct) <= 1e-9 && (winRank < bestRank || (winRank == bestRank && poolRank < bestGroup)))
+			if isBetter {
+				bestPct = pct
+				bestRank = winRank
+				bestGroup = poolRank
+				bestLabel = fmt.Sprintf("%s%s %d%%", poolChar, winTok, int(math.Round(pct)))
+			}
+		}
+	}
+	return bestLabel
+}
+
+func menuBarPoolToken(group, display, bucketID string) (string, int) {
+	combined := strings.ToLower(group + " " + display + " " + bucketID)
+	switch {
+	case strings.Contains(combined, "gemini"):
+		return "G", 0
+	case strings.Contains(combined, "claude"):
+		return "C", 1
+	default:
+		for _, s := range []string{strings.TrimSpace(group), strings.TrimSpace(display)} {
+			for _, r := range s {
+				if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') {
+					return strings.ToUpper(string(r)), 2
+				}
+			}
+		}
+		return "Q", 3
+	}
+}
+
+func menuBarWindowToken(window, display, bucketID string) (string, int) {
+	w := strings.ToLower(strings.TrimSpace(window))
+	if w == "" {
+		w = strings.ToLower(display + " " + bucketID)
+	}
+	switch {
+	case strings.Contains(w, "5h"):
+		return "5h", 0
+	case strings.Contains(w, "day"), strings.Contains(w, "daily"), strings.Contains(w, "24h"):
+		return "d", 1
+	case strings.Contains(w, "week"), strings.Contains(w, "7d"):
+		return "w", 2
+	case strings.Contains(w, "month"):
+		return "m", 3
+	default:
+		return "", 4
+	}
 }

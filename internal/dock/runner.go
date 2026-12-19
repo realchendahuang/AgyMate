@@ -35,7 +35,7 @@ func (e *Engine) StateDir() string {
 }
 
 func (e *Engine) ensureStateDirs() error {
-	return os.MkdirAll(e.tasksDirPath(), 0o755)
+	return os.MkdirAll(e.tasksDirPath(), 0o700)
 }
 
 func (e *Engine) logf(format string, args ...any) {
@@ -595,13 +595,13 @@ func (e *Engine) ProbeModelTier(ctx context.Context) (bool, string, string) {
 func createTaskDir(projectDir string) (string, string, error) {
 	base := time.Now().Format("20060102-150405")
 	root := filepath.Join(projectDir, ".gemini-task")
-	if err := os.MkdirAll(root, 0o755); err != nil {
+	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", "", err
 	}
 	candidate := base
 	for idx := 1; ; idx++ {
 		dir := filepath.Join(root, candidate)
-		err := os.Mkdir(dir, 0o755)
+		err := os.Mkdir(dir, 0o700)
 		if err == nil {
 			return candidate, dir, nil
 		}
@@ -641,7 +641,7 @@ func latestTaskDirMtime(taskDir string) float64 {
 }
 
 func saveTaskState(stateFile string, st *TaskState) {
-	_ = WriteJSONAtomic(stateFile, st, 0o644)
+	_ = WriteJSONAtomic(stateFile, st, 0o600)
 }
 
 func (e *Engine) dispatchNewConversationLocked(
@@ -1044,6 +1044,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 
 			// Step 1 (short lock): read pool & reap dead leases & check preventive restart
 			var prefCandidates, exclCandidates []string
+			checkedRestartThisIter := false
 			lease1, locked1, lerr1 := AcquireFairLock(ctx, e.stateDir, "pool-read", LockPriorityLow, time.Until(dispatchDeadline))
 			if lerr1 != nil {
 				return e.handlePreStartCancel(stateFile, state, queuedTime, lerr1)
@@ -1060,6 +1061,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 			if ReapDeadPoolLeases(pool1) {
 				_ = e.SavePool(pool1)
 			}
+			checkedRestartThisIter = true
 			if restarted, _ := e.MaybeAutoRestartLocked(ctx, pool1, "dispatch"); restarted {
 				pool1 = e.LoadPool()
 				if ReapDeadPoolLeases(pool1) {
@@ -1130,8 +1132,12 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 						} else {
 							foundHealthy = true
 						}
+					case chkCode == 0 && chkData.OK && !chkData.ConvFound:
+						precheckedBad[cid] = struct{}{}
+						e.logf("跳过候选复用会话 %s：侧边栏未找到该会话。", cid)
 					default:
-						foundHealthy = true
+						precheckedBad[cid] = struct{}{}
+						e.logf("跳过候选复用会话 %s：实时 conv-status 失败（code=%d：%s）。", cid, chkCode, firstNonEmptyStr(chkData.Error, "helper error"))
 					}
 					leaseChk.Release()
 				}
@@ -1157,10 +1163,12 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 			if ReapDeadPoolLeases(pool3) {
 				_ = e.SavePool(pool3)
 			}
-			if restarted, _ := e.MaybeAutoRestartLocked(ctx, pool3, "dispatch"); restarted {
-				pool3 = e.LoadPool()
-				if ReapDeadPoolLeases(pool3) {
-					_ = e.SavePool(pool3)
+			if !checkedRestartThisIter {
+				if restarted, _ := e.MaybeAutoRestartLocked(ctx, pool3, "dispatch"); restarted {
+					pool3 = e.LoadPool()
+					if ReapDeadPoolLeases(pool3) {
+						_ = e.SavePool(pool3)
+					}
 				}
 			}
 			preferredConvs, excludedConvs := e.PoolCandidatesForMount(pool3, firstNonEmptyStr(mountDir, projectDir), time.Now())
@@ -1458,23 +1466,28 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 					qOK, qIssues := CheckResultQuality(resultPath, briefDst, projectDir)
 					if !qOK {
 						if qualityFollowupCount < MaxQualityFollowups && activeConvID != "" {
-							qualityFollowupCount++
-							StripTrailingDone(resultPath)
-							qPrompt := BuildQualityFollowupPrompt(projectDir, actualMount, taskID, qIssues, qualityFollowupCount)
-							qCode, qData := e.ContinueConvLocked(ctx, activeConvID, actualMount, qPrompt)
-							state.QualityFollowups = qualityFollowupCount
-							state.QualityIssues = qIssues
-							state.AppCheckedAt = time.Now().Format("2006-01-02T15:04:05")
-							if qCode == 0 && qData.OK && qData.Continued {
-								touchAliveFile(taskDir, time.Now())
-								state.AppState = "working"
-								saveTaskState(stateFile, state)
-								e.logf("任务 %s 交回自检未过（%s），已同会话追问第 %d/%d 轮。", taskID, strings.Join(qIssues, "；"), qualityFollowupCount, MaxQualityFollowups)
-								continue
+							if serr := StripTrailingDone(resultPath); serr != nil {
+								e.logf("警告：任务 %s 移除末尾 DONE 失败（%v），跳过追问并降级为 partial 交回。", taskID, serr)
+							} else {
+								qualityFollowupCount++
+								qPrompt := BuildQualityFollowupPrompt(projectDir, actualMount, taskID, qIssues, qualityFollowupCount)
+								qCode, qData := e.ContinueConvLocked(ctx, activeConvID, actualMount, qPrompt)
+								state.QualityFollowups = qualityFollowupCount
+								state.QualityIssues = qIssues
+								state.AppCheckedAt = time.Now().Format("2006-01-02T15:04:05")
+								if qCode == 0 && qData.OK && qData.Continued {
+									touchAliveFile(taskDir, time.Now())
+									state.AppState = "working"
+									saveTaskState(stateFile, state)
+									e.logf("任务 %s 交回自检未过（%s），已同会话追问第 %d/%d 轮。", taskID, strings.Join(qIssues, "；"), qualityFollowupCount, MaxQualityFollowups)
+									continue
+								}
+								e.logf("警告：任务 %s 交回自检追问发送失败（退出码 %d），降级为 partial 交回。", taskID, qCode)
 							}
-							e.logf("警告：任务 %s 交回自检追问发送失败（退出码 %d），降级为 partial 交回。", taskID, qCode)
 						}
-						DowngradeResultToPartial(resultPath, qIssues)
+						if derr := DowngradeResultToPartial(resultPath, qIssues); derr != nil {
+							e.logf("警告：任务 %s 降级 result.md 为 partial 失败：%v", taskID, derr)
+						}
 						state.QualityDowngraded = true
 						state.QualityIssues = qIssues
 						e.logf("任务 %s 追问 %d/%d 轮后仍未达标，已降级为 状态: partial 交回主线。", taskID, qualityFollowupCount, MaxQualityFollowups)
@@ -1532,24 +1545,31 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 		// Consume mid-flight steer file if present
 		if steerFilePath != "" && activeConvID != "" {
 			if st, serr := os.Stat(steerFilePath); serr == nil && !st.IsDir() {
-				rawMsg, _ := os.ReadFile(steerFilePath)
-				steerMsg := strings.TrimSpace(string(rawMsg))
+				pending := fmt.Sprintf("%s.%d.pending", steerFilePath, steeredCount+1)
 				consumed := fmt.Sprintf("%s.%d.done", steerFilePath, steeredCount+1)
-				if os.Rename(steerFilePath, consumed) != nil {
-					_ = os.Remove(steerFilePath)
-				}
-				if steerMsg != "" {
-					steerPrompt := BuildSteerPrompt(projectDir, actualMount, taskID, steerMsg)
-					if okS, errS, _ := e.SteerConvLocked(ctx, activeConvID, actualMount, steerPrompt); okS {
-						steeredCount++
-						state.Steered = steeredCount
-						state.AppState = "working"
-						state.AppCheckedAt = time.Now().Format("2006-01-02T15:04:05")
-						touchAliveFile(taskDir, time.Now())
-						saveTaskState(stateFile, state)
-						e.logf("任务 %s 已执行第 %d 次中途插话（会话=%s），继续等待结果...", taskID, steeredCount, activeConvID)
+				if rerr := os.Rename(steerFilePath, pending); rerr != nil {
+					e.logf("警告：任务 %s 暂存中途插话文件失败（保留原文件）：%v", taskID, rerr)
+				} else {
+					rawMsg, _ := os.ReadFile(pending)
+					steerMsg := strings.TrimSpace(string(rawMsg))
+					if steerMsg == "" {
+						_ = os.Rename(pending, consumed)
 					} else {
-						e.logf("警告：任务 %s 中途插话失败：%s", taskID, errS)
+						steerPrompt := BuildSteerPrompt(projectDir, actualMount, taskID, steerMsg)
+						if okS, errS, _ := e.SteerConvLocked(ctx, activeConvID, actualMount, steerPrompt); okS {
+							_ = os.Rename(pending, consumed)
+							steeredCount++
+							state.Steered = steeredCount
+							state.AppState = "working"
+							state.AppCheckedAt = time.Now().Format("2006-01-02T15:04:05")
+							touchAliveFile(taskDir, time.Now())
+							saveTaskState(stateFile, state)
+							e.logf("任务 %s 已执行第 %d 次中途插话（会话=%s），继续等待结果...", taskID, steeredCount, activeConvID)
+						} else {
+							failedPath := fmt.Sprintf("%s.%d.failed", steerFilePath, steeredCount+1)
+							_ = os.Rename(pending, failedPath)
+							e.logf("警告：任务 %s 中途插话失败（已保留于 %s）：%s", taskID, failedPath, errS)
+						}
 					}
 				}
 			}
@@ -1865,7 +1885,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 									redispatchCount++
 									localExcluded[oldCID] = struct{}{}
 									fVal := false
-									e.ReleasePoolLease(ctx, leasedConvID, myPID, taskID, &fVal, "failed")
+									e.ReleasePoolLease(context.Background(), leasedConvID, myPID, taskID, &fVal, "failed")
 									leasedConvID = ""
 									rCode, rResp, newCID := e.dispatchNewConversationLocked(
 										ctx, projectDir, mountDir, prompt, taskID, myPID,

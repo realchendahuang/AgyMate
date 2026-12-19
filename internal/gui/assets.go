@@ -470,7 +470,13 @@ func newDesktopAssetHandler(backend *hubBackend, actions desktopActions) http.Ha
 			}
 		}
 
-		w.Header().Set("Cache-Control", "no-store")
+		if strings.HasPrefix(path, "/fonts/") {
+			w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+		} else if strings.HasSuffix(path, ".svg") || strings.HasSuffix(path, ".png") {
+			w.Header().Set("Cache-Control", "private, max-age=3600")
+		} else {
+			w.Header().Set("Cache-Control", "private, max-age=60")
+		}
 		fileSrv.ServeHTTP(w, r)
 	})
 }

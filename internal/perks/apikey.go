@@ -74,15 +74,36 @@ func SaveAPIKey(keyFilePath, rawKey string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("创建配置目录失败：%w", err)
 	}
-	tmp := keyFilePath + ".tmp"
-	if err := os.WriteFile(tmp, []byte(key+"\n"), 0o600); err != nil {
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(keyFilePath)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("创建临时密钥文件失败：%w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("设置密钥文件权限失败：%w", err)
+	}
+	if _, err := tmp.Write([]byte(key + "\n")); err != nil {
+		_ = tmp.Close()
 		return fmt.Errorf("写入临时密钥文件失败：%w", err)
 	}
-	if err := os.Rename(tmp, keyFilePath); err != nil {
-		_ = os.Remove(tmp)
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("刷新密钥文件失败：%w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("关闭临时密钥文件失败：%w", err)
+	}
+	if err := os.Rename(tmpPath, keyFilePath); err != nil {
 		return fmt.Errorf("保存密钥文件失败：%w", err)
 	}
-	_ = os.Chmod(keyFilePath, 0o600)
+	cleanup = false
 	return nil
 }
 
@@ -139,7 +160,11 @@ func VerifyAPIKey(ctx context.Context, rawKey, source, envVar, baseURL string, h
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if rerr != nil {
+		st.Error = fmt.Sprintf("读取模型列表响应失败：%v", rerr)
+		return st
+	}
 	if resp.StatusCode != http.StatusOK {
 		var errPayload struct {
 			Error struct {
@@ -202,8 +227,9 @@ func BuildExportSnippets(keyFilePath string, st APIKeyStatus) []ExportSnippet {
 	keyExpr := `"YOUR_GEMINI_API_KEY"`
 	zshExport := `export GEMINI_API_KEY="YOUR_GEMINI_API_KEY"`
 	if st.Source == "file" {
-		keyExpr = fmt.Sprintf(`"$(cat %q)"`, keyFilePath)
-		zshExport = fmt.Sprintf(`export GEMINI_API_KEY="$(cat %q)"`, keyFilePath)
+		quotedPath := "'" + strings.ReplaceAll(keyFilePath, "'", "'\\''") + "'"
+		keyExpr = fmt.Sprintf(`"$(cat %s)"`, quotedPath)
+		zshExport = fmt.Sprintf(`export GEMINI_API_KEY="$(cat %s)"`, quotedPath)
 	} else if st.Source == "env" && st.EnvVarName != "" {
 		keyExpr = fmt.Sprintf(`"$%s"`, st.EnvVarName)
 		zshExport = fmt.Sprintf(`export GEMINI_API_KEY="$%s"`, st.EnvVarName)

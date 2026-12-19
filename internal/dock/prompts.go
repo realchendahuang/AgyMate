@@ -2,6 +2,7 @@ package dock
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,9 +20,19 @@ var (
 	criteriaTestRe          = regexp.MustCompile(`(?i)(测试|单测|pytest|go test|npm test|test|通过)`)
 	verifyBodyRe            = regexp.MustCompile(`(?ms)^\s*(?:#{1,4}\s*|\*\*|[-*]\s*)?验证(?:\*\*|\s*[:：]|\s*$)(.*?)(?:^\s*(?:#{1,4}\s*|\*\*|[-*]\s*)?(?:没做完|要我接手)(?:\*\*|\s*[:：]|\s*$)|\z)`)
 	hasDigitRe              = regexp.MustCompile(`\d+`)
+	sectionRegexMap         = func() map[string]*regexp.Regexp {
+		m := make(map[string]*regexp.Regexp, len(qualityRequiredSections))
+		for _, sec := range qualityRequiredSections {
+			m[sec] = regexp.MustCompile(`(?m)^\s*(?:#{1,4}\s*|\*\*|[-*]\s*)?` + regexp.QuoteMeta(sec) + `(?:\*\*|\s*[:：]|\s*$)`)
+		}
+		return m
+	}()
 )
 
 func sectionRegex(sec string) *regexp.Regexp {
+	if re, ok := sectionRegexMap[sec]; ok {
+		return re
+	}
 	return regexp.MustCompile(`(?m)^\s*(?:#{1,4}\s*|\*\*|[-*]\s*)?` + regexp.QuoteMeta(sec) + `(?:\*\*|\s*[:：]|\s*$)`)
 }
 
@@ -138,12 +149,34 @@ func CheckResultDone(resultPath string) (bool, string) {
 	if err != nil || st.IsDir() {
 		return false, "result.md 尚未生成"
 	}
-	raw, err := os.ReadFile(resultPath)
+	f, err := os.Open(resultPath)
 	if err != nil {
 		return false, fmt.Sprintf("读取 result.md 失败：%v", err)
 	}
+	defer f.Close()
+
+	const tailBytes = 4096
+	offset := int64(0)
+	if st.Size() > tailBytes {
+		offset = st.Size() - tailBytes
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return false, fmt.Sprintf("读取 result.md 失败：%v", err)
+		}
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, tailBytes))
+	if err != nil {
+		return false, fmt.Sprintf("读取 result.md 失败：%v", err)
+	}
+	text := string(raw)
+	if offset > 0 && !strings.Contains(text, "\n") {
+		preview := strings.TrimSpace(text)
+		if runes := []rune(preview); len(runes) > 60 {
+			preview = string(runes[:60])
+		}
+		return false, fmt.Sprintf("result.md 已生成但尚未写完（当前末行：%s）", preview)
+	}
 	var last string
-	for _, ln := range strings.Split(string(raw), "\n") {
+	for _, ln := range strings.Split(text, "\n") {
 		t := strings.TrimSpace(ln)
 		if t != "" {
 			last = t
@@ -164,10 +197,10 @@ func CheckResultDone(resultPath string) (bool, string) {
 }
 
 // StripTrailingDone removes the trailing DONE marker so quality followups can append and re-close.
-func StripTrailingDone(resultPath string) {
+func StripTrailingDone(resultPath string) error {
 	raw, err := os.ReadFile(resultPath)
 	if err != nil {
-		return
+		return err
 	}
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
 	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
@@ -180,14 +213,14 @@ func StripTrailingDone(resultPath string) {
 	if out != "" {
 		out += "\n"
 	}
-	_ = os.WriteFile(resultPath, []byte(out), 0o600)
+	return AtomicWriteFile(resultPath, []byte(out), 0o600)
 }
 
 // DowngradeResultToPartial rewrites the first line to "状态: partial" after quality gate exhaustion.
-func DowngradeResultToPartial(resultPath string, issues []string) {
+func DowngradeResultToPartial(resultPath string, issues []string) error {
 	raw, err := os.ReadFile(resultPath)
 	if err != nil {
-		return
+		return err
 	}
 	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
 	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
@@ -209,7 +242,7 @@ func DowngradeResultToPartial(resultPath string, issues []string) {
 		lines = append([]string{"状态: partial"}, lines...)
 	}
 	lines = append(lines, "", fmt.Sprintf("[自动自检降级] 追问 %d 轮后仍未满足：%s", MaxQualityFollowups, strings.Join(issues, "；")), "DONE")
-	_ = os.WriteFile(resultPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	return AtomicWriteFile(resultPath, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 }
 
 // DetectBriefModelTier inspects the brief for [重] / [方案] heavy-thinking markers.

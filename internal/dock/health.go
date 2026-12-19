@@ -9,12 +9,21 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
-	pauseFilename         = "gemini-app-paused"
-	failureLedgerFilename = "gemini-app-health.json"
+	pauseFilename          = "gemini-app-paused"
+	failureLedgerFilename  = "gemini-app-health.json"
+	alertsLogMaxBytes      = 512 << 10
+	alertsLogKeepLines     = 500
+	metricsCompactMinBytes = 24 << 10
+)
+
+var (
+	healthStateMu sync.Mutex
+	healthLogMu   sync.Mutex
 )
 
 func (e *Engine) metricsFilePath() string {
@@ -39,17 +48,24 @@ func (e *Engine) failureLedgerPath() string {
 
 // RecordLocalAlert appends an alert entry to alerts.jsonl and logs to stderr/callback.
 func (e *Engine) RecordLocalAlert(kind, text string) {
-	_ = os.MkdirAll(e.stateDir, 0o755)
+	_ = os.MkdirAll(e.stateDir, 0o700)
 	entry := map[string]string{
 		"ts":   time.Now().Format("2006-01-02T15:04:05"),
 		"kind": kind,
 		"text": text,
 	}
 	if raw, err := json.Marshal(entry); err == nil {
-		if f, err := os.OpenFile(e.alertsFilePath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+		healthLogMu.Lock()
+		path := e.alertsFilePath()
+		if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
 			_, _ = f.Write(append(raw, '\n'))
+			st, serr := f.Stat()
 			_ = f.Close()
+			if serr == nil && st.Size() > alertsLogMaxBytes {
+				trimJSONLLines(path, alertsLogKeepLines)
+			}
 		}
+		healthLogMu.Unlock()
 	}
 	e.logf("%s", text)
 }
@@ -60,7 +76,7 @@ func (e *Engine) RecordHelperMetric(subcmd string, durSec float64, ok, timedOut 
 	if subcmd != "conv-status" && subcmd != "dispatch" {
 		return
 	}
-	_ = os.MkdirAll(e.stateDir, 0o755)
+	_ = os.MkdirAll(e.stateDir, 0o700)
 	if durSec < 0 {
 		durSec = 0
 	}
@@ -76,13 +92,19 @@ func (e *Engine) RecordHelperMetric(subcmd string, durSec float64, ok, timedOut 
 	if err != nil {
 		return
 	}
+	healthLogMu.Lock()
+	defer healthLogMu.Unlock()
 	path := e.metricsFilePath()
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}
 	_, _ = f.Write(append(raw, '\n'))
+	st, serr := f.Stat()
 	_ = f.Close()
+	if serr != nil || st.Size() < metricsCompactMinBytes {
+		return
+	}
 
 	all, err := os.ReadFile(path)
 	if err != nil {
@@ -91,7 +113,7 @@ func (e *Engine) RecordHelperMetric(subcmd string, durSec float64, ok, timedOut 
 	lines := strings.Split(strings.TrimRight(string(all), "\n"), "\n")
 	if len(lines) > HelperMetricsMaxLines {
 		kept := strings.Join(lines[len(lines)-HelperMetricsKeepLines:], "\n") + "\n"
-		_ = AtomicWriteFile(path, []byte(kept), 0o644)
+		_ = AtomicWriteFile(path, []byte(kept), 0o600)
 	}
 }
 
@@ -128,7 +150,7 @@ func (e *Engine) LoadAppHealthState() AppHealthState {
 
 // SaveAppHealthState writes app_health.json atomically.
 func (e *Engine) SaveAppHealthState(st AppHealthState) {
-	_ = WriteJSONAtomic(e.appHealthFilePath(), st, 0o644)
+	_ = WriteJSONAtomic(e.appHealthFilePath(), st, 0o600)
 }
 
 // SlowEvalDetails holds quantitative latency signals from EvaluateAppSlow.
@@ -247,15 +269,20 @@ func (e *Engine) ShouldAttemptAutoRestart() bool {
 // InspectComposerDraft reads whether Gemini.app's composer contains an unsent draft
 // without activating the window or touching the clipboard.
 func (e *Engine) InspectComposerDraft(ctx context.Context, includeText bool) (bool, int, string) {
+	hasDraft, draftLen, draftText, _ := e.inspectComposerDraftChecked(ctx, includeText)
+	return hasDraft, draftLen, draftText
+}
+
+func (e *Engine) inspectComposerDraftChecked(ctx context.Context, includeText bool) (bool, int, string, bool) {
 	args := []string{"composer-ready"}
 	if includeText {
 		args = append(args, "--include-draft")
 	}
 	code, resp := e.RunHelperJSON(ctx, args, 5*time.Second)
-	if code != 0 {
-		return false, 0, ""
+	if code != 0 || !resp.OK {
+		return false, 0, "", false
 	}
-	return resp.ComposerHasDraft, resp.ComposerDraftLen, resp.ComposerDraftText
+	return resp.ComposerHasDraft, resp.ComposerDraftLen, resp.ComposerDraftText, true
 }
 
 // BackupComposerDraft persists unsent draft text to a 0600 file before a forced slow-restart.
@@ -263,7 +290,7 @@ func (e *Engine) BackupComposerDraft(draftText string) string {
 	if strings.TrimSpace(draftText) == "" {
 		return ""
 	}
-	_ = os.MkdirAll(e.stateDir, 0o755)
+	_ = os.MkdirAll(e.stateDir, 0o700)
 	name := fmt.Sprintf("draft-backup-%s-%d.txt", time.Now().Format("20060102-150405"), os.Getpid())
 	path := filepath.Join(e.stateDir, name)
 	if err := AtomicWriteFile(path, []byte(draftText), 0o600); err != nil {
@@ -298,7 +325,10 @@ func (e *Engine) MaybeAutoRestartLocked(ctx context.Context, pool *PoolState, tr
 			}
 			beforeTiming = fmt.Sprintf("连续 %d 次 dispatch 超时", streak)
 		}
-		if hasDraft, draftLen, draftText := e.InspectComposerDraft(ctx, true); hasDraft {
+		hasDraft, draftLen, draftText, ok := e.inspectComposerDraftChecked(ctx, true)
+		if !ok {
+			e.logf("警告：故障重启前检查输入框草稿失败，无法确认是否存在未发送草稿。")
+		} else if hasDraft {
 			if backupPath := e.BackupComposerDraft(draftText); backupPath != "" {
 				e.logf("检测到输入框未发送草稿（%d 字），故障重启前已备份至 %s", draftLen, backupPath)
 			}
@@ -307,7 +337,12 @@ func (e *Engine) MaybeAutoRestartLocked(ctx context.Context, pool *PoolState, tr
 		uptimeSec, running := GetGeminiAppUptimeSec()
 		maxUp := e.maxUptimeSec()
 		if running && uptimeSec >= maxUp && !HasBusyPoolConvs(pool) {
-			if hasDraft, draftLen, _ := e.InspectComposerDraft(ctx, false); hasDraft {
+			hasDraft, draftLen, _, ok := e.inspectComposerDraftChecked(ctx, false)
+			if !ok {
+				e.logf("跳过主动预防重启：检查输入框草稿失败，避免误丢未发送草稿。")
+				return false, "composer_check_failed"
+			}
+			if hasDraft {
 				e.logf("跳过主动预防重启：检测到 Gemini 输入框存在未发送草稿（%d 字），待发送或清空后再重启。", draftLen)
 				return false, "composer_draft"
 			}
@@ -425,11 +460,14 @@ func (e *Engine) IsPaused() (bool, *PauseReceipt) {
 
 // ClearPause removes the circuit-breaker pause marker and resets the failure streak ledger.
 func (e *Engine) ClearPause() error {
+	healthStateMu.Lock()
 	if err := os.Remove(e.pauseFilePath()); err != nil && !os.IsNotExist(err) {
+		healthStateMu.Unlock()
 		return err
 	}
 	ledger := FailureStreakLedger{Recent: [][]string{}, Paused: false}
-	_ = WriteJSONAtomic(e.failureLedgerPath(), ledger, 0o644)
+	_ = WriteJSONAtomic(e.failureLedgerPath(), ledger, 0o600)
+	healthStateMu.Unlock()
 	e.emit(Event{
 		Kind:      EventPoolUpdated,
 		Timestamp: time.Now(),
@@ -445,7 +483,8 @@ func (e *Engine) RegisterOutcome(runID, failureKind string) bool {
 	if runID == "" {
 		return false
 	}
-	_ = os.MkdirAll(e.stateDir, 0o755)
+	healthStateMu.Lock()
+	_ = os.MkdirAll(e.stateDir, 0o700)
 	var ledger FailureStreakLedger
 	ReadJSONFile(e.failureLedgerPath(), &ledger)
 
@@ -493,13 +532,14 @@ func (e *Engine) RegisterOutcome(runID, failureKind string) bool {
 					Reason: failureKind,
 					At:     time.Now().Format(time.RFC3339),
 				}
-				_ = WriteJSONAtomic(e.pauseFilePath(), receipt, 0o644)
+				_ = WriteJSONAtomic(e.pauseFilePath(), receipt, 0o600)
 				tripped = true
 			}
 			ledger.Paused = true
 		}
 	}
-	_ = WriteJSONAtomic(e.failureLedgerPath(), ledger, 0o644)
+	_ = WriteJSONAtomic(e.failureLedgerPath(), ledger, 0o600)
+	healthStateMu.Unlock()
 
 	if tripped {
 		msg := fmt.Sprintf("GeminiDock 连续 %d 次出现同类失败（%s），已自动触发停工熔断；排查修复后可在控制台或执行 `agymate dock resume` 恢复。", FailureStreakThreshold, failureKind)

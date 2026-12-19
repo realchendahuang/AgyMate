@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -734,13 +733,6 @@ func cmdDockPrintMCPConfig() *cobra.Command {
 		Short: "打印各宿主 Agent（Antigravity / Codex / Claude Code / Cursor）接入纯 Go MCP 的配置片段",
 		Run: func(_ *cobra.Command, _ []string) {
 			binPath := config.ResolveCLIBinary("", "")
-			if binPath == "" {
-				if exe, err := os.Executable(); err == nil {
-					binPath = exe
-				} else {
-					binPath = filepath.Join(config.HostHomeDir(), ".local", "bin", "agymate")
-				}
-			}
 			snippet := map[string]any{
 				"mcpServers": map[string]any{
 					"gemini-app": map[string]any{

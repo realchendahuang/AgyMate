@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -95,6 +96,17 @@ func IsPIDAlive(pid int) bool {
 }
 
 func configureDetachedProcess(_ *exec.Cmd) {}
+
+// createWindowsJunction creates an NTFS directory junction via PowerShell using
+// environment variables instead of interpolating paths into a cmd.exe command line.
+func createWindowsJunction(src, dst string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-Command",
+		`New-Item -ItemType Junction -Path $env:AGYMATE_LINK_DST -Target $env:AGYMATE_LINK_SRC -Force | Out-Null`)
+	cmd.Env = append(os.Environ(), "AGYMATE_LINK_SRC="+src, "AGYMATE_LINK_DST="+dst)
+	return cmd.Run() == nil
+}
 
 func stopProcessTree(pid int, force bool) error {
 	if pid <= 0 || !IsPIDAlive(pid) {

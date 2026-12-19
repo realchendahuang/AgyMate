@@ -2,6 +2,33 @@
 
 All notable changes to AgyMate are documented in this file.
 
+## [0.8.0] - 2026-12-20
+
+### Added
+- **Unified Ecosystem Capabilities (Strictly ToS-Safe & Read-Only)**:
+  - **Gemini CLI Read-Only Billing Aggregation**: Scans `~/.gemini/tmp/**/chats/session-*.json` strictly read-only with mtime/size caching and deduplication, merging `gemini-cli` usage into `agymate tokens --source all|antigravity|gemini-cli` and `/api/telemetry?source=...` (the dashboard source toggle stays hidden when no Gemini CLI logs exist).
+  - **Workspace → Instance Bindings**: Added optional `workspaceBindings` in `config.json` with longest path-boundary prefix matching (`agymate profile bind|unbind|bindings`), allowing `agymate launch <workspace>` to route straight to the bound sandbox without touching OS Keychain secrets.
+  - **Agent Config Silent-Failure Diagnostics (`agent_config`)**: New read-only `agymate doctor` check validating `mcp_config.json` / `settings.json`, `hooks.json` command executability, `skills/*/SKILL.md` frontmatter, and empty/oversized `GEMINI.md` / `AGENTS.md` without exposing secrets or file contents.
+  - **macOS Menu Bar Quota Glance**: `AgyMate.app` tray displays the tightest active quota bucket (e.g. `G5h 62%`) reusing the existing refresh cycle with a toggleable menu item.
+  - **Compliant Read-Only Quota Recommendation (`agymate quota --best`)**: Pure read-only recommendation (`GET /api/quota/recommend?pool=auto|gemini|claude`) selecting the healthiest non-mismatched instance with the highest remaining quota. **Explicitly excludes** OAuth reverse-proxy gateways, token pooling, device-fingerprint spoofing, and synthetic wake-up crons to stay fully compliant with Google ToS.
+
+### Changed
+- **Extreme Minimalist UI & Tone UI v1.3 Alignment (100/100)**:
+  - Slimmed `frontend/tokens.css` (`243.6 KB → 89.3 KB`, **−63.4%**, synced to `magpie-plugin/page/tone.css`) and `internal/cdp/zh_inject.js` (`431.4 KB → 388.6 KB`, **−42.8 KB**).
+  - Unified A-wing brand mark across Web UI, SVG/PNG recap export cards, MCP App, Magpie, and Antigravity plugin; collapsed Quick Panel (`404px`) to 4 core tabs; locked font weights to `400/500/600` (`data-tone-font="system"` on Magpie host).
+  - Achieved `100/100` (`0E/0W`) across all 4 `tone.mjs verify` viewports, `verify --motion` (`errors=0`, `loaf=0`), and lossless `ZH → EN → ZH` roundtrip switching without mutating user-generated text.
+- **Build, CI/Release & Packaging Hardening**:
+  - Single-source `VERSION` read from `internal/version/version.go`, new `make version-check`, file-dependency rebuild rules for `internal/mcpapp/dist/app.html`, `ditto` atomic `.app` swap in `make install-app`, POSIX positional-arg safety + CRLF/`*` checksum handling + rate-limit guidance in `scripts/get.sh`, read-only `go mod tidy -diff` and OFL font licenses in `.goreleaser.yaml`, and aligned `ci.yml` / `release.yml` checks (including Darwin `SDK_VER` `CGO_LDFLAGS`).
+  - Updated `NOTICE` (`github.com/wailsapp/wails/v3`, MIT), `SECURITY.md` (`gemini_api_key` and `dock` `0600` artifacts), and `CONTRIBUTING.md`.
+
+### Fixed
+- **Security, Isolation & Billing Reliability**:
+  - Enforced `uuidRe` validation on `ExportConversation` to block path traversal (`400 Bad Request`).
+  - Prevented cross-account quota contamination into sandbox `QuotaHistory` when `accountMismatch` is detected.
+  - Switched `PUT /api/config` to nested deep merge (enabling partial updates and disabling Colab cleanly), rejected malformed JSON/enum fallbacks, and masked secret output in `agymate config set`.
+  - Guarded `uninstall --purge` against deleting shared parent directories and skipped host `launchctl bootout` / `magpie plugin rm` when running with isolated `HOME` / `AGYMATE_CONFIG` / `AGYMATE_STATE`.
+  - Hardened Colab `nuke` error reporting, watchdog/cost-guard failure handling, `dock` fair locking & `0700`/`0600` permissions, explicit errors on non-`-` `AGYMATE_CODESIGN_IDENTITY` signing failures (removing `--deep` for real certs), and fixed the midnight boundary bug in `internal/telemetry/store_test.go`.
+
 ## [0.7.2] - 2026-12-19
 
 ### Changed

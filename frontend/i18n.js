@@ -35,6 +35,50 @@
     '开启转发': 'Start Tunnel',
     '深度体检': 'Run Audit',
     '自动识别套餐': 'Auto-detect Tier',
+    'Ultra 20x ($200/月)': 'Ultra 20x ($200/mo)',
+    'Ultra 5x ($100/月)': 'Ultra 5x ($100/mo)',
+    'Pro ($20/月)': 'Pro ($20/mo)',
+    '主导航': 'Primary navigation',
+    '设置分组': 'Settings sections',
+    '卡片主题': 'Card theme',
+    '订阅套餐档位': 'Subscription tier',
+    '每实例保留条数': 'Sessions kept per profile',
+    '检测中…': 'Checking…',
+    '加速卡': 'GPU',
+    '加速卡规格': 'GPU Type',
+    '量化精度': 'Quantization',
+    'Hugging Face GGUF 仓库': 'Hugging Face GGUF repo',
+    'VM 端口': 'VM port',
+    '会话名': 'Session name',
+    '会话名（可选）': 'Session name (optional)',
+    '会话 ID（可选）': 'Session ID (optional)',
+    '侧栏标题（可选）': 'Sidebar title (optional)',
+    '项目目录': 'Project folder',
+    '~/code 或 ~/Projects': '~/code or ~/Projects',
+    '超时上限 (分钟)': 'Timeout (min)',
+    '五段式质量门禁': 'Quality gate',
+    '允许弹文件夹菜单建槽': 'Allow folder menu slot creation',
+    '预建数量': 'Slot count',
+    '高系统内存 (--high-mem)': 'High RAM (--high-mem)',
+    '看门狗时长 (h)': 'Watchdog (h)',
+    '看门狗最长运行 (小时)': 'Max runtime (h)',
+    '空闲释放 (m)': 'Idle stop (m)',
+    '空闲自动释放 (分钟)': 'Idle stop (min)',
+    '上限': 'Cap',
+    '底线': 'Floor',
+    '可选': 'Optional',
+    '复用已有会话': 'Reuse session',
+    'OpenAI 模型别名': 'OpenAI model alias',
+    'CPU 仅计算': 'CPU only',
+    '配置中': 'Provisioning',
+    '部署中': 'Deploying',
+    '已完成': 'Done',
+    '已失败': 'Failed',
+    '已停止': 'Stopped',
+    '已打开': 'Open',
+    '启动中': 'Starting',
+    '排队中': 'Queued',
+    '工作台': 'Workbench',
     '保存并验活': 'Save & Verify',
     '重新验活': 'Re-verify',
     '清除密钥': 'Clear Key',
@@ -316,6 +360,7 @@
 
     // Time presets & Filters
     '统计区间': 'Time Range',
+    '数据源': 'Source',
     '今日': 'Today',
     '昨日': 'Yesterday',
     '近5小时': 'Last 5h',
@@ -458,6 +503,7 @@
     '未运行': 'Stopped',
     '待配置': 'Not Configured',
     '需重新授权': 'Re-auth Required',
+    '需重连': 'Reconnect Required',
     '消耗中': 'Burning',
     '孤儿实例': 'Orphan VM',
     '孤儿残留实例': 'Orphan VM',
@@ -761,6 +807,139 @@
     '将优雅退出并重新打开该窗口以启用悬浮窗与中文汉化，不会影响其他实例窗口与登录态。': 'Gracefully closes and reopens only this window with HUD enabled; other profiles and sign-ins stay intact.',
     '沙盒仍软链宿主钥匙串，Antigravity >= 2.36 启动后会串号，请点击自愈或安全修复': 'Sandbox still symlinks host Keychains (leaks main account on Antigravity >= 2.36). Run Heal or Safe Fix.',
     '仍软链宿主钥匙串（请执行自愈或安全修复）': 'Still symlinks host Keychains (run Heal or Safe Fix)',
+
+    // Colab Workbench (Phase 4 EN completeness)
+    '总 CCU 余额': 'CCU Balance',
+    '实时燃速': 'Burn Rate',
+    '活跃云端 GPU': 'Active Cloud GPUs',
+    '台': 'VMs',
+    '本地挂载端点': 'Local Endpoints',
+    '条': 'active',
+    '复制安装命令': 'Copy Install Cmd',
+    '重新检测': 'Recheck',
+    '未装 google-colab-cli': 'google-colab-cli missing',
+    '需安装 google-colab-cli (>=0.8.1) 与 SSH 客户端': 'google-colab-cli (>=0.8.1) & SSH required',
+    '安装后执行 colab login 即可挂载云端模型。': 'Install and run `colab login` to mount cloud models.',
+    '复制 Base URL': 'Copy Base URL',
+    '复制配置': 'Copy Env',
+    '复制 curl': 'Copy curl',
+    '打开产物目录': 'Open Outputs',
+    '打开 Web 对话': 'Open Web UI',
+    '停止并释放 VM': 'Stop & Release',
+    '+2h 续时': '+2h Extend',
+    '填转发': 'Use in Tunnel',
+    '停止计费': 'Stop VM',
+    '受管会话': 'Managed session',
+    '外部运行中': 'External Active',
+    '孤儿 VM': 'Orphan VM',
+    'SSH 回环转发': 'SSH loopback tunnel',
+    '复制地址': 'Copy URL',
+    '打开': 'Open',
+    '关闭隧道': 'Close Tunnel',
+    'Gemma 3 27B IT (多模态)': 'Gemma 3 27B IT (Multimodal)',
+    'Qwen3 0.6B (极速连通测试)': 'Qwen3 0.6B (Smoke Test)',
+    'MoE 3B 激活速度极快，L4 24GB 可跑 Q4_K_M / A100 40GB 可跑 Q8_0，适合代码与推理主力': 'Fast MoE (3B active); Q4_K_M on L4 24GB / Q8_0 on A100 40GB for coding & reasoning.',
+    '全参数 32B 模型，A100 40GB 自动选 Q6_K/Q4_K_M，A100 80GB 满血 Q8_0': 'Dense 32B; auto Q6_K/Q4_K_M on A100 40GB, Q8_0 on A100 80GB.',
+    '擅长复杂逻辑推理与数学推导，A100 40G/80G 流畅托管': 'Strong reasoning & math; runs smoothly on A100 40G/80G.',
+    'Google 开源旗舰多模态模型，自动挂载 mmproj 视觉编码器': 'Google open multimodal flagship; auto-mounts mmproj vision encoder.',
+    'L4 24GB 满载高量化，CCU 消耗仅为 A100 的约 1/3': 'High quant on L4 24GB at ~1/3 the CCU cost of A100.',
+    '仅 ~600MB，30 秒内完成下载启动与本地 OpenAI API 端到端验证': '~600MB; fast 30s download & local OpenAI API smoke test.',
+
+    // Perks (Phase 4 EN completeness)
+    'Antigravity 主力等值': 'Antigravity API Equiv.',
+    'Colab 云算力消耗': 'Colab Compute Used',
+    'GCP/API 月度赠金': 'GCP/API Monthly Credit',
+    'GeminiDock 后台分流': 'GeminiDock Offload',
+    '各独立权益池贡献占比': 'Contribution by independent pool',
+    '已激活': 'Active',
+    '待操作': 'Action Needed',
+    '待加护栏': 'Needs Guard',
+    '可启用': 'Available',
+    '✓ 已打卡': '✓ Claimed',
+    '打卡本月已领': 'Mark Claimed',
+    '标记已用': 'Mark Used',
+    '✓ 已确认': '✓ Confirmed',
+    '标记完成': 'Mark Done',
+    '前往': 'Go',
+    '查看配额总览': 'View Quotas',
+    '打开派单工作台': 'Open Subagents',
+    '打开 AI Studio 领券': 'Open AI Studio',
+    '查看开发者计划': 'Developer Program',
+    '打开 Jules 控制台': 'Open Jules',
+    '打开 Flow 创意工坊': 'Open Flow',
+    '前往 AI Studio': 'Open AI Studio',
+    '确认已激活': 'Confirm Activated',
+    '打开 GCP 预算页': 'Open GCP Budgets',
+    '1. Antigravity 主力编程配额': '1. Antigravity Primary Quota',
+    '2. Gemini.app 桌面 Task 后台代理': '2. Gemini.app Task Subagents',
+    '3. Google Colab 免费云端 GPU 算力': '3. Google Colab Cloud GPUs',
+    '4. GCP 与 API 月度赠金': '4. GCP & API Monthly Credits',
+    '4. 每月 GCP & Gemini API 开发者赠金': '4. GCP & API Monthly Credits',
+    '5. 第三方编程代理独立额度池': '5. Third-Party Agent Pilot Pool',
+    '6. Google Jules 异步云端编程代理': '6. Google Jules Async Agent',
+    '7. 生态权益': '7. Ecosystem Perks',
+    '7. 全家桶生态权益（Gemini CLI / Flow / 30TB）': '7. Ecosystem Perks',
+    '月末余量策略因订阅周期而异，建议保持高频使用': 'Monthly rollover depends on billing cycle; use regularly.',
+    '单笔月度赠金有效期 12 个月，逾期清零': 'Each monthly credit expires after 12 months.',
+    '未检测到试点代理 CLI': 'No pilot agent CLI detected',
+    '需 Ultra 套餐解锁': 'Requires Ultra tier',
+    '预算护栏已生效': 'Budget guard active',
+    '暂未检测到低水位预算告警': 'No budget alert detected',
+    '未安装': 'Not Installed',
+    '未登录': 'Not Signed In',
+    '未设置': 'Not Set',
+    '未检测到': 'Not Detected',
+    '已配置': 'Configured',
+    '未配置': 'Not Configured',
+    '已安装': 'Installed',
+    'OpenAI 兼容端点': 'OpenAI-compatible endpoint',
+    '.env 模板': '.env template',
+    '本地 0600 密钥文件': 'Local 0600 key file',
+    '绑定 Google Developer Program 并在 AI Studio 领券': 'Link Developer Program & claim credits in AI Studio',
+    '理解 $5 预付激活机制（赠金优先扣款）': 'Understand $5 prepay check (credits burn first)',
+    '录入 GEMINI_API_KEY 本地验活并分发给全工具': 'Save & verify GEMINI_API_KEY locally for all tools',
+    '由 AgyMate 本地 SQLite 精确核算输入/缓存/输出等值 API 账单，监控 5h 与周配额重置。': 'Tracks exact API-equivalent spend (in/cache/out) from local SQLite and 5h/weekly resets.',
+    '通过 AgyMate 内置 Pure Go GeminiDock 后台派单，把文档/调研/独立脚本交给 Gemini 桌面端 Task 模式。': 'Routes docs, research, and scripts to Gemini.app Task mode via built-in GeminiDock.',
+    '内置 VM 端看门狗与防误开护栏，空闲或超时自动释放，防止 CCU 偷跑。': 'On-VM watchdog auto-stops idle or overdue runtimes to protect CCU balance.',
+    'Google AI Ultra 专属第三方代理月度独立额度池（试点期至 2027-01-09），与 Antigravity / Gemini CLI 额度互不挤占。': 'Separate Ultra monthly pool for third-party coding agents (pilot until 2027-01-09).',
+    '在 Google 云端沙盒里直接克隆仓库、跑测试并提交 PR，把补单测/依赖升级/重构批量丢给云端异步消化。': 'Cloud sandbox that clones repos, runs tests, and opens PRs asynchronously.',
+    '包含终端 Gemini CLI 独立日额、Flow 视频/创意月度积分、Whisk、Google One 大容量云存储与 YouTube Premium。': 'Includes Gemini CLI daily quota, Flow credits, Whisk, Google One storage, and YouTube Premium.',
+
+    // Subagents / GeminiDock (Phase 4 EN completeness)
+    '不支持本地 Gemini.app 驱动': 'Gemini.app driver unsupported',
+    '需 Apple Silicon macOS 15+': 'Requires Apple Silicon macOS 15+',
+    '未安装 Gemini.app': 'Gemini.app not installed',
+    '请先安装并登录 /Applications/Gemini.app。': 'Install and sign in to /Applications/Gemini.app first.',
+    '排查权限或挂载后恢复派发。': 'Check permissions or mounts, then resume.',
+    '辅助助手未编译': 'Helper not built',
+    '点击右侧即可编译。': 'Click Build Helper to compile.',
+    '请先运行 xcode-select --install。': 'Run xcode-select --install first.',
+    '编译助手': 'Build Helper',
+    '缺少辅助功能权限': 'Accessibility permission missing',
+    '在「系统设置 → 隐私与安全性 → 辅助功能」勾选 AgyMate 与助手。': 'Enable AgyMate and helper under System Settings → Privacy & Security → Accessibility.',
+    '不支持': 'Unsupported',
+    '待唤醒': 'Standby',
+    '派活时纯后台拉起': 'Launches in background on dispatch',
+    '活跃任务': 'Active Tasks',
+    'AX 健康度': 'AX Health',
+    '状态正常': 'Healthy',
+    '响应偏慢': 'Slow',
+    '当前激活账号': 'Active account',
+    '默认': 'Default',
+    '已授权': 'authorized',
+    '预建 2 槽': 'Prepare 2',
+    '派活': 'Dispatch',
+    '挂载': 'Mount',
+    '任务': 'Task',
+    '等待确认': 'Needs Attention',
+    '超时': 'Timeout',
+    '已取消': 'Cancelled',
+    '未知': 'Unknown',
+    '已打开 · 健康': 'Open · Healthy',
+    '启动中 · 健康': 'Starting · Healthy',
+    '已失败 · 健康': 'Failed · Healthy',
+    '运行中 · 健康': 'Running · Healthy',
+    '已就绪 · 健康': 'Ready · Healthy',
   };
 
   // Dynamic regex patterns (zh-CN -> en)
@@ -844,11 +1023,81 @@
     [/^就绪部署 (\d+) 个 · 127\.0\.0\.1$/, '$1 ready · 127.0.0.1'],
     [/^创建 \$(\d+) 预算护栏$/, 'Create $$$1 Budget Guard'],
     [/^全文索引还原 · (\d+) 个分块$/, 'Restored from FTS · $1 chunks'],
+    // Overview (Phase 4 EN completeness)
+    [/^今日 (.+)$/, 'Today $1'],
+    // Colab (Phase 4 EN completeness)
+    [/^colab (.+) 待升级$/, 'colab $1 outdated'],
+    [/^colab (.+) · SSH 就绪$/, 'colab $1 · SSH ready'],
+    [/^google-colab-cli 版本过旧 \(([^)]+)\)，需升级至 >= ([\d.]+) 以修复 SSH WebSocket 403 问题(?:[（(]运行\s*`[^`]+`[）)])?$/, 'google-colab-cli $1 is outdated; upgrade to >= $2 to fix SSH WebSocket 403'],
+    [/^约 (.+) · 月基 (\d+) CCU$/, '~$1 · $2 CCU/mo'],
+    [/^预计续航 ([\d.]+h)$/, 'Est. $1 left'],
+    [/^受管 (\d+) 台 · 孤儿 (\d+) 台$/, 'Managed $1 · Orphan $2'],
+    [/^([A-Z0-9-]+) · 主力性价比$/, '$1 · Best Value'],
+    [/^([A-Z0-9-]+) · 强推理$/, '$1 · Strong Reasoning'],
+    [/^([A-Z0-9-]+) · 深度思考$/, '$1 · Deep Thinking'],
+    [/^([A-Z0-9-]+) · Google 系$/, '$1 · Google'],
+    [/^([A-Z0-9-]+) · 低燃速$/, '$1 · Low Burn'],
+    [/^([A-Z0-9-]+) · 冒烟验证$/, '$1 · Smoke Test'],
+    [/^看门狗余 (.+)$/, 'Watchdog $1 left'],
+    [/^空闲 (\d+m) 释放$/, 'Idle $1 stop'],
+    [/^上限 ([\d.]+) CCU$/, 'Cap $1 CCU'],
+    [/^底线 ([\d.]+) CCU$/, 'Floor $1 CCU'],
+    [/^重连 (\d+) 次$/, '$1 reconnect(s)'],
+    // Perks (Phase 4 EN completeness)
+    [/^余 (\d+) CCU$/, '$1 CCU left'],
+    [/^(\d+) 次任务$/, '$1 tasks'],
+    [/^净赚 (.+) 超额回报$/, '$1 net surplus'],
+    [/^距回本还差 (.+)$/, '$1 short of break-even'],
+    [/^本月等效 API \$([\d,]+(?:\.\d+)?)$/, '$$$1 API-equiv this month'],
+    [/^已完成 (\d+) 次分流 · 运行中 (\d+)$/, '$1 completed · $2 running'],
+    [/^月基准 (\d+) CCU \(\$(\d+)\)$/, '$1 CCU/mo ($$$2)'],
+    [/^余 (\d+) \/ (\d+) CCU · 建议日耗 (\d+) CCU$/, '$1 / $2 CCU left · ~$3/day'],
+    [/^每月 (\d+) CCU（按 PayG 零售价约值 \$(\d+)），一键部署开源 GGUF 大模型挂载为本地 127\.0\.0\.1 OpenAI API。$/, '$1 CCU/mo (~$$$2 PayG). One-click GGUF deploy as local 127.0.0.1 OpenAI API.'],
+    [/^本月 \$(\d+) 待领取$/, '$$$1 ready to claim'],
+    [/^本月 \$(\d+) 已入账 · 预算护栏就绪$/, '$$$1 claimed · guard active'],
+    [/^本月 \$(\d+) 已打卡 · 建议补预算护栏$/, '$$$1 claimed · add budget guard'],
+    [/^每月领 \$(\d+) 云赠金（单月赠金 12 个月内有效），开启自动续领后可直接覆盖 Gemini API \/ Vertex AI \/ Cloud Run 费用。$/, '$$$1/mo cloud credit (12-mo expiry) covering Gemini API, Vertex AI, and Cloud Run.'],
+    [/^配置 \$(\d+) 预算告警护栏（防反薅核心）$/, 'Set $$$1 budget alert guard'],
+    [/^已装 (\d+) 个：(.+)$/, '$1 installed: $2'],
+    [/^官方试点周期截至 (.+)$/, 'Official pilot ends $1'],
+    [/^(\d+) 任务\/日 · (\d+) 并发沙盒$/, '$1 tasks/day · $2 concurrent'],
+    [/^Flow (\d+) 积分 · (\d+)TB 云盘$/, '$1 Flow credits · $2TB Drive'],
+    [/^Gemini CLI 就绪 · Flow (\d+) 积分 · (\d+)TB 云盘$/, 'Gemini CLI ready · $1 Flow credits · $2TB Drive'],
+    [/^·\s*账号:$/, '· Account:'],
+    [/^·\s*项目:$/, '· Project:'],
+    [/^·\s*结算:$/, '· Billing:'],
+    [/^当前密钥:$/, 'Key:'],
+    [/^·\s*来源:\s*本地 0600 密钥文件$/, '· Source: Local 0600 key file'],
+    [/^·\s*来源:\s*未配置$/, '· Source: Not configured'],
+    [/^·\s*来源:\s*环境变量 (.+)$/, '· Source: Env $1'],
+    [/^已绑定 \((.+)\)$/, 'Linked ($1)'],
+    [/^开放号 (.+)$/, 'Open billing $1'],
+    [/^(.+) · 待验活$/, '$1 · Unverified'],
+    // Subagents / GeminiDock (Phase 4 EN completeness)
+    [/^已触发停工熔断（(.+)）$/, 'Dispatch paused ($1)'],
+    [/^运行 (\d+) · 保留 (\d+) · 异常 (\d+)$/, 'Busy $1 · Reserved $2 · Unhealthy $3'],
+    [/^等待确认 (\d+) 件$/, '$1 waiting approval'],
+    [/^最近记录 (\d+) 件$/, '$1 recent'],
+    [/^状态正常 · 自动重启 (\d+) 次$/, 'Healthy · $1 auto-restarts'],
+    [/^响应偏慢 · 自动重启 (\d+) 次$/, 'Slow · $1 auto-restarts'],
+    [/^运行中 · PID (\d+)$/, 'Busy · PID $1'],
+    [/^保留 (.+)$/, 'Reserved $1'],
+    [/^异常 \((.+)\)$/, 'Unhealthy ($1)'],
+    [/^累计 (\d+) 轮$/, '$1 turns'],
+    [/^失败 \((\d+)\)$/, 'Failed ($1)'],
+    [/^耗时 (.+)$/, 'Elapsed $1'],
+    [/^续跑 (\d+)$/, 'Resumed $1'],
+    [/^插话 (\d+)$/, 'Steered $1'],
+    [/^延时 (\d+)$/, 'Extended $1'],
+    [/^同一对话追问 \((.+)\)$/, 'Follow up ($1)'],
+    [/^# 或 (.+)$/, '# or $1'],
   ];
 
   // Reverse cache for exact source recovery
   const origTextMap = new WeakMap();
+  const appliedTextMap = new WeakMap();
   const origAttrMap = new WeakMap();
+  const appliedAttrMap = new WeakMap();
   const ATTRS = ['placeholder', 'data-tip', 'data-tip-title', 'aria-label', 'title'];
 
   let currentPref = 'auto'; // auto | zh | en
@@ -885,34 +1134,8 @@
       }
     }
     if (!translated) {
-      // Partial token replacement for compound status chips/badges
+      // Only anchored compound UI status phrases — NEVER blind substring replacements on arbitrary text
       translated = trimmed
-        .replace(/近5小时/g, 'Last 5h')
-        .replace(/近7天/g, 'Last 7d')
-        .replace(/全部时间/g, 'All Time')
-        .replace(/今日/g, 'Today')
-        .replace(/昨日/g, 'Yesterday')
-        .replace(/本月/g, 'This Month')
-        .replace(/按5分钟/g, '5m')
-        .replace(/按15分钟/g, '15m')
-        .replace(/按小时/g, 'Hourly')
-        .replace(/按天/g, 'Daily')
-        .replace(/按月/g, 'Monthly')
-        .replace(/5小时/g, '5h')
-        .replace(/周配额/g, 'Weekly')
-        .replace(/日配额/g, 'Daily')
-        .replace(/月配额/g, 'Monthly')
-        .replace(/运行中/g, 'Running')
-        .replace(/待确认/g, 'Waiting')
-        .replace(/在线空闲/g, 'Idle')
-        .replace(/空闲/g, 'Idle')
-        .replace(/离线/g, 'Offline')
-        .replace(/小时/g, 'h')
-        .replace(/分钟/g, 'm')
-        .replace(/天/g, 'd')
-        .replace(/台实例/g, ' VMs')
-        .replace(/台/g, ' VMs')
-        .replace(/个账号/g, ' accounts')
         .replace(/^缓存健康 · 命中率 ([\d.]+%)$/, 'Cache healthy · $1 hit rate')
         .replace(/^检测到 (\d+) 次缓存断崖 · 估算多花 (.+)$/, '$1 cache busts detected · est. $2 wasted')
         .replace(/^检测到 (\d+) 次缓存断崖$/, '$1 cache busts detected')
@@ -923,13 +1146,24 @@
         .replace(/^压缩点 \((\d+)\)$/, 'Compacts ($1)')
         .replace(/^断崖 · (.+)$/, 'Bust · $1')
         .replace(/^(\d+) 次$/, '$1')
-        .replace(/上下文压缩 (\d+) 次/g, '$1 compactions')
-        .replace(/缓存累计省下 /g, 'Cache saved ')
-        .replace(/含子代理 (\d+) 次/g, '$1 subagent calls')
-        .replace(/(\d+) 会话/g, '$1 sessions')
-        .replace(/缓存 (\d+%)/g, 'Cache $1')
-        .replace(/个窗口/g, ' windows')
-        .replace(/次调用/g, ' calls');
+        .replace(/^上下文压缩 (\d+) 次$/, '$1 compactions')
+        .replace(/^缓存累计省下 (.+)$/, 'Cache saved $1')
+        .replace(/^含子代理 (\d+) 次$/, '$1 subagent calls')
+        .replace(/^(\d+) 会话$/, '$1 sessions')
+        .replace(/^缓存 (\d+%)$/, 'Cache $1')
+        .replace(/^(\d+) 个窗口$/, '$1 windows')
+        .replace(/^共 (\d+) 条$/, '$1 total')
+        .replace(/^(\d+) 条记录$/, '$1 items')
+        .replace(/^受管 (\d+) · 外部\/孤儿 (\d+)$/, 'Managed $1 · External/Orphan $2')
+        .replace(/^验活通过 · (\d+) 模型 · (\d+)ms$/, 'Verified · $1 models · $2ms')
+        .replace(/^建议设 \$(\d+) 预算护栏$/, 'Suggested $$$1 budget guard')
+        .replace(/^预算护栏已生效$/, 'Budget guard active')
+        .replace(/^孤儿 (\d+)$/, 'Orphan $1')
+        .replace(/^运行 (\d+) · (\d+)m$/, 'Running $1 · $2m')
+        .replace(/^([\d.]+h) 后重置$/, 'Resets in $1')
+        .replace(/^(.+)后重置$/, 'Resets in $1')
+        .replace(/^内核 (.+)$/, 'LS $1')
+        .replace(/^已运行 (.+)$/, 'Up $1');
       if (translated === trimmed) return raw;
     }
 
@@ -943,6 +1177,7 @@
     if (!parent) return;
     const tag = parent.tagName;
     if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'CODE' || tag === 'PRE') return;
+    if (parent.closest('[data-no-i18n]')) return;
 
     const cur = node.nodeValue || '';
     let orig = origTextMap.get(node);
@@ -954,16 +1189,27 @@
       if (/[\u4e00-\u9fff]/.test(cur) && cur !== translateText(orig)) {
         orig = cur;
         origTextMap.set(node, orig);
+        appliedTextMap.delete(node);
       }
     } else {
-      // In zh mode, keep tracking fresh text updates
-      if (cur !== orig) {
-        orig = cur;
-        origTextMap.set(node, orig);
+      // In zh mode, preserve original Chinese text when restoring our own EN write;
+      // only track fresh text mutations written by app.js.
+      const prevApplied = appliedTextMap.get(node);
+      if (prevApplied !== undefined && cur === prevApplied) {
+        appliedTextMap.delete(node);
+      } else {
+        if (cur !== orig) {
+          orig = cur;
+          origTextMap.set(node, orig);
+        }
+        appliedTextMap.delete(node);
       }
     }
 
     const target = activeLang === 'en' ? translateText(orig) : orig;
+    if (activeLang === 'en' && target !== orig) {
+      appliedTextMap.set(node, target);
+    }
     if (node.nodeValue !== target) {
       node.nodeValue = target;
     }
@@ -976,6 +1222,7 @@
       map = {};
       origAttrMap.set(el, map);
     }
+    let applied = appliedAttrMap.get(el);
     for (let i = 0; i < ATTRS.length; i++) {
       const attr = ATTRS[i];
       if (!el.hasAttribute(attr)) continue;
@@ -985,11 +1232,27 @@
       } else if (activeLang === 'en') {
         if (/[\u4e00-\u9fff]/.test(cur) && cur !== translateText(map[attr])) {
           map[attr] = cur;
+          if (applied) delete applied[attr];
         }
-      } else if (cur !== map[attr]) {
-        map[attr] = cur;
+      } else {
+        const prevApplied = applied ? applied[attr] : undefined;
+        if (prevApplied !== undefined && cur === prevApplied) {
+          delete applied[attr];
+        } else {
+          if (cur !== map[attr]) {
+            map[attr] = cur;
+          }
+          if (applied) delete applied[attr];
+        }
       }
       const target = activeLang === 'en' ? translateText(map[attr]) : map[attr];
+      if (activeLang === 'en' && target !== map[attr]) {
+        if (!applied) {
+          applied = {};
+          appliedAttrMap.set(el, applied);
+        }
+        applied[attr] = target;
+      }
       if (cur !== target) {
         el.setAttribute(attr, target);
       }
@@ -1002,14 +1265,14 @@
       syncTextNode(root);
       return;
     }
-    if (root.nodeType === 1) {
-      syncElementAttrs(root);
-    }
+    if (root.nodeType !== 1) return;
+    if (root.closest?.('[data-no-i18n]')) return;
+    syncElementAttrs(root);
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     let n;
     while ((n = walker.nextNode())) {
       if (n.nodeType === 3) syncTextNode(n);
-      else if (n.nodeType === 1) syncElementAttrs(n);
+      else if (n.nodeType === 1 && !n.hasAttribute('data-no-i18n')) syncElementAttrs(n);
     }
   }
 
@@ -1029,21 +1292,41 @@
     }
   }
 
+  const dirtyNodes = new Set();
+
   function scheduleFlush() {
     if (flushScheduled) return;
     flushScheduled = true;
     queueMicrotask(() => {
       flushScheduled = false;
-      if (activeLang === 'en' && document.body) {
-        applyTree(document.body);
+      if (activeLang !== 'en' || !document.body) {
+        dirtyNodes.clear();
+        return;
+      }
+      const batch = Array.from(dirtyNodes);
+      dirtyNodes.clear();
+      for (let i = 0; i < batch.length; i++) {
+        const node = batch[i];
+        if (node && node.isConnected) applyTree(node);
       }
     });
   }
 
   function ensureObserver() {
     if (observer || !document.body) return;
-    observer = new MutationObserver(() => {
-      if (activeLang === 'en') scheduleFlush();
+    observer = new MutationObserver((records) => {
+      if (activeLang !== 'en') return;
+      for (let i = 0; i < records.length; i++) {
+        const rec = records[i];
+        if (rec.type === 'childList') {
+          for (let j = 0; j < rec.addedNodes.length; j++) {
+            dirtyNodes.add(rec.addedNodes[j]);
+          }
+        } else if (rec.type === 'characterData' || rec.type === 'attributes') {
+          dirtyNodes.add(rec.target);
+        }
+      }
+      if (dirtyNodes.size > 0) scheduleFlush();
     });
     observer.observe(document.body, {
       childList: true,

@@ -118,7 +118,7 @@ func findExecutable(name string) string {
 	if runtime.GOOS == "windows" {
 		return ""
 	}
-	home, _ := os.UserHomeDir()
+	home := hostHomeDir()
 	extraDirs := []string{
 		"/opt/homebrew/bin",
 		"/usr/local/bin",

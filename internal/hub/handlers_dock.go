@@ -2,7 +2,6 @@
 package hub
 
 import (
-	"context"
 	"net/http"
 	"strings"
 
@@ -124,7 +123,10 @@ func (s *Server) handleDockTaskStop(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		ConvID string `json:"convId"`
 	}
-	_ = decodeOptionalJSON(r, &req)
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
 	stopped, err := s.dockMgr.StopTask(r.Context(), taskID, req.ConvID)
 	s.broadcast("dock")
 	if err != nil {
@@ -297,7 +299,7 @@ func (s *Server) handleDockBuildHelper(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadGateway, err.Error())
 		return
 	}
-	snap := s.dockMgr.Snapshot(context.Background(), true)
+	snap := s.dockMgr.Snapshot(r.Context(), true)
 	s.broadcast("dock")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":         true,

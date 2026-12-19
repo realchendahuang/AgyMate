@@ -68,6 +68,10 @@ func configureDetachedProcess(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
+func createWindowsJunction(_, _ string) bool {
+	return false
+}
+
 func stopProcessTree(pid int, force bool) error {
 	if pid <= 0 || !IsPIDAlive(pid) {
 		return nil

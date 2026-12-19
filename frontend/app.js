@@ -23,6 +23,7 @@
     mode: 'std',
     telInst: 'all',
     telWs: 'all',
+    telSource: 'all',
     searchInst: 'all',
     searchWs: 'all',
     cacheInst: 'all',
@@ -30,6 +31,10 @@
     recapRedact: true,
     knownWorkspaces: [],
     cdpPos: 'top-right',
+    cwGpu: 'L4',
+    nbGpu: 'T4',
+    csGpu: 'L4',
+    perksTier: 'auto',
     cfgPriceMode: 'std',
     cfgPriceCur: 'USD',
     cpLinks: 'minimal',
@@ -235,6 +240,62 @@
         { value: '', label: '空白初始化', desc: '使用默认配置' },
       ],
     },
+    'cw-gpu': {
+      get: () => state.cwGpu || 'L4',
+      set: (v) => { state.cwGpu = v || 'L4'; },
+      options: [
+        { value: 'L4', label: 'L4 (24GB)' },
+        { value: 'A100', label: 'A100 (40/80GB)' },
+        { value: 'H100', label: 'H100 (80GB)' },
+        { value: 'T4', label: 'T4 (16GB)' },
+        { value: 'G4', label: 'G4' },
+      ],
+    },
+    'nb-gpu': {
+      get: () => state.nbGpu || 'T4',
+      set: (v) => { state.nbGpu = v || 'T4'; },
+      options: [
+        { value: 'T4', label: 'T4' },
+        { value: 'L4', label: 'L4' },
+        { value: 'A100', label: 'A100' },
+        { value: 'CPU', label: 'CPU' },
+      ],
+    },
+    'cs-gpu': {
+      get: () => state.csGpu || 'L4',
+      set: (v) => { state.csGpu = v || 'L4'; },
+      options: [
+        { value: 'L4', label: 'L4 (24GB)' },
+        { value: 'A100', label: 'A100 (40/80GB)' },
+        { value: 'H100', label: 'H100 (80GB)' },
+        { value: 'T4', label: 'T4 (16GB)' },
+        { value: 'G4', label: 'G4' },
+        { value: 'CPU', label: 'CPU 仅计算' },
+      ],
+    },
+    'perks-tier-select': {
+      get: () => state.perksTier || 'auto',
+      set: (v) => { state.perksTier = v || 'auto'; },
+      options: [
+        { value: 'auto', label: '自动识别套餐' },
+        { value: 'ultra_20x', label: 'Ultra 20x ($200/月)' },
+        { value: 'ultra_5x', label: 'Ultra 5x ($100/月)' },
+        { value: 'pro', label: 'Pro ($20/月)' },
+      ],
+      onChange: async (val) => {
+        try {
+          const res = await api('/api/perks/checkin', {
+            method: 'POST',
+            body: JSON.stringify({ planTier: val }),
+          });
+          state.perks = res.perks || state.perks;
+          renderPerks();
+          showStatus('已更新订阅套餐核算口径', 'ok');
+        } catch (err) {
+          showStatus('切换套餐失败：' + humanizeError(err), 'err');
+        }
+      },
+    },
   };
 
   const $ = (id) => document.getElementById(id);
@@ -246,6 +307,36 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function shellQuote(str) {
+    return "'" + String(str ?? '').replace(/'/g, "'\\''") + "'";
+  }
+
+  function numOr(id, def) {
+    const raw = $(id)?.value;
+    if (raw === undefined || raw === null) return def;
+    const trimmed = String(raw).trim();
+    if (trimmed === '') return def;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : def;
+  }
+
+  function localizeColabState(st) {
+    const map = {
+      provisioning: '配置中',
+      deploying: '部署中',
+      starting: '启动中',
+      running: '运行中',
+      ready: '已就绪',
+      done: '已完成',
+      open: '已打开',
+      queued: '排队中',
+      failed: '已失败',
+      stopped: '已停止',
+    };
+    const key = String(st || '').toLowerCase();
+    return map[key] || st || '--';
   }
 
   function getLocalStorage() {
@@ -523,7 +614,8 @@
       if (!!a.disabled !== !!b.disabled) return a.disabled ? 1 : -1;
       const ga = String(a.groupName || '');
       const gb = String(b.groupName || '');
-      if (ga !== gb) return 0;
+      const cmp = ga.localeCompare(gb);
+      if (cmp !== 0) return cmp;
       return winRank(a) - winRank(b);
     });
   }
@@ -851,9 +943,12 @@
         document.documentElement.classList.toggle('magpie-out-of-sight', !msg.data.visible);
         if (msg.data.visible) {
           flushPendingOnVisible(true);
-        } else if (sseRefreshTimer) {
-          clearTimeout(sseRefreshTimer);
-          sseRefreshTimer = null;
+        } else {
+          clearDelayedOverviewTimers();
+          if (sseRefreshTimer) {
+            clearTimeout(sseRefreshTimer);
+            sseRefreshTimer = null;
+          }
         }
       } else if (msg.event === 'action') {
         switchView('overview');
@@ -890,6 +985,7 @@
   // ---- 统一模态框管理器（支持焦点锁定、Escape 关闭、防背景滚动、异步防重提） ----
   const modalStack = [];
   let modalBusy = false;
+  let openFocusTimer = null;
 
   const MODAL_ICONS = {
     danger: '<svg width="17" height="17" viewBox="0 0 16 16" fill="none"><path d="M8 2.2 14.2 13H1.8L8 2.2Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 6.2v3.2M8 11.2v.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>',
@@ -918,7 +1014,13 @@
     if (existingIdx >= 0) modalStack.splice(existingIdx, 1);
     modalStack.push({ el: modalEl, prevFocus });
 
-    setTimeout(() => {
+    if (openFocusTimer) {
+      clearTimeout(openFocusTimer);
+      openFocusTimer = null;
+    }
+    openFocusTimer = setTimeout(() => {
+      openFocusTimer = null;
+      if (modalEl.hidden) return;
       const target = focusEl || getFocusableElements(modalEl)[0];
       if (target && typeof target.focus === 'function') {
         target.focus({ preventScroll: true });
@@ -929,6 +1031,10 @@
   function closeModal(modalEl, immediate = false) {
     if (!modalEl || modalEl.hidden) return;
     if (modalBusy) return;
+    if (openFocusTimer) {
+      clearTimeout(openFocusTimer);
+      openFocusTimer = null;
+    }
     closePop();
 
     const idx = modalStack.findIndex((m) => m.el === modalEl);
@@ -950,7 +1056,7 @@
       finish();
     } else {
       modalEl.classList.add('closing');
-      setTimeout(finish, 140);
+      setTimeout(finish, 110);
     }
   }
 
@@ -1087,8 +1193,8 @@
         if (!actDef || typeof actDef.onClick !== 'function') return;
         btn.disabled = true;
         try {
-          await actDef.onClick();
-          if (actDef.closeOnDone) closeModal(modal);
+          const ret = await actDef.onClick();
+          if (actDef.closeOnDone && ret !== false) closeModal(modal);
         } finally {
           btn.disabled = false;
         }
@@ -1342,7 +1448,7 @@
               label: '在新窗口打开',
               cls: 'primary',
               closeOnDone: true,
-              onClick: () => { window.open(res.authUrl, '_blank', 'noopener,noreferrer'); },
+              onClick: () => { openExternalLink(res.authUrl); },
             },
           ],
           closeLabel: '稍后处理',
@@ -1447,6 +1553,7 @@
       sec.hidden = sec.id !== `view-${view}`;
     });
     if (!opts.fromHash) syncHashRoute();
+    clearDelayedOverviewTimers();
     requestAnimationFrame(() => syncAllSegs(true));
     if (view === 'telemetry') loadTelemetry();
     if (view === 'sessions') loadSessions();
@@ -1524,41 +1631,34 @@
     const burn = ov.burnRate15m || {};
     const roi = ov.monthRoi || {};
 
-    const KPI_ICONS = {
-      card: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>',
-      trend: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>',
-      pulse: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h4l2.5-6 3.5 12 2.5-6H20"/></svg>',
-      zap: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
-    };
-
     const subUsd = roi.subUsd || 0;
     const acctCount = accounts.length || instances.length;
     const roiKpiHtml = subUsd > 0
       ? `<div class="kpi" data-tip="订阅基准 ${fmtMoney(subUsd)} · ${acctCount} 个账号">
-          <div class="kpi-head"><span class="kpi-label">本月回本</span>${KPI_ICONS.trend}</div>
+          <div class="kpi-head"><span class="kpi-label">本月回本</span></div>
           <div class="kpi-val"><b>${fmtMoney(roi.allMonthUsd)}</b><span class="kpi-pill">${(roi.roiMultiple || 0).toFixed(1)}×</span></div>
           <span class="kpi-sub">基准 ${fmtMoney(subUsd)}</span>
         </div>`
       : `<div class="kpi" data-tip="${acctCount} 个账号 · 在线 ${onlineInstances}/${instances.length}">
-          <div class="kpi-head"><span class="kpi-label">本月累计</span>${KPI_ICONS.trend}</div>
+          <div class="kpi-head"><span class="kpi-label">本月累计</span></div>
           <div class="kpi-val"><b>${fmtMoney(roi.allMonthUsd)}</b></div>
           <span class="kpi-sub">${acctCount} 个账号</span>
         </div>`;
 
     $('overview-kpis').innerHTML = `
       <div class="kpi" data-tip="15m 速率 ${fmtMoney(burn.usdPerHour)}/h · ${fmtTokens(burn.tokensPerMin)}/m">
-        <div class="kpi-head"><span class="kpi-label">今日消费</span>${KPI_ICONS.card}</div>
+        <div class="kpi-head"><span class="kpi-label">今日消费</span></div>
         <div class="kpi-val"><b>${fmtMoney(sum.totalUsd)}</b></div>
         <span class="kpi-sub">${(sum.calls || 0).toLocaleString()} 次调用</span>
       </div>
       ${roiKpiHtml}
       <div class="kpi" data-tip="运行中 ${runCount} · 待确认 ${waitCount}">
-        <div class="kpi-head"><span class="kpi-label">活跃会话</span>${KPI_ICONS.pulse}</div>
+        <div class="kpi-head"><span class="kpi-label">活跃会话</span></div>
         <div class="kpi-val"><b>${runCount + waitCount}</b>${waitCount > 0 ? `<span class="kpi-pill warn">${waitCount} 待确认</span>` : ''}</div>
         <span class="kpi-sub">在线 ${onlineAccounts}/${acctCount}</span>
       </div>
       <div class="kpi" data-tip="已省 ${fmtMoney(sum.savedByCacheUsd)}">
-        <div class="kpi-head"><span class="kpi-label">缓存命中</span>${KPI_ICONS.zap}</div>
+        <div class="kpi-head"><span class="kpi-label">缓存命中</span></div>
         <div class="kpi-val"><b>${(sum.cacheHitRate || 0).toFixed(1)}%</b></div>
         <span class="kpi-sub">省 ${fmtMoney(sum.savedByCacheUsd)}</span>
       </div>
@@ -1773,7 +1873,7 @@
       return `
         <article class="${cardCls}">
           <div class="subscription-head" data-tip-title="${esc(acct.displayName)}" data-tip="${esc(headTip)}">
-            <b>${esc(shortAcctLabel(acct.displayName))}</b>
+            <b data-no-i18n>${esc(shortAcctLabel(acct.displayName))}</b>
             <div class="subscription-head-right">
               ${isoWarnBadge}
               ${plan}
@@ -1983,25 +2083,32 @@
   }
 
   // ---- 视图 2：账单与趋势 ----
+  let telReqSeq = 0;
   async function loadTelemetry() {
+    const seq = ++telReqSeq;
     try {
-      const qsStr = new URLSearchParams({
+      const qsParams = new URLSearchParams({
         preset: state.preset,
         mode: state.mode,
         instance: state.telInst,
         workspace: state.telWs || 'all',
-      }).toString();
+      });
+      if (state.telSource && state.telSource !== 'all') {
+        qsParams.set('source', state.telSource);
+      }
+      const qsStr = qsParams.toString();
       const [res, hm] = await Promise.all([
         api('/api/telemetry?' + qsStr),
         api('/api/telemetry/heatmap?' + new URLSearchParams({ instance: state.telInst, mode: state.mode, weeks: '26' }).toString()).catch(() => null),
       ]);
+      if (seq !== telReqSeq) return;
       state.telemetry = res;
       if (hm && hm.ok) state.heatmap = hm;
       if (res.pricing) state.usdToCny = res.pricing.usdToCny || state.usdToCny;
       renderTelemetry();
       syncSegThumb($('telemetry-presets'), true);
     } catch (e) {
-      showStatus('加载账单失败：' + humanizeError(e), 'err');
+      if (seq === telReqSeq) showStatus('加载账单失败：' + humanizeError(e), 'err');
     }
   }
 
@@ -2048,6 +2155,22 @@
     const sum = rep.summary || {};
     syncWorkspaceSelectOptions(rep.byWorkspace || []);
 
+    const srcFilter = $('tel-source-filter');
+    if (srcFilter) {
+      const avail = Array.isArray(data.availableSources)
+        ? data.availableSources
+        : (Array.isArray(rep.availableSources) ? rep.availableSources : []);
+      const showSrc = avail.includes('gemini-cli');
+      srcFilter.hidden = !showSrc;
+      if (!showSrc && state.telSource !== 'all') {
+        state.telSource = 'all';
+      }
+      if (showSrc) {
+        srcFilter.querySelectorAll('.opt').forEach((t) => t.classList.toggle('on', t.dataset.source === state.telSource));
+        syncSegThumb(srcFilter, true);
+      }
+    }
+
     const pLabel = localizePresetLabel(rep.presetLabel, state.preset);
     const gLabel = localizeGranularity(rep.granularity);
     state.defaultChartMeta = [pLabel, gLabel].filter(Boolean).join(' · ');
@@ -2057,31 +2180,24 @@
       chartTipEl.dataset.tip = `扫描耗时 ${(rep.scanMs || 0).toFixed(1)}ms`;
     }
 
-    const TEL_ICONS = {
-      card: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>',
-      layers: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>',
-      zap: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
-      gauge: '<svg class="kpi-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></svg>',
-    };
-
     $('tel-kpis').innerHTML = `
       <div class="kpi" data-tip="共 ${sum.calls || 0} 次调用${sum.imageCalls ? ` · ${sum.imageCalls} 次生图` : ''}">
-        <div class="kpi-head"><span class="kpi-label">${esc(pLabel)}消费</span>${TEL_ICONS.card}</div>
+        <div class="kpi-head"><span class="kpi-label">${esc(pLabel)}消费</span></div>
         <div class="kpi-val"><b>${fmtMoney(sum.totalUsd)}</b></div>
         <span class="kpi-sub">${(sum.calls || 0).toLocaleString()} 次调用</span>
       </div>
       <div class="kpi" data-tip="输入 ${fmtTokens(sum.inputTokens)} · 输出 ${fmtTokens(sum.outputTokens)}">
-        <div class="kpi-head"><span class="kpi-label">总 Tokens</span>${TEL_ICONS.layers}</div>
+        <div class="kpi-head"><span class="kpi-label">总 Tokens</span></div>
         <div class="kpi-val"><b>${fmtTokens(sum.totalTokens)}</b></div>
         <span class="kpi-sub">入 ${fmtTokens(sum.inputTokens)} · 出 ${fmtTokens(sum.outputTokens)}</span>
       </div>
       <div class="kpi" data-tip="读取 ${fmtTokens(sum.cacheTokens)} · 已省 ${fmtMoney(sum.savedByCacheUsd)}">
-        <div class="kpi-head"><span class="kpi-label">缓存命中</span>${TEL_ICONS.zap}</div>
+        <div class="kpi-head"><span class="kpi-label">缓存命中</span></div>
         <div class="kpi-val"><b>${(sum.cacheHitRate || 0).toFixed(1)}%</b></div>
         <span class="kpi-sub">省 ${fmtMoney(sum.savedByCacheUsd)}</span>
       </div>
       <div class="kpi" data-tip="${fmtTokens(rep.burnRate15m?.tokensPerMin)}/m · ${rep.burnRate15m?.calls15m || 0} 次调用">
-        <div class="kpi-head"><span class="kpi-label">15m 速率</span>${TEL_ICONS.gauge}</div>
+        <div class="kpi-head"><span class="kpi-label">15m 速率</span></div>
         <div class="kpi-val"><b>${fmtMoney(rep.burnRate15m?.usdPerHour)}/h</b></div>
         <span class="kpi-sub">${fmtTokens(rep.burnRate15m?.tokensPerMin)}/m</span>
       </div>
@@ -2118,7 +2234,7 @@
           return `
             <div class="row stat clickable${isActive ? ' is-active' : ''}" data-ws-filter="${esc(val)}" data-tip-title="${esc(dispName)}" data-tip="${esc(wTip)}">
               <div class="who">
-                <div class="name">${esc(dispName)}</div>
+                <div class="name" data-no-i18n>${esc(dispName)}</div>
                 <div class="ws-meta">${esc(subParts)}</div>
               </div>
               <div class="share"><i style="width:${sharePct}%"></i></div>
@@ -2175,8 +2291,8 @@
     $('tel-calls-body').innerHTML = calls.length ? calls.map((rc, idx) => `
       <tr class="clickable" data-call-idx="${idx}">
         <td class="mono">${esc(rc.timeStr)}</td>
-        <td class="clip" data-tip="${esc(rc.account || rc.instanceId)}">${esc(rc.account || rc.instanceId)}</td>
-        <td class="clip" data-tip="${esc([rc.title || rc.cascadeId || '未命名', rc.workspace || ''].filter(Boolean).join(' · '))}">${esc(rc.title || rc.cascadeId || '未命名')}</td>
+        <td class="clip" data-no-i18n data-tip="${esc(rc.account || rc.instanceId)}">${esc(rc.account || rc.instanceId)}</td>
+        <td class="clip" data-no-i18n data-tip="${esc([rc.title || rc.cascadeId || '未命名', rc.workspace || ''].filter(Boolean).join(' · '))}">${esc(rc.title || rc.cascadeId || '未命名')}</td>
         <td class="clip">${esc(rc.modelName)}</td>
         <td class="num">${fmtTokens(rc.inputTokens)}</td>
         <td class="num">${fmtTokens(rc.cacheTokens)}</td>
@@ -2331,14 +2447,32 @@
   // ---- 页面可见性感知、单飞合并与 SSE 节流刷新（防止隐藏桌面窗口/标签空转耗电） ----
   let overviewInFlight = null;
   let sessionsInFlight = null;
+  let dockInFlight = null;
+  let colabInFlight = null;
+  let perksInFlight = null;
   let lastOverviewFetchAt = 0;
   let lastSessionsFetchAt = 0;
   let pendingOverviewRefresh = false;
   let pendingSessionsRefresh = false;
   let sseRefreshTimer = null;
   let sseQueuedKind = '';
+  const delayedOverviewTimers = new Set();
   const MIN_SSE_REFRESH_MS = 1200;
   const VISIBLE_STALE_MS = 15000;
+
+  function clearDelayedOverviewTimers() {
+    for (const id of delayedOverviewTimers) clearTimeout(id);
+    delayedOverviewTimers.clear();
+  }
+
+  function scheduleDeferredOverview(delayMs) {
+    const id = setTimeout(() => {
+      delayedOverviewTimers.delete(id);
+      if (!isPageHidden()) loadOverview(true);
+      else pendingOverviewRefresh = true;
+    }, delayMs);
+    delayedOverviewTimers.add(id);
+  }
 
   function isPageHidden() {
     return Boolean(document.hidden || document.documentElement.classList.contains('magpie-out-of-sight'));
@@ -2391,7 +2525,7 @@
         <div class="row" data-tip="${esc(liveTip)}">
           <span class="ci-dot ${cls}"></span>
           <div class="who">
-            <div class="name">${esc(s.title || s.conversationId || '活跃会话')}</div>
+            <div class="name" data-no-i18n>${esc(s.title || s.conversationId || '活跃会话')}</div>
           </div>
           <span class="badge pill ${cls}">${label}</span>
           <button type="button" class="text ghost" data-act="focus" data-id="${esc(s.instanceId)}">聚焦</button>
@@ -2437,8 +2571,8 @@
       return `
         <div class="row clickable" data-hit-idx="${idx}" data-tip="${esc(hitTip)}">
           <div class="who">
-            <div class="name">${esc(h.title || h.cascadeId || '未命名')}</div>
-            ${hasQuery && h.snippet ? `<div class="sub hit-snippet">${esc(h.snippet)}</div>` : ''}
+            <div class="name" data-no-i18n>${esc(h.title || h.cascadeId || '未命名')}</div>
+            ${hasQuery && h.snippet ? `<div class="sub hit-snippet" data-no-i18n>${esc(h.snippet)}</div>` : ''}
           </div>
           <span class="badge">${esc(h.account || h.instanceId)}</span>
         </div>`;
@@ -2484,10 +2618,10 @@
         <details class="doc-item" data-doc-key="${esc(docKey)}"${openDocs.has(docKey) ? ' open' : ''}>
           <summary class="row">
             <span class="ci-dot ${cls}"></span>
-            <div class="who"><div class="name">${esc(c.title)}</div></div>
+            <div class="who"><div class="name" data-no-i18n>${esc(c.title)}</div></div>
             <span class="badge pill ${cls}">${label}</span>
           </summary>
-          ${detailText ? `<div class="doc-detail">${esc(detailText)}</div>` : ''}
+          ${detailText ? `<div class="doc-detail" data-no-i18n>${esc(detailText)}</div>` : ''}
         </details>`;
     }).join('') : renderEmptyState('暂无体检项');
 
@@ -2556,17 +2690,17 @@
     const sum = state.cache;
     if (!sum) return;
     $('cache-kpis').innerHTML = `
-      <div class="kpi"><div class="kpi-head"><span class="kpi-label">总占用</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="8" cy="4" rx="5.25" ry="2"/><path d="M2.75 4v8c0 1.1 2.35 2 5.25 2s5.25-.9 5.25-2V4"/><path d="M2.75 8c0 1.1 2.35 2 5.25 2s5.25-.9 5.25-2"/></svg></div><div class="kpi-val"><b>${fmtBytes(sum.totalBytes)}</b></div></div>
-      <div class="kpi"><div class="kpi-head"><span class="kpi-label">可释放</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.75 4.5h10.5M6 4.5V3a.75.75 0 0 1 .75-.75h2.5A.75.75 0 0 1 10 3v1.5M4.25 4.5l.6 8.1a1.25 1.25 0 0 0 1.25 1.15h3.8a1.25 1.25 0 0 0 1.25-1.15l.6-8.1"/></svg></div><div class="kpi-val"><b class="accent-text">${fmtBytes(sum.reclaimableBytes)}</b></div></div>
-      <div class="kpi"><div class="kpi-head"><span class="kpi-label">保留条数</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.25 13 4.2v3.7c0 3.15-2.1 5.15-5 5.85-2.9-.7-5-2.7-5-5.85V4.2L8 2.25Z"/></svg></div><div class="kpi-val"><b>${sum.keepCount}</b></div></div>
-      <div class="kpi"><div class="kpi-head"><span class="kpi-label">已扫描</span><svg class="kpi-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5V4a1.5 1.5 0 0 1 1.5-1.5h1.5M10.5 2.5H12A1.5 1.5 0 0 1 13.5 4v1.5M13.5 10.5V12a1.5 1.5 0 0 1-1.5 1.5h-1.5M5.5 13.5H4A1.5 1.5 0 0 1 2.5 12v-1.5M4.5 8h7"/></svg></div><div class="kpi-val"><b>${(sum.items || []).length}</b></div></div>
+      <div class="kpi"><div class="kpi-head"><span class="kpi-label">总占用</span></div><div class="kpi-val"><b>${fmtBytes(sum.totalBytes)}</b></div></div>
+      <div class="kpi"><div class="kpi-head"><span class="kpi-label">可释放</span></div><div class="kpi-val"><b class="accent-text">${fmtBytes(sum.reclaimableBytes)}</b></div></div>
+      <div class="kpi"><div class="kpi-head"><span class="kpi-label">保留条数</span></div><div class="kpi-val"><b>${sum.keepCount}</b></div></div>
+      <div class="kpi"><div class="kpi-head"><span class="kpi-label">已扫描</span></div><div class="kpi-val"><b>${(sum.items || []).length}</b></div></div>
     `;
 
     const items = getFilteredCacheItems(sum.items).slice(0, 120);
     $('cache-body').innerHTML = items.length ? items.map((it) => `
       <tr>
-        <td class="clip" data-tip="${esc(it.instanceId)}">${esc(it.account || it.instanceId)}</td>
-        <td class="clip" data-tip="${esc(it.uuid)}">${esc(it.title || it.uuid)}</td>
+        <td class="clip" data-no-i18n data-tip="${esc(it.instanceId)}">${esc(it.account || it.instanceId)}</td>
+        <td class="clip" data-no-i18n data-tip="${esc(it.uuid)}">${esc(it.title || it.uuid)}</td>
         <td class="num">${fmtBytes(it.brainBytes)}</td>
         <td class="num">${fmtBytes(it.convBytes)}</td>
         <td class="num"><b>${fmtBytes(it.totalBytes)}</b></td>
@@ -2793,26 +2927,16 @@
     host.innerHTML = `
       <div class="dock-radar-card${cls}">
         <div class="dock-radar-left">
-          <b>子代理 (GeminiDock)</b>
+          <b>子代理</b>
           ${pill}
           <span class="dock-radar-meta">${esc(msg)}</span>
         </div>
         <div class="acts">
-          ${paused ? '<button type="button" class="text" id="btn-radar-dock-resume">恢复派发</button>' : ''}
-          <button type="button" class="text ghost" id="btn-radar-dock-open">进入子代理</button>
+          ${paused ? '<button type="button" class="text" data-dock-radar-act="resume">恢复派发</button>' : ''}
+          <button type="button" class="text ghost" data-dock-radar-act="open">进入子代理</button>
         </div>
       </div>
     `;
-    $('btn-radar-dock-open')?.addEventListener('click', () => switchView('dock'));
-    $('btn-radar-dock-resume')?.addEventListener('click', async () => {
-      try {
-        await api('/api/dock/resume', { method: 'POST' });
-        showStatus('已解除子代理停工熔断', 'ok');
-        loadOverview(false);
-      } catch (err) {
-        showStatus('恢复失败：' + humanizeError(err), 'err');
-      }
-    });
   }
 
   function fmtDockSec(sec) {
@@ -2826,18 +2950,24 @@
   }
 
   async function loadDock(refresh = false) {
+    if (!refresh && dockInFlight) return dockInFlight;
     const btn = $('btn-dock-check');
     if (refresh && btn) setBtnBusy(btn, true, '检测中…');
-    try {
-      const snap = await api('/api/dock' + (refresh ? '?refresh=1' : ''));
-      state.dock = snap;
-      renderDock();
-      if (refresh) showStatus('已完成子代理环境检测', 'ok');
-    } catch (err) {
-      showStatus('加载子代理状态失败：' + humanizeError(err), 'err');
-    } finally {
-      if (refresh && btn) setBtnBusy(btn, false);
-    }
+    const run = (async () => {
+      try {
+        const snap = await api('/api/dock' + (refresh ? '?refresh=1' : ''));
+        state.dock = snap;
+        renderDock();
+        if (refresh) showStatus('已完成子代理环境检测', 'ok');
+      } catch (err) {
+        showStatus('加载子代理状态失败：' + humanizeError(err), 'err');
+      } finally {
+        if (refresh && btn) setBtnBusy(btn, false);
+        dockInFlight = null;
+      }
+    })();
+    dockInFlight = run;
+    return run;
   }
 
   function renderDock() {
@@ -2860,8 +2990,8 @@
         banner.innerHTML = `
           <div class="dock-alert warn">
             <div class="dock-alert-text">
-              <b>平台暂不支持本地 Gemini.app 驱动</b>
-              <span>${esc(plat.unsupportedMsg || '需要 Apple Silicon macOS 15+')}</span>
+              <b>不支持本地 Gemini.app 驱动</b>
+              <span>${esc(plat.unsupportedMsg || '需 Apple Silicon macOS 15+')}</span>
             </div>
           </div>`;
       } else if (!plat.appInstalled) {
@@ -2869,8 +2999,8 @@
         banner.innerHTML = `
           <div class="dock-alert warn">
             <div class="dock-alert-text">
-              <b>未检测到 /Applications/Gemini.app</b>
-              <span>请先安装 Google 官方 macOS Gemini 客户端并登录开通任务（Task）模式的账号。</span>
+              <b>未安装 Gemini.app</b>
+              <span>请先安装并登录 /Applications/Gemini.app。</span>
             </div>
           </div>`;
       } else if (health.paused) {
@@ -2878,8 +3008,8 @@
         banner.innerHTML = `
           <div class="dock-alert err">
             <div class="dock-alert-text">
-              <b>连续失败已触发停工熔断（${esc(health.pause?.reason || 'paused')}）</b>
-              <span>排查 Gemini.app 权限或目录挂载状态后，点击右侧按钮恢复派发。</span>
+              <b>已触发停工熔断（${esc(health.pause?.reason || 'paused')}）</b>
+              <span>排查权限或挂载后恢复派发。</span>
             </div>
             <div class="dock-alert-acts">
               <button type="button" class="text primary" data-dock-banner="resume">恢复派发</button>
@@ -2890,11 +3020,11 @@
         banner.innerHTML = `
           <div class="dock-alert warn">
             <div class="dock-alert-text">
-              <b>内置 Swift 辅助功能助手尚未编译</b>
-              <span>${plat.swiftcPath ? '首次使用前将通过 swiftc 从二进制内嵌源码原子编译（零 Python 依赖）。' : '未检测到 swiftc，请先运行 xcode-select --install。'}</span>
+              <b>辅助助手未编译</b>
+              <span>${plat.swiftcPath ? '点击右侧即可编译。' : '请先运行 xcode-select --install。'}</span>
             </div>
             <div class="dock-alert-acts">
-              <button type="button" class="text primary" data-dock-banner="build-helper">编译内置助手</button>
+              <button type="button" class="text primary" data-dock-banner="build-helper">编译助手</button>
             </div>
           </div>`;
       } else if (snap.trusted === false) {
@@ -2902,8 +3032,8 @@
         banner.innerHTML = `
           <div class="dock-alert err">
             <div class="dock-alert-text">
-              <b>缺少 macOS 辅助功能权限（退出码 10）</b>
-              <span>请在「系统设置 → 隐私与安全性 → 辅助功能」勾选 AgyMate 与 ${esc(plat.helperPath || 'gemini-ax-helper')}。</span>
+              <b>缺少辅助功能权限</b>
+              <span>在「系统设置 → 隐私与安全性 → 辅助功能」勾选 AgyMate 与助手。</span>
             </div>
             <div class="dock-alert-acts">
               <button type="button" class="text" data-dock-banner="recheck">重新检测</button>
@@ -2920,15 +3050,15 @@
     if (kpiHost) {
       const appVal = !plat.supported ? '不支持' : !plat.appInstalled ? '未安装' : plat.appRunning ? '运行中' : '待唤醒';
       const appSub = plat.appRunning
-        ? `已运行 ${fmtDockSec(plat.appUptimeSec)}${snap.activeUserAlias ? ` · ${snap.activeUserAlias}` : ''}`
-        : (snap.activeUserAlias ? `账号 ${snap.activeUserAlias}` : '派活时纯后台拉起');
+        ? `<span>已运行 ${esc(fmtDockSec(plat.appUptimeSec))}</span>${snap.activeUserAlias ? ` · <span data-no-i18n>${esc(snap.activeUserAlias)}</span>` : ''}`
+        : (snap.activeUserAlias ? `<span>账号</span> <span data-no-i18n>${esc(snap.activeUserAlias)}</span>` : '派活时纯后台拉起');
       const attnCount = running.filter((t) => t.app_state === 'needs_attention').length;
       const medSec = Number(health.convStatusMedianSec || 0);
       kpiHost.innerHTML = `
         <div class="kpi">
           <div class="kpi-head"><span class="kpi-label">Gemini.app</span></div>
           <div class="kpi-val"><b>${esc(appVal)}</b></div>
-          <span class="kpi-sub">${esc(appSub)}</span>
+          <span class="kpi-sub">${appSub}</span>
         </div>
         <div class="kpi">
           <div class="kpi-head"><span class="kpi-label">复用槽位池</span></div>
@@ -2958,8 +3088,8 @@
         foldersHost.innerHTML = folders.map((f) => `
           <div class="row">
             <div class="who">
-              <div class="name mono">${esc(f)}</div>
-              <div class="sub">当前激活账号 ${esc(snap.activeUserAlias || '默认')} 已授权</div>
+              <div class="name mono" data-no-i18n>${esc(f)}</div>
+              <div class="sub"><span>当前激活账号</span> ${snap.activeUserAlias ? `<span data-no-i18n>${esc(snap.activeUserAlias)}</span>` : '<span>默认</span>'} <span>已授权</span></div>
             </div>
             <div class="acts">
               <button type="button" class="text ghost" data-dock-folder-act="prepare" data-dir="${esc(f)}">预建 2 槽</button>
@@ -2991,8 +3121,8 @@
           return `
             <div class="row">
               <div class="who">
-                <div class="name mono">${esc(titleText)}</div>
-                <div class="sub">挂载 ${esc(sl.mountDir || '-')} · 累计 ${sl.turns || 0} 轮${sl.taskId ? ` · 任务 ${esc(sl.taskId)}` : ''}</div>
+                <div class="name mono" data-no-i18n>${esc(titleText)}</div>
+                <div class="sub"><span>挂载</span> <span data-no-i18n>${esc(sl.mountDir || '-')}</span> · <span>累计 ${sl.turns || 0} 轮</span>${sl.taskId ? ` · <span>任务</span> <span data-no-i18n>${esc(sl.taskId)}</span>` : ''}</div>
               </div>
               <div class="acts">
                 ${pill}
@@ -3040,17 +3170,17 @@
               ? Math.max(0, nowSec - Number(t.dispatched_at || t.started_ts || nowSec))
               : 0;
           const extras = [];
-          if (t.conv_id) extras.push(`会话 ${t.conv_id}`);
-          if (t.continue_count > 0) extras.push(`续跑 ${t.continue_count}`);
-          if (t.steered > 0) extras.push(`插话 ${t.steered}`);
-          if (t.extended > 0) extras.push(`延时 ${t.extended}`);
-          if (t.error) extras.push(t.error);
+          if (t.conv_id) extras.push(`<span>会话</span> <span data-no-i18n>${esc(t.conv_id)}</span>`);
+          if (t.continue_count > 0) extras.push(`<span>续跑 ${t.continue_count}</span>`);
+          if (t.steered > 0) extras.push(`<span>插话 ${t.steered}</span>`);
+          if (t.extended > 0) extras.push(`<span>延时 ${t.extended}</span>`);
+          if (t.error) extras.push(`<span data-no-i18n>${esc(t.error)}</span>`);
 
           return `
             <div class="row">
               <div class="who">
-                <div class="name">${esc(t.conv_title || t.task_id)} <span class="mono dock-task-id">${esc(t.task_id)}</span></div>
-                <div class="sub mono">${esc(t.dir || '')} · 耗时 ${fmtDockSec(durSec)}${extras.length ? ' · ' + esc(extras.join(' · ')) : ''}</div>
+                <div class="name" data-no-i18n>${esc(t.conv_title || t.task_id)} <span class="mono dock-task-id">${esc(t.task_id)}</span></div>
+                <div class="sub mono">${t.dir ? `<span data-no-i18n>${esc(t.dir)}</span> · ` : ''}<span>耗时 ${esc(fmtDockSec(durSec))}</span>${extras.length ? ' · ' + extras.join(' · ') : ''}</div>
               </div>
               <div class="acts">
                 ${badge}
@@ -3145,19 +3275,27 @@
   }
 
   function openExternalLink(rawUrl) {
-    const url = String(rawUrl || '').trim();
-    if (!url) return;
+    const raw = String(rawUrl || '').trim();
+    if (!raw) return;
+    let safeUrl = '';
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+      safeUrl = parsed.href;
+    } catch {
+      return;
+    }
     if (qs.get('desktop') === '1') {
       fetch('/_desktop/open-url', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ url: safeUrl }),
       }).catch(() => {
-        window.open(url, '_blank', 'noopener,noreferrer');
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
       });
       return;
     }
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(safeUrl, '_blank', 'noopener,noreferrer');
   }
 
   // ---- 视图 3.6：算力 (Colab 云端模型工作台，吸收 colab-playground) ----
@@ -3181,13 +3319,20 @@
   }
 
   async function loadColabWorkbench(refresh = false) {
-    try {
-      const data = await api(`/api/colab/workbench${refresh ? '?refresh=1' : ''}`);
-      state.colabWB = data;
-      renderColabWorkbench();
-    } catch (err) {
-      showStatus('加载 Colab 云算力工作台失败：' + humanizeError(err), 'err');
-    }
+    if (!refresh && colabInFlight) return colabInFlight;
+    const run = (async () => {
+      try {
+        const data = await api(`/api/colab/workbench${refresh ? '?refresh=1' : ''}`);
+        state.colabWB = data;
+        renderColabWorkbench();
+      } catch (err) {
+        showStatus('加载 Colab 云算力工作台失败：' + humanizeError(err), 'err');
+      } finally {
+        colabInFlight = null;
+      }
+    })();
+    colabInFlight = run;
+    return run;
   }
 
   function fmtDeadlineCountdown(epoch) {
@@ -3255,18 +3400,23 @@
     if (banner) {
       if (!cli.ready) {
         const hint = cli.installHint || "uv tool install 'google-colab-cli>=0.8.1'";
+        const rawErr = cli.error || '安装后执行 colab login 即可挂载云端模型。';
+        const cleanErr = rawErr.replace(/\s*[（(]运行\s*`[^`]+`[）)]\s*$/, '').trim();
+        const hintHashIdx = hint.indexOf(' # ');
+        const hintCmd = hintHashIdx >= 0 ? hint.slice(0, hintHashIdx) : hint;
+        const hintComment = hintHashIdx >= 0 ? hint.slice(hintHashIdx + 1) : '';
         banner.hidden = false;
         banner.innerHTML = `<div class="dock-alert warn">
           <div class="dock-alert-text">
-            <b>云算力部署依赖 google-colab-cli (&gt;=0.8.1) 与 SSH 客户端</b>
-            <span>${esc(cli.error || '安装后在终端执行一次 colab login 即可用本地 127.0.0.1 挂载云端大模型')} · 命令：<code class="mono">${esc(hint)}</code></span>
+            <b>需安装 google-colab-cli (&gt;=0.8.1) 与 SSH 客户端</b>
+            <span>${esc(cleanErr)}</span>
+            <span class="mono dock-alert-cmd"><code data-no-i18n>${esc(hintCmd)}</code>${hintComment ? ` <span>${esc(hintComment)}</span>` : ''}</span>
           </div>
           <div class="dock-alert-acts">
             <button type="button" class="text" data-copy-text="${esc(hint)}" data-copy-label="安装命令">复制安装命令</button>
-            <button type="button" class="text primary" id="btn-colab-banner-recheck">重新检测</button>
+            <button type="button" class="text primary" data-cw-recheck="1">重新检测</button>
           </div>
         </div>`;
-        $('btn-colab-banner-recheck')?.addEventListener('click', () => loadColabWorkbench(true));
       } else {
         banner.hidden = true;
         banner.innerHTML = '';
@@ -3319,11 +3469,12 @@
           const cls = isReady ? 'ok' : isFail ? 'err' : isStop ? '' : 'warn';
           const pct = Math.max(4, Math.min(100, Math.round(Number(d.progress || 0) * 100)));
           const title = d.kind === 'notebook-job' ? (d.notebookUrl || d.id) : (d.repo || d.id);
+          const payloadJSON = JSON.stringify({ model: d.alias || 'colab-gguf', messages: [{ role: 'user', content: 'Hello' }] });
           const curlSnippet = d.openaiBaseUrl
-            ? `curl ${d.openaiBaseUrl}/chat/completions -H 'Content-Type: application/json' -d '{"model":"${d.alias || 'colab-gguf'}","messages":[{"role":"user","content":"Hello"}]}'`
+            ? `curl ${shellQuote(d.openaiBaseUrl + '/chat/completions')} -H 'Content-Type: application/json' -d ${shellQuote(payloadJSON)}`
             : '';
           const envSnippet = d.openaiBaseUrl
-            ? `export OPENAI_BASE_URL="${d.openaiBaseUrl}"\nexport OPENAI_API_KEY="${d.hasApiKey ? 'YOUR_KEY' : 'colab-local'}"`
+            ? `export OPENAI_BASE_URL=${shellQuote(d.openaiBaseUrl)}\nexport OPENAI_API_KEY=${shellQuote(d.hasApiKey ? 'YOUR_KEY' : 'colab-local')}`
             : '';
           const endpointHtml = isReady ? `
             <div class="cw-endpoint-bar">
@@ -3336,15 +3487,20 @@
           const stopBtn = (!isStop && !isFail)
             ? `<button type="button" class="text danger-outline" data-cw-dep-stop="${esc(d.id)}">停止并释放 VM</button>`
             : '';
+          const depSubParts = [
+            `<span data-no-i18n>${esc(d.gpu || 'GPU')}</span>`,
+            d.quant ? `<span data-no-i18n>${esc(d.quant)}</span>` : '',
+            d.stage ? `<span data-no-i18n>${esc(d.stage)}</span>` : '',
+            d.session ? `<span>会话</span> <span data-no-i18n>${esc(d.session)}</span>` : '',
+            (d.message || d.lastError) ? `<span data-no-i18n>${esc(d.message || d.lastError)}</span>` : '',
+          ].filter(Boolean);
           return `<div class="row">
             <div class="who">
               <div class="name">
-                <span class="badge pill ${cls}">${esc(d.state)}${d.stage ? ' · ' + esc(d.stage) : ''}</span>
-                <span class="mono">${esc(title)}</span>
-                <span class="badge">${esc(d.gpu || 'GPU')}</span>
-                ${d.quant ? `<span class="badge mono">${esc(d.quant)}</span>` : ''}
+                <span class="badge pill ${cls}">${esc(localizeColabState(d.state))}</span>
+                <span class="mono" data-no-i18n>${esc(title)}</span>
               </div>
-              <div class="sub">会话 <code class="mono">${esc(d.session)}</code> · ${esc(d.message || d.lastError || '')}</div>
+              <div class="sub mono">${depSubParts.join(' · ')}</div>
               ${!isStop ? `<div class="cw-prog-track"><div class="cw-prog-fill ${cls}" style="width:${pct}%"></div></div>` : ''}
               ${endpointHtml}
             </div>
@@ -3366,21 +3522,24 @@
         const cls = s.status === 'ready' ? 'ok' : s.status === 'failed' ? 'err' : s.status === 'stopped' ? '' : 'warn';
         const gpuLabel = s.actualGpu || s.requestedGpu || 'GPU';
         const vramTxt = s.vramGib > 0 ? `${s.vramGib.toFixed(0)} GiB` : '';
-        const guardTxt = [
-          s.deadlineEpoch ? `看门狗余 ${fmtDeadlineCountdown(s.deadlineEpoch)}` : '',
-          s.idleTimeoutMin ? `空闲 ${s.idleTimeoutMin}m 释放` : '',
-          s.spendingCapCcu > 0 ? `上限 ${s.spendingCapCcu} CCU` : '',
-          s.balanceFloorCcu > 0 ? `底线 ${s.balanceFloorCcu} CCU` : '',
-        ].filter(Boolean).join(' · ');
+        const guardParts = [
+          `<span data-no-i18n>${esc(gpuLabel + (vramTxt ? ` ${vramTxt}` : ''))}</span>`,
+          s.region ? `<span data-no-i18n>${esc(s.region)}</span>` : '',
+          s.deadlineEpoch ? `<span>看门狗余 ${esc(fmtDeadlineCountdown(s.deadlineEpoch))}</span>` : '',
+          s.idleTimeoutMin ? `<span>空闲 ${esc(s.idleTimeoutMin)}m 释放</span>` : '',
+          s.spendingCapCcu > 0 ? `<span>上限 ${esc(s.spendingCapCcu)} CCU</span>` : '',
+          s.balanceFloorCcu > 0 ? `<span>底线 ${esc(s.balanceFloorCcu)} CCU</span>` : '',
+        ].filter(Boolean);
+        const sessSubHtml = guardParts.length
+          ? guardParts.join(' · ')
+          : (s.lastError ? `<span data-no-i18n>${esc(s.lastError)}</span>` : '<span>受管会话</span>');
         rows.push(`<div class="row">
           <div class="who">
             <div class="name">
-              <span class="badge pill ${cls}">${esc(s.status)}</span>
-              <span class="mono">${esc(s.name)}</span>
-              <span class="badge accent">${esc(gpuLabel)}${vramTxt ? ' · ' + esc(vramTxt) : ''}</span>
-              ${s.region ? `<span class="badge mono">${esc(s.region)}</span>` : ''}
+              <span class="badge pill ${cls}">${esc(localizeColabState(s.status))}</span>
+              <span class="mono" data-no-i18n>${esc(s.name)}</span>
             </div>
-            <div class="sub">${esc(guardTxt || s.lastError || '受管会话')}</div>
+            <div class="sub">${sessSubHtml}</div>
           </div>
           <div class="acts">
             ${s.status === 'ready' ? `
@@ -3391,15 +3550,18 @@
         </div>`);
       }
       for (const ps of unmanaged) {
+        const extParts = [
+          `<span data-no-i18n>${esc(ps.accelerator || 'GPU')}</span>`,
+          ps.account ? `<span data-no-i18n>${esc(ps.account)}</span>` : '',
+          '<span>非工作台托管实例 · 消耗 CCU 中</span>',
+        ].filter(Boolean);
         rows.push(`<div class="row">
           <div class="who">
             <div class="name">
               <span class="badge pill ${ps.orphan ? 'err' : 'warn'}">${ps.orphan ? '孤儿 VM' : '外部运行中'}</span>
-              <span class="mono">${esc(ps.name || ps.endpoint)}</span>
-              <span class="badge">${esc(ps.accelerator || 'GPU')}</span>
-              ${ps.account ? `<span class="badge mono">${esc(ps.account)}</span>` : ''}
+              <span class="mono" data-no-i18n>${esc(ps.name || ps.endpoint)}</span>
             </div>
-            <div class="sub">非工作台托管实例 · 消耗 CCU 中</div>
+            <div class="sub">${extParts.join(' · ')}</div>
           </div>
         </div>`);
       }
@@ -3413,14 +3575,18 @@
       } else {
         tunList.innerHTML = tunnels.map((t) => {
           const cls = t.state === 'open' ? (t.healthy ? 'ok' : 'warn') : t.state === 'failed' ? 'err' : 'warn';
+          const tunSubParts = [
+            t.label ? `<span data-no-i18n>${esc(t.label)}</span>` : '<span>SSH 回环转发</span>',
+            t.reconnects > 0 ? `<span>重连 ${t.reconnects} 次</span>` : '',
+            t.lastError ? `<span data-no-i18n>${esc(t.lastError)}</span>` : '',
+          ].filter(Boolean);
           return `<div class="row">
             <div class="who">
               <div class="name">
-                <span class="badge pill ${cls}">${esc(t.state)}${t.healthy ? ' · 健康' : ''}</span>
-                <span class="mono">${esc(t.localUrl)} → ${esc(t.session)}:${t.remotePort}</span>
-                <span class="badge">proxy_guard</span>
+                <span class="badge pill ${cls}">${esc(localizeColabState(t.state))}${t.healthy ? ' · 健康' : ''}</span>
+                <span class="mono" data-no-i18n>${esc(t.localUrl)} → ${esc(t.session)}:${t.remotePort}</span>
               </div>
-              <div class="sub">${esc(t.label || 'SSH 回环转发')}${t.reconnects > 0 ? ` · 重连 ${t.reconnects} 次` : ''}${t.lastError ? ' · ' + esc(t.lastError) : ''}</div>
+              <div class="sub">${tunSubParts.join(' · ')}</div>
             </div>
             <div class="acts">
               <button type="button" class="text" data-copy-text="${esc(t.localUrl)}" data-copy-label="本地地址">复制地址</button>
@@ -3460,13 +3626,20 @@
   }
 
   async function loadPerks(refresh = false) {
-    try {
-      const data = await api(`/api/perks${refresh ? '?refresh=1' : ''}`);
-      state.perks = data;
-      renderPerks();
-    } catch (err) {
-      showStatus('加载 Ultra 权益宝库失败：' + humanizeError(err), 'err');
-    }
+    if (!refresh && perksInFlight) return perksInFlight;
+    const run = (async () => {
+      try {
+        const data = await api(`/api/perks${refresh ? '?refresh=1' : ''}`);
+        state.perks = data;
+        renderPerks();
+      } catch (err) {
+        showStatus('加载权益页失败：' + humanizeError(err), 'err');
+      } finally {
+        perksInFlight = null;
+      }
+    })();
+    perksInFlight = run;
+    return run;
   }
 
   function renderPerks() {
@@ -3475,14 +3648,11 @@
     syncPerksNavBadge(snap);
 
     const roi = snap.roi || {};
-    const plan = snap.plan || {};
     const gc = snap.gcloud || {};
     const ak = snap.apiKey || {};
 
-    const tierBadge = $('perks-tier-badge');
-    if (tierBadge) tierBadge.textContent = plan.label || roi.effectiveTier || 'Ultra';
-    const tierSel = $('perks-tier-select');
-    if (tierSel) tierSel.value = roi.configuredTier || 'auto';
+    state.perksTier = roi.configuredTier || 'auto';
+    syncFieldLabel('perks-tier-select');
 
     // 1. Combined ROI Hero Card
     const hero = $('perks-roi-hero');
@@ -3555,7 +3725,7 @@
             ${p.expiresNote ? `<div class="sub perks-card-note-gap">${esc(p.expiresNote)}</div>` : ''}
           </div>
           <div class="perk-card-foot">
-            <span class="badge">${esc(p.poolBadge || '独立池')}</span>
+            <span></span>
             <div class="acts">${checkBtn}${navBtn}</div>
           </div>
         </div>`;
@@ -3606,37 +3776,14 @@
           </div>
         </div>
         <div class="sub perks-meta-row">
-          CLI: <code class="mono">${gc.installed ? esc(gc.binaryPath) : '未安装'}</code> ·
-          账号: <code class="mono">${esc(gc.activeAccount || '未登录')}</code> ·
-          项目: <code class="mono">${esc(gc.activeProject || '未设置')}</code> ·
+          CLI: ${gc.installed ? `<code class="mono" data-no-i18n>${esc(gc.binaryPath)}</code>` : '<span class="mono">未安装</span>'} ·
+          账号: ${gc.activeAccount ? `<code class="mono" data-no-i18n>${esc(gc.activeAccount)}</code>` : '<span class="mono">未登录</span>'} ·
+          项目: ${gc.activeProject ? `<code class="mono" data-no-i18n>${esc(gc.activeProject)}</code>` : '<span class="mono">未设置</span>'} ·
           结算: <b>${gc.projectBillingLinked ? '已绑定 (' + esc(gc.projectBillingAccount) + ')' : (targetBilling ? '开放号 ' + esc(targetBilling) : '未检测到')}</b>
         </div>
         <div class="perks-meta-row">${budgetsHtml}</div>
-        ${gc.error ? `<div class="sub warn-text perks-key-row">${esc(gc.error)}</div>` : ''}
+        ${gc.error ? `<div class="sub warn-text perks-key-row" data-no-i18n>${esc(gc.error)}</div>` : ''}
         <pre class="dock-pre perks-gcloud-pre">${esc(gc.budgetCreateCmd || '')}</pre>`;
-
-      $('btn-perks-create-budget')?.addEventListener('click', () => {
-        const amt = Math.round(gc.recommendedBudgetUsd || 95);
-        openConfirmModal({
-          title: `创建 $${amt} 防反薅预算告警？`,
-          desc: `将调用本机 gcloud 在结算账号 ${targetBilling} 上创建 $${amt} USD 预算（50%/80%/95%/100% 触发告警，不限制服务但第一时间邮件预警）。`,
-          okText: '立即创建',
-          danger: false,
-          onConfirm: async () => {
-            const res = await api('/api/perks/budget-create', {
-              method: 'POST',
-              body: JSON.stringify({
-                billingAccountId: targetBilling,
-                projectId: gc.activeProject || '',
-                amountUsd: amt,
-              }),
-            });
-            state.perks = res.perks || state.perks;
-            renderPerks();
-            showStatus(`已在 GCP 创建 $${amt} 预算告警护栏`, 'ok');
-          },
-        });
-      });
     }
 
     // 4. GEMINI_API_KEY verification & export snippets
@@ -3652,14 +3799,14 @@
     }
     const keyStatusHost = $('perks-apikey-status');
     if (keyStatusHost) {
-      const pills = (ak.sampleModels || []).map((m) => `<span class="badge mono">${esc(m)}</span>`).join('');
+      const modelsTxt = (ak.sampleModels || []).join(' · ');
       const srcTxt = ak.source === 'env' ? `环境变量 ${ak.envVarName || 'GEMINI_API_KEY'}` : ak.source === 'file' ? '本地 0600 密钥文件' : '未配置';
       keyStatusHost.innerHTML = `
         <div class="sub perks-key-row">
-          当前密钥: <code class="mono">${esc(ak.masked || '未设置')}</code> · 来源: ${esc(srcTxt)}
-          ${ak.error ? ` · <span class="danger-text">${esc(ak.error)}</span>` : ''}
+          当前密钥: ${ak.masked ? `<code class="mono" data-no-i18n>${esc(ak.masked)}</code>` : '<span class="mono">未设置</span>'} · 来源: ${esc(srcTxt)}
+          ${ak.error ? ` · <span class="danger-text" data-no-i18n>${esc(ak.error)}</span>` : ''}
         </div>
-        ${pills ? `<div class="perks-models-pills">${pills}</div>` : ''}`;
+        ${modelsTxt ? `<div class="perks-models-line" data-no-i18n>${esc(modelsTxt)}</div>` : ''}`;
     }
 
     const snipsHost = $('perks-snippets-list');
@@ -3677,7 +3824,12 @@
     // 5. Third-party coding agents pilot scanner
     const pilotMeta = $('perks-pilot-meta');
     if (pilotMeta) {
-      pilotMeta.textContent = `试点至 ${snap.pilotEndsDate || '2027-01-09'}`;
+      if (snap.pilotEndsDate) {
+        pilotMeta.textContent = `试点至 ${snap.pilotEndsDate}`;
+        pilotMeta.hidden = false;
+      } else {
+        pilotMeta.hidden = true;
+      }
     }
     const agentsHost = $('perks-agents-list');
     if (agentsHost) {
@@ -3686,11 +3838,9 @@
           <div class="who">
             <div class="name">
               <span class="badge pill ${ag.installed ? 'ok' : ''}">${ag.installed ? '已安装' : '未安装'}</span>
-              <span>${esc(ag.name)}</span>
-              <code class="badge mono">${esc(ag.command)}</code>
-              ${ag.eligiblePilot ? '<span class="badge accent">Ultra 试点池</span>' : ''}
+              <span data-no-i18n>${esc(ag.name)}</span>
             </div>
-            <div class="sub">${esc(ag.note)}${ag.path ? ' · ' + esc(ag.path) : ''}</div>
+            <div class="sub" data-no-i18n>${esc([ag.command, ag.note, ag.path].filter(Boolean).join(' · '))}</div>
           </div>
         </div>`).join('');
     }
@@ -4381,11 +4531,18 @@
 
     document.querySelectorAll('#cur-seg .opt[data-currency]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.currency = btn.dataset.currency;
+        const nextCur = btn.dataset.currency;
+        state.currency = nextCur;
+        state.cfgPriceCur = nextCur;
         state.curOverridden = true;
         syncCurrencyButtons();
+        syncFieldLabel('cfg-price-cur');
         renderOverview();
         renderTelemetry();
+        api('/api/config', {
+          method: 'PUT',
+          body: JSON.stringify({ pricing: { currency: nextCur } }),
+        }).catch(() => {});
       });
     });
 
@@ -4423,8 +4580,8 @@
 
     $('dtl-close-btn').addEventListener('click', () => closeModal($('detail-modal')));
 
-    // 点击遮罩关闭模态框
-    ['create-modal', 'confirm-modal', 'detail-modal', 'quick-find-modal'].forEach((mid) => {
+    // 点击遮罩关闭模态框（统一覆盖全部 8 个模态框，并防提交中误关）
+    ['create-modal', 'confirm-modal', 'detail-modal', 'quick-find-modal', 'recap-modal', 'dock-dispatch-modal', 'dock-prepare-modal', 'colab-start-modal'].forEach((mid) => {
       const mEl = $(mid);
       if (!mEl) return;
       mEl.addEventListener('click', (e) => {
@@ -4488,9 +4645,16 @@
         e.stopPropagation();
         const ok = await copyText(copyBtn.dataset.copyText, copyBtn.dataset.copyLabel || '内容');
         if (ok) {
-          const orig = copyBtn.textContent;
+          if (!copyBtn.dataset.origLabel) {
+            copyBtn.dataset.origLabel = copyBtn.textContent;
+          }
+          clearTimeout(copyBtn._copyTimer);
           copyBtn.textContent = '已复制';
-          setTimeout(() => { if (copyBtn.isConnected) copyBtn.textContent = orig; }, 1600);
+          copyBtn._copyTimer = setTimeout(() => {
+            if (copyBtn.isConnected && copyBtn.dataset.origLabel) {
+              copyBtn.textContent = copyBtn.dataset.origLabel;
+            }
+          }, 1600);
         }
         return;
       }
@@ -4686,8 +4850,8 @@
               const started = res?.started || [];
               const errs = res?.errors || [];
               showStatus(`已恢复 ${started.length} 个窗口${errs.length ? `，${errs.length} 个失败` : ''}`, errs.length ? 'err' : 'ok', 6000);
-              setTimeout(() => loadOverview(true), 1800);
-              setTimeout(() => loadOverview(true), 5000);
+              scheduleDeferredOverview(1800);
+              scheduleDeferredOverview(5000);
             },
           });
           return;
@@ -4708,8 +4872,8 @@
                 failed ? 'err' : 'ok',
                 6000,
               );
-              setTimeout(() => loadOverview(true), 1200);
-              if (restart) setTimeout(() => loadOverview(true), 5000);
+              scheduleDeferredOverview(1200);
+              if (restart) scheduleDeferredOverview(5000);
             } catch (err) {
               showStatus('同步失败：' + humanizeError(err), 'err');
             } finally {
@@ -4765,7 +4929,7 @@
             await api(`/api/instances/${encodeURIComponent(id)}/stop`, { method: 'POST', body: '{}' });
             showStatus(`已停止 ${id}`, 'ok');
             flashEl(card);
-            setTimeout(() => loadOverview(true), 600);
+            scheduleDeferredOverview(600);
           },
         });
         return;
@@ -4794,8 +4958,8 @@
             });
             showStatus(`正在重启并开启浮窗：${id}`, 'ok');
             flashEl(card);
-            setTimeout(() => loadOverview(true), 1600);
-            setTimeout(() => loadOverview(true), 4200);
+            scheduleDeferredOverview(1600);
+            scheduleDeferredOverview(4200);
           },
         });
         return;
@@ -4822,8 +4986,8 @@
             await api(`/api/instances/${encodeURIComponent(id)}/restart`, { method: 'POST', body: '{}' });
             showStatus(`正在重启并加载新版本：${id}`, 'ok');
             flashEl(card);
-            setTimeout(() => loadOverview(true), 1600);
-            setTimeout(() => loadOverview(true), 4500);
+            scheduleDeferredOverview(1600);
+            scheduleDeferredOverview(4500);
           },
         });
         return;
@@ -4845,7 +5009,7 @@
           onConfirm: async () => {
             await api(`/api/instances/${encodeURIComponent(id)}/delete`, { method: 'POST', body: '{}' });
             showStatus(`已删除 ${id}`, 'ok');
-            setTimeout(() => loadOverview(true), 300);
+            scheduleDeferredOverview(300);
           },
         });
         return;
@@ -4864,12 +5028,12 @@
             showStatus(`正在启动实例：${id}`, 'ok');
           }
           flashEl(card);
-          setTimeout(() => loadOverview(true), 1200);
+          scheduleDeferredOverview(1200);
         } else if (act === 'heal') {
           await api(`/api/instances/${encodeURIComponent(id)}/heal`, { method: 'POST', body: '{}' });
           showStatus(`实例 ${id} 自愈修复完成`, 'ok');
           flashEl(card);
-          setTimeout(() => loadOverview(true), 400);
+          scheduleDeferredOverview(400);
         }
       } catch (err) {
         showStatus('操作失败：' + humanizeError(err), 'err');
@@ -4996,18 +5160,31 @@
       loadTelemetry();
     });
 
+    $('tel-source-filter')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-source]');
+      if (!b) return;
+      state.telSource = b.dataset.source || 'all';
+      document.querySelectorAll('#tel-source-filter .opt').forEach((t) => t.classList.toggle('on', t === b));
+      syncSegThumb($('tel-source-filter'), false);
+      loadTelemetry();
+    });
+
     $('btn-export-csv').addEventListener('click', async () => {
       const btn = $('btn-export-csv');
       btn.disabled = true;
       try {
+        const payload = {
+          preset: state.preset,
+          mode: state.mode,
+          instance: state.telInst,
+          workspace: state.telWs || 'all',
+        };
+        if (state.telSource && state.telSource !== 'all') {
+          payload.source = state.telSource;
+        }
         const res = await api('/api/telemetry/save-csv', {
           method: 'POST',
-          body: JSON.stringify({
-            preset: state.preset,
-            mode: state.mode,
-            instance: state.telInst,
-            workspace: state.telWs || 'all',
-          }),
+          body: JSON.stringify(payload),
         });
         showStatus(`账单已导出至 ${res.path}`, 'ok', 4200);
       } catch (e) {
@@ -5116,9 +5293,9 @@
             pick('var(--hm-3)'),
             pick('var(--hm-4)'),
           ],
-          fontDisplay: rootStyle.getPropertyValue('--tone-font-display').trim() || '"Tone Display", sans-serif',
-          fontSans: rootStyle.getPropertyValue('--tone-font-sans').trim() || '"Tone Sans", sans-serif',
-          fontMono: rootStyle.getPropertyValue('--tone-font-mono').trim() || '"Tone Mono", monospace',
+          fontDisplay: (rootStyle.getPropertyValue('--tone-font-display').trim() || '"Tone Display", sans-serif').replace(/"/g, "'"),
+          fontSans: (rootStyle.getPropertyValue('--tone-font-sans').trim() || '"Tone Sans", sans-serif').replace(/"/g, "'"),
+          fontMono: (rootStyle.getPropertyValue('--tone-font-mono').trim() || '"Tone Mono", monospace').replace(/"/g, "'"),
         };
       } finally {
         probe.remove();
@@ -5168,9 +5345,9 @@
         const x = 36 + idx * 184;
         return `
           <rect x="${x}" y="96" width="172" height="92" rx="14" fill="${cardBg}" stroke="${border}" stroke-width="1"/>
-          <text x="${x + 14}" y="118" font-family="${fontSans}" font-size="12" font-weight="500" fill="${inkMuted}">${esc(item.k)}</text>
-          <text x="${x + 14}" y="152" font-family="${fontDisplay}" font-size="24" font-weight="600" letter-spacing="-0.02em" fill="${item.accent}">${esc(item.v)}</text>
-          <text x="${x + 14}" y="174" font-family="${fontSans}" font-size="12" fill="${inkSub}">${esc(item.sub)}</text>`;
+          <text x="${x + 14}" y="118" font-family="${esc(fontSans)}" font-size="12" font-weight="500" fill="${esc(inkMuted)}">${esc(item.k)}</text>
+          <text x="${x + 14}" y="152" font-family="${esc(fontDisplay)}" font-size="24" font-weight="600" letter-spacing="-0.02em" fill="${esc(item.accent)}">${esc(item.v)}</text>
+          <text x="${x + 14}" y="174" font-family="${esc(fontSans)}" font-size="12" fill="${esc(inkSub)}">${esc(item.sub)}</text>`;
       }).join('');
 
       const days = (state.heatmap?.days || []).slice(-182);
@@ -5192,8 +5369,8 @@
         const pct = Math.max(4, Math.min(100, Math.round(m.sharePct || 0)));
         const name = (m.modelName || '--').slice(0, 26);
         return `
-          <text x="412" y="${y}" font-family="${fontSans}" font-size="12" font-weight="500" fill="${ink}">${esc(name)}</text>
-          <text x="762" y="${y}" text-anchor="end" font-family="${fontSans}" font-size="12" font-weight="500" fill="${inkSub}">${esc(fmtMoney(m.totalUsd || 0))}</text>
+          <text x="412" y="${y}" font-family="${esc(fontSans)}" font-size="12" font-weight="500" fill="${esc(ink)}">${esc(name)}</text>
+          <text x="762" y="${y}" text-anchor="end" font-family="${esc(fontSans)}" font-size="12" font-weight="500" fill="${esc(inkSub)}">${esc(fmtMoney(m.totalUsd || 0))}</text>
           <rect x="412" y="${y + 7}" width="350" height="5" rx="2.5" fill="${recessed}"/>
           <rect x="412" y="${y + 7}" width="${Math.round(350 * pct / 100)}" height="5" rx="2.5" fill="${idx === 0 ? accent : ink}"/>`;
       }).join('');
@@ -5204,29 +5381,24 @@
         : (en ? 'Privacy-safe summary · No account emails or local paths included' : '隐私脱敏摘要 · 不含账号邮箱与本机路径');
 
       return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">
-        <rect width="${W}" height="${H}" rx="18" fill="${bg}" stroke="${border}" stroke-width="1"/>
-        <rect x="36" y="30" width="28" height="28" rx="8" fill="${ink}"/>
-        <g transform="translate(38, 32)" stroke="${bg}" stroke-width="2" stroke-linecap="round">
-          <line x1="12" y1="3" x2="12" y2="7.5"/>
-          <line x1="12" y1="16.5" x2="12" y2="21"/>
-          <line x1="4.2" y1="7.5" x2="8.1" y2="9.75"/>
-          <line x1="15.9" y1="14.25" x2="19.8" y2="16.5"/>
-          <line x1="19.8" y1="7.5" x2="15.9" y2="9.75"/>
-          <line x1="8.1" y1="14.25" x2="4.2" y2="16.5"/>
-          <circle cx="12" cy="12" r="1.65" fill="${dotColor}" stroke="none"/>
+        <rect width="${W}" height="${H}" rx="18" fill="${esc(bg)}" stroke="${esc(border)}" stroke-width="1"/>
+        <rect x="36" y="30" width="28" height="28" rx="8" fill="${esc(ink)}"/>
+        <g transform="translate(41, 35) scale(0.75)">
+          <path d="M12 3.45C12.66 3.45 13.18 3.82 13.48 4.46L19.92 18.22C20.26 18.95 19.82 19.75 19.02 19.75H16.82C16.25 19.75 15.80 19.41 15.55 18.88L12.50 11.96C12.30 11.50 11.70 11.50 11.50 11.96L8.45 18.88C8.20 19.41 7.75 19.75 7.18 19.75H4.98C4.18 19.75 3.74 18.95 4.08 18.22L10.52 4.46C10.82 3.82 11.34 3.45 12 3.45Z" fill="${esc(bg)}"/>
+          <circle cx="12" cy="17.45" r="1.95" fill="${esc(dotColor)}"/>
         </g>
-        <text x="74" y="48" font-family="${fontDisplay}" font-size="20" font-weight="600" letter-spacing="-0.015em" fill="${ink}">${esc(titleTxt)}</text>
-        <text x="74" y="68" font-family="${fontSans}" font-size="12" fill="${inkMuted}">${esc(subTxt)}</text>
-        <text x="764" y="48" text-anchor="end" font-family="${fontDisplay}" font-size="14" font-weight="600" letter-spacing="-0.01em" fill="${inkSub}">AgyMate</text>
-        <text x="764" y="66" text-anchor="end" font-family="${fontMono}" font-size="12" fill="${inkMuted}">${esc(new Date().toISOString().slice(0, 10))}</text>
+        <text x="74" y="48" font-family="${esc(fontDisplay)}" font-size="20" font-weight="600" letter-spacing="-0.015em" fill="${esc(ink)}">${esc(titleTxt)}</text>
+        <text x="74" y="68" font-family="${esc(fontSans)}" font-size="12" fill="${esc(inkMuted)}">${esc(subTxt)}</text>
+        <text x="764" y="48" text-anchor="end" font-family="${esc(fontDisplay)}" font-size="14" font-weight="600" letter-spacing="-0.01em" fill="${esc(inkSub)}">AgyMate</text>
+        <text x="764" y="66" text-anchor="end" font-family="${esc(fontMono)}" font-size="12" fill="${esc(inkMuted)}">${esc(new Date().toISOString().slice(0, 10))}</text>
         ${kpiCards}
-        <text x="36" y="216" font-family="${fontSans}" font-size="12" font-weight="600" fill="${inkMuted}">${en ? '26-Week Activity' : '26 周活跃热力'}</text>
-        ${hmCells || `<text x="36" y="264" font-family="${fontSans}" font-size="12" fill="${inkMuted}">${en ? 'No activity data yet' : '暂无热力数据'}</text>`}
-        <text x="412" y="216" font-family="${fontSans}" font-size="12" font-weight="600" fill="${inkMuted}">${en ? 'Top Models' : '主力模型'}</text>
-        ${modelRows || `<text x="412" y="252" font-family="${fontSans}" font-size="12" fill="${inkMuted}">${en ? 'No model usage in this period' : '当前区间暂无模型记录'}</text>`}
-        <line x1="36" y1="398" x2="764" y2="398" stroke="${border}" stroke-width="1"/>
-        <text x="36" y="426" font-family="${fontSans}" font-size="12" fill="${inkSub}">${esc(projLine.slice(0, 86))}</text>
-        <text x="764" y="426" text-anchor="end" font-family="${fontMono}" font-size="12" fill="${inkMuted}">github.com/realchendahuang/AgyMate</text>
+        <text x="36" y="216" font-family="${esc(fontSans)}" font-size="12" font-weight="600" fill="${esc(inkMuted)}">${en ? '26-Week Activity' : '26 周活跃热力'}</text>
+        ${hmCells || `<text x="36" y="264" font-family="${esc(fontSans)}" font-size="12" fill="${esc(inkMuted)}">${en ? 'No activity data yet' : '暂无热力数据'}</text>`}
+        <text x="412" y="216" font-family="${esc(fontSans)}" font-size="12" font-weight="600" fill="${esc(inkMuted)}">${en ? 'Top Models' : '主力模型'}</text>
+        ${modelRows || `<text x="412" y="252" font-family="${esc(fontSans)}" font-size="12" fill="${esc(inkMuted)}">${en ? 'No model usage in this period' : '当前区间暂无模型记录'}</text>`}
+        <line x1="36" y1="398" x2="764" y2="398" stroke="${esc(border)}" stroke-width="1"/>
+        <text x="36" y="426" font-family="${esc(fontSans)}" font-size="12" fill="${esc(inkSub)}">${esc(projLine.slice(0, 86))}</text>
+        <text x="764" y="426" text-anchor="end" font-family="${esc(fontMono)}" font-size="12" fill="${esc(inkMuted)}">github.com/realchendahuang/AgyMate</text>
       </svg>`;
     };
 
@@ -5272,9 +5444,6 @@
       requestAnimationFrame(() => syncSegThumb($('recap-theme-seg'), true));
     });
     $('recap-close-btn')?.addEventListener('click', () => closeModal($('recap-modal')));
-    $('recap-modal')?.addEventListener('click', (e) => {
-      if (e.target === $('recap-modal')) closeModal($('recap-modal'));
-    });
     $('recap-theme-seg')?.addEventListener('click', (e) => {
       const b = e.target.closest('.opt[data-recap-theme]');
       if (!b) return;
@@ -5490,8 +5659,8 @@
       const next = {
         ...base,
         language: state.cfgLang || 'auto',
-        contextWarnPct: Number($('cfg-warn-ctx').value || 80),
-        quotaWarnPct: Number($('cfg-warn-quota').value || 20),
+        contextWarnPct: numOr('cfg-warn-ctx', 80),
+        quotaWarnPct: numOr('cfg-warn-quota', 20),
         cdp: {
           enabled: getSwitch('cfg-cdp-enabled'),
           zhInject: getSwitch('cfg-cdp-zh'),
@@ -5506,8 +5675,8 @@
           chatId: $('cfg-tg-chatid').value.trim(),
           notifyOnStop: getSwitch('cfg-tg-stop'),
           notifyOnError: getSwitch('cfg-tg-err'),
-          notifyMinDurationSec: Number($('cfg-tg-mindur').value || 60),
-          notifyOnStuckSec: Number($('cfg-tg-stuck').value || 45),
+          notifyMinDurationSec: numOr('cfg-tg-mindur', 60),
+          notifyOnStuckSec: numOr('cfg-tg-stuck', 45),
           notifyLowQuota: getSwitch('cfg-tg-lowq'),
           notifyQuotaRefill: getSwitch('cfg-tg-refill'),
         },
@@ -5520,24 +5689,24 @@
         pricing: {
           mode: state.cfgPriceMode,
           currency: state.cfgPriceCur,
-          usdToCny: Number($('cfg-price-rate').value || 7.20),
+          usdToCny: numOr('cfg-price-rate', 7.20),
           ultraMonthlyUsd: $('cfg-price-sub').value.trim() === '' ? 0 : Math.max(0, Number($('cfg-price-sub').value)),
         },
         paths: base.paths || {},
         colab: {
           enabled: getSwitch('cfg-colab-enabled'),
           cliPath: $('cfg-colab-cli').value.trim(),
-          pollIntervalSec: Number($('cfg-colab-poll').value || 60),
-          monthlyAllowance: Number($('cfg-colab-allowance').value || 2000),
-          warnActiveMinutes: Number($('cfg-colab-warnmin').value || 30),
-          lowBalanceCcu: Number($('cfg-colab-lowccu').value ?? 200),
+          pollIntervalSec: numOr('cfg-colab-poll', 60),
+          monthlyAllowance: numOr('cfg-colab-allowance', 2000),
+          warnActiveMinutes: numOr('cfg-colab-warnmin', 30),
+          lowBalanceCcu: numOr('cfg-colab-lowccu', 200),
         },
         dock: {
           enabled: getSwitch('cfg-dock-enabled'),
           stateDir: $('cfg-dock-statedir')?.value.trim() || '',
           parentRoots: base.dock?.parentRoots || [],
-          maxIdlePerMount: Number($('cfg-dock-maxidle')?.value || 3),
-          defaultTimeoutMin: Number($('cfg-dock-timeout')?.value || 15),
+          maxIdlePerMount: numOr('cfg-dock-maxidle', 3),
+          defaultTimeoutMin: numOr('cfg-dock-timeout', 15),
           autoRestart: getSwitch('cfg-dock-autorestart'),
           notifyOnDone: getSwitch('cfg-dock-ndone'),
           notifyOnAttention: getSwitch('cfg-dock-nattn'),
@@ -5560,6 +5729,25 @@
     });
 
     // 子代理（GeminiDock）操作事件绑定
+    $('dock-radar-host')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-dock-radar-act]');
+      if (!btn) return;
+      const act = btn.dataset.dockRadarAct;
+      if (act === 'open') {
+        switchView('dock');
+      } else if (act === 'resume') {
+        setBtnBusy(btn, true, '恢复中…');
+        try {
+          await api('/api/dock/resume', { method: 'POST' });
+          showStatus('已解除子代理停工熔断', 'ok');
+          loadOverview(false);
+        } catch (err) {
+          showStatus('恢复失败：' + humanizeError(err), 'err');
+        } finally {
+          setBtnBusy(btn, false);
+        }
+      }
+    });
     $('btn-dock-check')?.addEventListener('click', () => loadDock(true));
     $('btn-dock-dispatch')?.addEventListener('click', () => openDockDispatchModal());
     $('btn-dock-prepare')?.addEventListener('click', () => openDockPrepareModal());
@@ -5678,6 +5866,7 @@
           title: '停止子代理任务',
           sub: tid,
           desc: '将向 Gemini.app 发送停止指令并释放对应会话槽位，已落盘的中间结果会保留在 .gemini-task 目录中。',
+          danger: true,
           okLabel: '确认停止',
           onConfirm: async () => {
             const res = await api(`/api/dock/tasks/${encodeURIComponent(tid)}/stop`, {
@@ -5708,7 +5897,8 @@
                 const msg = $('dock-steer-input')?.value.trim() || '';
                 if (!msg) {
                   showStatus('插话内容不能为空', 'warn');
-                  return;
+                  $('dock-steer-input')?.focus();
+                  return false;
                 }
                 await api(`/api/dock/tasks/${encodeURIComponent(tid)}/steer`, {
                   method: 'POST',
@@ -5810,7 +6000,7 @@
       openConfirmModal({
         title: '一键强制清场所有活跃 Colab VM？',
         desc: '将立即销毁所有绑定账号下正在运行的云端 Colab GPU 实例（含孤儿实例），停止 CCU 计费。',
-        okText: '确认清场',
+        okLabel: '确认清场',
         danger: true,
         onConfirm: async () => {
           await api('/api/colab/nuke', { method: 'POST', body: '{}' });
@@ -5851,7 +6041,7 @@
       try {
         const body = {
           repo: $('cw-repo').value.trim(),
-          gpu: $('cw-gpu').value,
+          gpu: state.cwGpu || 'L4',
           quant: $('cw-quant').value.trim() || 'auto',
           minVramGib: Number($('cw-min-vram').value || 0),
           localPort: Number($('cw-local-port').value || 0),
@@ -5908,7 +6098,7 @@
           body: JSON.stringify({
             notebookUrl: $('nb-url').value.trim(),
             parametersJson: $('nb-params').value.trim(),
-            gpu: $('nb-gpu').value,
+            gpu: state.nbGpu || 'T4',
           }),
         });
         state.colabWB = res.workbench || state.colabWB;
@@ -5922,10 +6112,17 @@
     });
 
     $('view-colab')?.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-cw-recheck]')) {
+        loadColabWorkbench(true);
+        return;
+      }
       const presetBtn = e.target.closest('[data-cw-preset-repo]');
       if (presetBtn) {
         $('cw-repo').value = presetBtn.dataset.cwPresetRepo || '';
-        if (presetBtn.dataset.cwPresetGpu) $('cw-gpu').value = presetBtn.dataset.cwPresetGpu;
+        if (presetBtn.dataset.cwPresetGpu) {
+          state.cwGpu = presetBtn.dataset.cwPresetGpu;
+          syncFieldLabel('cw-gpu');
+        }
         if ($('cw-min-vram')) $('cw-min-vram').value = presetBtn.dataset.cwPresetVram || '0';
         if ($('cw-ctx')) $('cw-ctx').value = presetBtn.dataset.cwPresetCtx || '0';
         showStatus(`已填充预置模型 ${presetBtn.dataset.cwPresetRepo}`, 'ok');
@@ -5942,7 +6139,7 @@
         openConfirmModal({
           title: '停止部署并释放云端 GPU？',
           desc: `将先关闭本地 SSH 隧道，再释放部署 ${depId} 关联的 Colab VM 停止计费。`,
-          okText: '确认停止',
+          okLabel: '确认停止',
           danger: true,
           onConfirm: async () => {
             const res = await api(`/api/colab/deploy/${encodeURIComponent(depId)}/stop`, {
@@ -5990,7 +6187,7 @@
         openConfirmModal({
           title: `释放 Colab VM「${name}」？`,
           desc: '将先关闭所有关联回环隧道，再释放云端运行时停止计费。',
-          okText: '立即释放',
+          okLabel: '立即释放',
           danger: true,
           onConfirm: async () => {
             const res = await api(`/api/colab/sessions/${encodeURIComponent(name)}/stop`, { method: 'POST', body: '{}' });
@@ -6004,10 +6201,17 @@
       const tunStop = e.target.closest('[data-cw-tun-stop]');
       if (tunStop) {
         const tid = tunStop.dataset.cwTunStop;
-        const res = await api(`/api/colab/tunnels/${encodeURIComponent(tid)}/stop`, { method: 'POST', body: '{}' });
-        state.colabWB = res.workbench || state.colabWB;
-        renderColabWorkbench();
-        showStatus('本地回环隧道已关闭', 'ok');
+        setBtnBusy(tunStop, true, '关闭中…');
+        try {
+          const res = await api(`/api/colab/tunnels/${encodeURIComponent(tid)}/stop`, { method: 'POST', body: '{}' });
+          state.colabWB = res.workbench || state.colabWB;
+          renderColabWorkbench();
+          showStatus('本地回环隧道已关闭', 'ok');
+        } catch (err) {
+          showStatus('关闭隧道失败：' + humanizeError(err), 'err');
+        } finally {
+          setBtnBusy(tunStop, false);
+        }
       }
     });
 
@@ -6024,7 +6228,7 @@
           method: 'POST',
           body: JSON.stringify({
             name: $('cs-name').value.trim(),
-            gpu: $('cs-gpu').value,
+            gpu: state.csGpu || 'L4',
             minVramGib: Number($('cs-min-vram').value || 0),
             highMem: getSwitch('cs-highmem'),
             maxHours: Number($('cs-max-hours').value || 4),
@@ -6046,20 +6250,6 @@
     });
 
     // ---- Ultra 权益宝库事件 ----
-    $('perks-tier-select')?.addEventListener('change', async (e) => {
-      try {
-        const res = await api('/api/perks/checkin', {
-          method: 'POST',
-          body: JSON.stringify({ planTier: e.target.value }),
-        });
-        state.perks = res.perks || state.perks;
-        renderPerks();
-        showStatus('已更新订阅套餐核算口径', 'ok');
-      } catch (err) {
-        showStatus('切换套餐失败：' + humanizeError(err), 'err');
-      }
-    });
-
     $('btn-perks-probe')?.addEventListener('click', async () => {
       const btn = $('btn-perks-probe');
       setBtnBusy(btn, true, '体检中…');
@@ -6127,7 +6317,7 @@
       openConfirmModal({
         title: '清除本地保存的 GEMINI_API_KEY？',
         desc: '将删除 ~/.config/agymate/gemini_api_key 文件（不会影响系统环境变量）。',
-        okText: '确认清除',
+        okLabel: '确认清除',
         danger: true,
         onConfirm: async () => {
           const res = await api('/api/perks/apikey', { method: 'POST', body: JSON.stringify({ action: 'clear' }) });
@@ -6139,6 +6329,31 @@
     });
 
     $('view-perks')?.addEventListener('click', async (e) => {
+      if (e.target.closest('#btn-perks-create-budget')) {
+        const gc = state.perks?.gcloud || {};
+        const targetBilling = gc.projectBillingAccount || gc.primaryBillingId || '';
+        const amt = Math.round(gc.recommendedBudgetUsd || 95);
+        openConfirmModal({
+          title: `创建 $${amt} 防反薅预算告警？`,
+          desc: `将调用本机 gcloud 在结算账号 ${targetBilling} 上创建 $${amt} USD 预算（50%/80%/95%/100% 触发告警，不限制服务但第一时间邮件预警）。`,
+          okLabel: '立即创建',
+          danger: false,
+          onConfirm: async () => {
+            const res = await api('/api/perks/budget-create', {
+              method: 'POST',
+              body: JSON.stringify({
+                billingAccountId: targetBilling,
+                projectId: gc.activeProject || '',
+                amountUsd: amt,
+              }),
+            });
+            state.perks = res.perks || state.perks;
+            renderPerks();
+            showStatus(`已在 GCP 创建 $${amt} 预算告警护栏`, 'ok');
+          },
+        });
+        return;
+      }
       const navBtn = e.target.closest('[data-perk-view]');
       if (navBtn) {
         switchView(navBtn.dataset.perkView);
@@ -6258,6 +6473,7 @@
 
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
+        clearDelayedOverviewTimers();
         if (sseRefreshTimer) {
           clearTimeout(sseRefreshTimer);
           sseRefreshTimer = null;
@@ -6274,7 +6490,9 @@
   requestAnimationFrame(() => syncAllSegs(true));
   connectSSE();
   loadOverview(false);
-  api('/api/perks').then((p) => { state.perks = p; syncPerksNavBadge(p); }).catch(() => {});
+  if (qs.get('panel') !== '1') {
+    api('/api/perks').then((p) => { state.perks = p; syncPerksNavBadge(p); }).catch(() => {});
+  }
   const initialRoute = parseHashRoute();
   if (initialRoute) {
     if (initialRoute.view === 'telemetry' && initialRoute.workspace) {

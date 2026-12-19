@@ -1,6 +1,7 @@
 package notify
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -35,5 +36,21 @@ func TestFormatNotificationsChineseAndUTF8SafeTruncation(t *testing.T) {
 	refillZH := FormatQuotaRefillAlert("dev@example.com", "Claude / GPT", "weekly", 100, "2030-01-08T00:00:00Z", "zh")
 	if !strings.Contains(refillZH, "配额已恢复可用") || !strings.Contains(refillZH, "100%") || !strings.Contains(refillZH, "周配额") {
 		t.Fatalf("unexpected refillZH:\n%s", refillZH)
+	}
+}
+
+func TestSendHTMLRedactsBotTokenInErrors(t *testing.T) {
+	cli := NewClient()
+	cli.baseURL = "http://127.0.0.1:1"
+	secret := "123456789:ABCDEFGH_super_secret_token"
+	err := cli.SendHTML(context.Background(), secret, "42", "<b>test</b>")
+	if err == nil {
+		t.Fatal("expected transport error against unreachable port")
+	}
+	if strings.Contains(err.Error(), secret) {
+		t.Fatalf("SendHTML leaked botToken in error: %s", err.Error())
+	}
+	if !strings.Contains(err.Error(), "[REDACTED]") {
+		t.Fatalf("expected [REDACTED] placeholder in error: %s", err.Error())
 	}
 }

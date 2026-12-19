@@ -3,9 +3,11 @@
 package config
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
@@ -19,22 +21,159 @@ import (
 
 // ConfigUpdate defines partial AgyMate settings updates.
 type ConfigUpdate struct {
-	ListenAddr      *string         `json:"listenAddr"`
-	Language        *string         `json:"language"`
-	PollIntervalSec *int            `json:"pollIntervalSec"`
-	ContextWarnPct  *int            `json:"contextWarnPct"`
-	QuotaWarnPct    *int            `json:"quotaWarnPct"`
-	CDP             *CDPConfig      `json:"cdp"`
-	Telegram        *TelegramConfig `json:"telegram"`
-	Webhook         *WebhookConfig  `json:"webhook"`
-	Pricing         *PricingConfig  `json:"pricing"`
-	Paths           *PathsConfig    `json:"paths"`
-	Colab           *ColabConfig    `json:"colab"`
-	Dock            *DockConfig     `json:"dock"`
+	ListenAddr        *string           `json:"listenAddr"`
+	Language          *string           `json:"language"`
+	PollIntervalSec   *int              `json:"pollIntervalSec"`
+	ContextWarnPct    *int              `json:"contextWarnPct"`
+	QuotaWarnPct      *int              `json:"quotaWarnPct"`
+	CDP               *CDPConfig        `json:"cdp"`
+	Telegram          *TelegramConfig   `json:"telegram"`
+	Webhook           *WebhookConfig    `json:"webhook"`
+	Pricing           *PricingConfig    `json:"pricing"`
+	Paths             *PathsConfig      `json:"paths"`
+	Colab             *ColabConfig      `json:"colab"`
+	Dock              *DockConfig       `json:"dock"`
+	WorkspaceBindings map[string]string `json:"workspaceBindings,omitempty"`
+	rawJSON           []byte
+}
+
+// UnmarshalJSON captures the raw JSON payload so ApplyUpdate can deep-merge
+// only the explicitly provided fields without wiping omitted sibling settings.
+func (u *ConfigUpdate) UnmarshalJSON(data []byte) error {
+	type alias ConfigUpdate
+	var decoded alias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*u = ConfigUpdate(decoded)
+	u.rawJSON = append([]byte(nil), data...)
+	return nil
+}
+
+// ApplyJSONUpdate deep-merges a partial JSON object onto c, preserving omitted
+// sibling fields inside nested sub-structs and ignoring explicit null values.
+func (c *Config) ApplyJSONUpdate(raw []byte) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	patchVal, err := decodeJSONWithNumbers(trimmed)
+	if err != nil {
+		return err
+	}
+	patchMap, ok := patchVal.(map[string]any)
+	if !ok {
+		return fmt.Errorf("config update must be a JSON object")
+	}
+
+	baseBytes, err := json.Marshal(*c)
+	if err != nil {
+		return err
+	}
+	baseVal, err := decodeJSONWithNumbers(baseBytes)
+	if err != nil {
+		return err
+	}
+	baseMap, ok := baseVal.(map[string]any)
+	if !ok {
+		return fmt.Errorf("internal error: base config did not marshal to object")
+	}
+	deepMergeConfigMap(baseMap, patchMap)
+
+	mergedBytes, err := json.Marshal(baseMap)
+	if err != nil {
+		return err
+	}
+	var merged Config
+	if err := json.Unmarshal(mergedBytes, &merged); err != nil {
+		return err
+	}
+	if len(merged.WorkspaceBindings) == 0 {
+		merged.WorkspaceBindings = nil
+	}
+	*c = merged
+	return nil
+}
+
+func decodeJSONWithNumbers(raw []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+func deepMergeConfigMap(dst, patch map[string]any) {
+	for k, v := range patch {
+		if v == nil {
+			continue
+		}
+		targetKey := k
+		if _, exists := dst[targetKey]; !exists {
+			for dk := range dst {
+				if strings.EqualFold(dk, k) {
+					targetKey = dk
+					break
+				}
+			}
+		}
+		if vMap, vIsMap := v.(map[string]any); vIsMap {
+			if strings.EqualFold(targetKey, "workspaceBindings") {
+				dMap, dIsMap := dst[targetKey].(map[string]any)
+				if !dIsMap {
+					dMap = make(map[string]any, len(vMap))
+				}
+				mergeWorkspaceBindingsMap(dMap, vMap)
+				if len(dMap) == 0 {
+					delete(dst, targetKey)
+				} else {
+					dst[targetKey] = dMap
+				}
+				continue
+			}
+			if dMap, dIsMap := dst[targetKey].(map[string]any); dIsMap {
+				deepMergeConfigMap(dMap, vMap)
+				continue
+			}
+			// Handle omitempty/nil nested objects cleanly.
+			clean := make(map[string]any, len(vMap))
+			deepMergeConfigMap(clean, vMap)
+			dst[targetKey] = clean
+			continue
+		}
+		dst[targetKey] = v
+	}
+}
+
+func mergeWorkspaceBindingsMap(dst, patch map[string]any) {
+	for k, v := range patch {
+		if v == nil {
+			delete(dst, k)
+			continue
+		}
+		if sv, ok := v.(string); ok {
+			sv = strings.TrimSpace(sv)
+			if sv == "" {
+				delete(dst, k)
+			} else {
+				dst[k] = sv
+			}
+			continue
+		}
+		dst[k] = v
+	}
 }
 
 // ApplyUpdate applies non-nil fields from update to the config.
+// When update was decoded from JSON, only explicitly present nested keys are merged.
 func (c *Config) ApplyUpdate(upd ConfigUpdate) {
+	if len(upd.rawJSON) > 0 {
+		if err := c.ApplyJSONUpdate(upd.rawJSON); err == nil {
+			return
+		}
+	}
 	if upd.ListenAddr != nil {
 		c.ListenAddr = *upd.ListenAddr
 	}
@@ -71,22 +210,128 @@ func (c *Config) ApplyUpdate(upd ConfigUpdate) {
 	if upd.Dock != nil {
 		c.Dock = *upd.Dock
 	}
+	if upd.WorkspaceBindings != nil {
+		if c.WorkspaceBindings == nil {
+			c.WorkspaceBindings = make(map[string]string, len(upd.WorkspaceBindings))
+		}
+		for k, v := range upd.WorkspaceBindings {
+			v = strings.TrimSpace(v)
+			if v == "" {
+				delete(c.WorkspaceBindings, k)
+			} else {
+				c.WorkspaceBindings[k] = v
+			}
+		}
+		if len(c.WorkspaceBindings) == 0 {
+			c.WorkspaceBindings = nil
+		}
+	}
 }
 
 // Config defines all persistent AgyMate settings.
 type Config struct {
-	ListenAddr      string         `json:"listenAddr"`
-	Language        string         `json:"language"` // auto | zh | en
-	PollIntervalSec int            `json:"pollIntervalSec"`
-	ContextWarnPct  int            `json:"contextWarnPct"`
-	QuotaWarnPct    int            `json:"quotaWarnPct"`
-	CDP             CDPConfig      `json:"cdp"`
-	Telegram        TelegramConfig `json:"telegram"`
-	Webhook         WebhookConfig  `json:"webhook"`
-	Pricing         PricingConfig  `json:"pricing"`
-	Paths           PathsConfig    `json:"paths"`
-	Colab           ColabConfig    `json:"colab"`
-	Dock            DockConfig     `json:"dock"`
+	ListenAddr        string            `json:"listenAddr"`
+	Language          string            `json:"language"` // auto | zh | en
+	PollIntervalSec   int               `json:"pollIntervalSec"`
+	ContextWarnPct    int               `json:"contextWarnPct"`
+	QuotaWarnPct      int               `json:"quotaWarnPct"`
+	CDP               CDPConfig         `json:"cdp"`
+	Telegram          TelegramConfig    `json:"telegram"`
+	Webhook           WebhookConfig     `json:"webhook"`
+	Pricing           PricingConfig     `json:"pricing"`
+	Paths             PathsConfig       `json:"paths"`
+	Colab             ColabConfig       `json:"colab"`
+	Dock              DockConfig        `json:"dock"`
+	WorkspaceBindings map[string]string `json:"workspaceBindings,omitempty"`
+}
+
+// ResolveWorkspaceBinding finds the longest path-boundary-safe prefix binding
+// in WorkspaceBindings that matches workspace. Both paths are ~-expanded, cleaned,
+// and resolved through existing symlink ancestors (e.g. /tmp vs /private/tmp).
+func (c Config) ResolveWorkspaceBinding(workspace string) (instanceID, matchedPrefix string, ok bool) {
+	if len(c.WorkspaceBindings) == 0 {
+		return "", "", false
+	}
+	normWS := normalizeBindingPath(workspace)
+	if normWS == "" {
+		return "", "", false
+	}
+	bestLen := -1
+	bestRaw := ""
+	bestInst := ""
+	for rawPrefix, rawInst := range c.WorkspaceBindings {
+		inst := strings.TrimSpace(rawInst)
+		if inst == "" {
+			continue
+		}
+		normPrefix := normalizeBindingPath(rawPrefix)
+		if normPrefix == "" {
+			continue
+		}
+		if !bindingPathHasPrefix(normWS, normPrefix) {
+			continue
+		}
+		if len(normPrefix) > bestLen || (len(normPrefix) == bestLen && rawPrefix < bestRaw) {
+			bestLen = len(normPrefix)
+			bestRaw = rawPrefix
+			bestInst = inst
+		}
+	}
+	if bestInst == "" {
+		return "", "", false
+	}
+	return bestInst, bestRaw, true
+}
+
+func normalizeBindingPath(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" {
+		return ""
+	}
+	p = ExpandPath(p)
+	p = filepath.Clean(p)
+	if abs, err := filepath.Abs(p); err == nil {
+		p = filepath.Clean(abs)
+	}
+	return resolveExistingSymlinkAncestors(p)
+}
+
+func resolveExistingSymlinkAncestors(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(resolved)
+	}
+	var tail []string
+	cur := p
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			out := filepath.Clean(resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				out = filepath.Join(out, tail[i])
+			}
+			return filepath.Clean(out)
+		}
+	}
+}
+
+func bindingPathHasPrefix(cand, prefix string) bool {
+	sep := string(filepath.Separator)
+	if runtime.GOOS == "windows" {
+		cand = strings.ToLower(cand)
+		prefix = strings.ToLower(prefix)
+	}
+	if cand == prefix {
+		return true
+	}
+	if strings.HasSuffix(prefix, sep) {
+		return strings.HasPrefix(cand, prefix)
+	}
+	return strings.HasPrefix(cand, prefix+sep)
 }
 
 // WebhookConfig defines optional generic/platform webhook notifications
@@ -411,11 +656,21 @@ func LoadHubToken() string {
 	return strings.TrimSpace(string(raw))
 }
 
+func tightenSecretFilePerm(path string) {
+	if runtime.GOOS == "windows" {
+		return
+	}
+	if st, err := os.Stat(path); err == nil && st.Mode().Perm()&0o077 != 0 {
+		_ = os.Chmod(path, 0o600)
+	}
+}
+
 // LoadOrCreateHubToken returns the persisted local Hub auth token, creating one atomically with mode 0600 if absent.
 func LoadOrCreateHubToken() (string, error) {
 	p := HubTokenPath()
 	if raw, err := os.ReadFile(p); err == nil {
 		if tok := strings.TrimSpace(string(raw)); tok != "" {
+			tightenSecretFilePerm(p)
 			return tok, nil
 		}
 	}
@@ -431,10 +686,15 @@ func LoadOrCreateHubToken() (string, error) {
 	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err == nil {
 		_, werr := f.WriteString(tok + "\n")
+		serr := f.Sync()
 		cerr := f.Close()
 		if werr != nil {
 			_ = os.Remove(p)
 			return "", werr
+		}
+		if serr != nil {
+			_ = os.Remove(p)
+			return "", serr
 		}
 		if cerr != nil {
 			return "", cerr
@@ -444,11 +704,12 @@ func LoadOrCreateHubToken() (string, error) {
 	if os.IsExist(err) {
 		if raw, rerr := os.ReadFile(p); rerr == nil {
 			if existing := strings.TrimSpace(string(raw)); existing != "" {
+				tightenSecretFilePerm(p)
 				return existing, nil
 			}
 		}
 		// Existing file was empty; replace atomically.
-		if werr := writeBytesAtomic(p, []byte(tok+"\n"), 0o600); werr != nil {
+		if werr := WriteBytesAtomic(p, []byte(tok+"\n"), 0o600); werr != nil {
 			return "", werr
 		}
 		return tok, nil
@@ -470,22 +731,30 @@ func Load() (Config, error) {
 		}
 		return cfg, err
 	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
+	wrapper := struct {
+		*Config
+		Box   *PathsConfig `json:"box"`
+		Paths *PathsConfig `json:"paths"`
+	}{
+		Config: &cfg,
+	}
+	if err := json.Unmarshal(data, &wrapper); err != nil {
 		return cfg, err
 	}
-	var legacy struct {
-		Box   PathsConfig `json:"box"`
-		Paths PathsConfig `json:"paths"`
+	if wrapper.Paths != nil {
+		cfg.Paths = *wrapper.Paths
+	} else {
+		cfg.Paths = PathsConfig{}
 	}
-	if json.Unmarshal(data, &legacy) == nil {
-		if legacy.Paths.MainAppPath == "" && legacy.Box.MainAppPath != "" {
-			cfg.Paths.MainAppPath = legacy.Box.MainAppPath
+	if wrapper.Box != nil {
+		if cfg.Paths.MainAppPath == "" && wrapper.Box.MainAppPath != "" {
+			cfg.Paths.MainAppPath = wrapper.Box.MainAppPath
 		}
-		if legacy.Paths.IDEAppPath == "" && legacy.Box.IDEAppPath != "" {
-			cfg.Paths.IDEAppPath = legacy.Box.IDEAppPath
+		if cfg.Paths.IDEAppPath == "" && wrapper.Box.IDEAppPath != "" {
+			cfg.Paths.IDEAppPath = wrapper.Box.IDEAppPath
 		}
-		if legacy.Paths.ProfilesDir == "" && legacy.Box.ProfilesDir != "" {
-			cfg.Paths.ProfilesDir = legacy.Box.ProfilesDir
+		if cfg.Paths.ProfilesDir == "" && wrapper.Box.ProfilesDir != "" {
+			cfg.Paths.ProfilesDir = wrapper.Box.ProfilesDir
 		}
 	}
 	applyDefaults(&cfg)
@@ -628,8 +897,10 @@ func applyDefaults(cfg *Config) {
 		cfg.ListenAddr = def.ListenAddr
 	}
 	cfg.Language = NormalizeLanguage(cfg.Language)
-	if cfg.PollIntervalSec < 3 {
+	if cfg.PollIntervalSec < 5 {
 		cfg.PollIntervalSec = def.PollIntervalSec
+	} else if cfg.PollIntervalSec > 120 {
+		cfg.PollIntervalSec = 120
 	}
 	if cfg.ContextWarnPct <= 0 || cfg.ContextWarnPct > 100 {
 		cfg.ContextWarnPct = def.ContextWarnPct
@@ -695,10 +966,11 @@ func writeJSONAtomic(path string, v any, perm os.FileMode) error {
 		return err
 	}
 	raw = append(raw, '\n')
-	return writeBytesAtomic(path, raw, perm)
+	return WriteBytesAtomic(path, raw, perm)
 }
 
-func writeBytesAtomic(path string, raw []byte, perm os.FileMode) error {
+// WriteBytesAtomic atomically writes raw bytes to path with perm via temp file, fsync, and rename.
+func WriteBytesAtomic(path string, raw []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -720,6 +992,10 @@ func writeBytesAtomic(path string, raw []byte, perm os.FileMode) error {
 		cleanup()
 		return err
 	}
+	if err := tmpFile.Sync(); err != nil {
+		cleanup()
+		return err
+	}
 	if err := tmpFile.Close(); err != nil {
 		_ = os.Remove(tmp)
 		return err
@@ -729,6 +1005,10 @@ func writeBytesAtomic(path string, raw []byte, perm os.FileMode) error {
 		return err
 	}
 	return nil
+}
+
+func writeBytesAtomic(path string, raw []byte, perm os.FileMode) error {
+	return WriteBytesAtomic(path, raw, perm)
 }
 
 // QuotaPoint stores one historical quota reading for runway estimation.
@@ -811,29 +1091,43 @@ func LoadState(path string) *PersistentState {
 		HiddenColabAccounts: make(map[string]bool),
 	}
 	data, err := os.ReadFile(path)
-	if err == nil {
-		_ = json.Unmarshal(data, s)
-		if s.QuotaHistory == nil {
+	if err == nil && len(bytes.TrimSpace(data)) > 0 {
+		if uerr := json.Unmarshal(data, s); uerr != nil {
+			backupPath := fmt.Sprintf("%s.corrupt.%d", path, time.Now().Unix())
+			if werr := WriteBytesAtomic(backupPath, data, 0o600); werr != nil {
+				fmt.Fprintf(os.Stderr, "[agymate] warning: failed to parse state %s (%v) and failed to write backup %s: %v\n", path, uerr, backupPath, werr)
+			} else {
+				fmt.Fprintf(os.Stderr, "[agymate] warning: failed to parse state %s (%v); preserved corrupt copy at %s\n", path, uerr, backupPath)
+			}
 			s.QuotaHistory = make(map[string][]QuotaPoint)
-		}
-		if s.LowQuotaSent == nil {
 			s.LowQuotaSent = make(map[string]int64)
-		}
-		if s.QuotaLowSeen == nil {
 			s.QuotaLowSeen = make(map[string]int64)
-		}
-		if s.QuotaRefillSent == nil {
 			s.QuotaRefillSent = make(map[string]int64)
-		}
-		if s.AccountCache == nil {
 			s.AccountCache = make(map[string]CachedAccountState)
-		}
-		if s.InstanceAccounts == nil {
 			s.InstanceAccounts = make(map[string]string)
-		}
-		if s.HiddenColabAccounts == nil {
 			s.HiddenColabAccounts = make(map[string]bool)
 		}
+	}
+	if s.QuotaHistory == nil {
+		s.QuotaHistory = make(map[string][]QuotaPoint)
+	}
+	if s.LowQuotaSent == nil {
+		s.LowQuotaSent = make(map[string]int64)
+	}
+	if s.QuotaLowSeen == nil {
+		s.QuotaLowSeen = make(map[string]int64)
+	}
+	if s.QuotaRefillSent == nil {
+		s.QuotaRefillSent = make(map[string]int64)
+	}
+	if s.AccountCache == nil {
+		s.AccountCache = make(map[string]CachedAccountState)
+	}
+	if s.InstanceAccounts == nil {
+		s.InstanceAccounts = make(map[string]string)
+	}
+	if s.HiddenColabAccounts == nil {
+		s.HiddenColabAccounts = make(map[string]bool)
 	}
 	return s
 }
@@ -1105,12 +1399,14 @@ func (s *PersistentState) EvaluateQuotaRefill(key string, remainingPct float64, 
 
 	lowThreshold := float64(warnPct)
 	if remainingPct <= lowThreshold {
-		marker := resetTS
-		if marker <= 0 {
-			marker = now.Unix()
-		}
-		if prev, ok := s.QuotaLowSeen[key]; !ok || prev != marker {
-			s.QuotaLowSeen[key] = marker
+		prev, hasPrev := s.QuotaLowSeen[key]
+		if resetTS > 0 {
+			if !hasPrev || prev != resetTS {
+				s.QuotaLowSeen[key] = resetTS
+				s.dirty = true
+			}
+		} else if !hasPrev {
+			s.QuotaLowSeen[key] = now.Unix()
 			s.dirty = true
 		}
 		return false
@@ -1330,9 +1626,23 @@ func normalizeInstanceIDs(ids []string) []string {
 	return out
 }
 
+func isSortedUniqueIDs(ids []string) bool {
+	for i := 1; i < len(ids); i++ {
+		if ids[i] <= ids[i-1] {
+			return false
+		}
+	}
+	return true
+}
+
 func sameInstanceIDs(a, b []string) bool {
-	if len(a) != len(b) {
-		return false
+	if len(a) == len(b) && isSortedUniqueIDs(a) && isSortedUniqueIDs(b) {
+		for i := range a {
+			if a[i] != b[i] {
+				return false
+			}
+		}
+		return true
 	}
 	na, nb := normalizeInstanceIDs(a), normalizeInstanceIDs(b)
 	if len(na) != len(nb) {
@@ -1467,11 +1777,22 @@ func (s *PersistentState) IsDirty() bool {
 
 // SaveIfDirty persists state atomically only when in-memory state changed since the last Save.
 func (s *PersistentState) SaveIfDirty() error {
+	return s.save(true)
+}
+
+// Save persists state atomically using compact JSON.
+// Serialization happens under s.mu while file I/O is serialized under s.saveMu,
+// preventing concurrent map iteration/write panics and out-of-order file writes.
+func (s *PersistentState) Save() error {
+	return s.save(false)
+}
+
+func (s *PersistentState) save(onlyIfDirty bool) error {
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
 
 	s.mu.Lock()
-	if !s.dirty {
+	if onlyIfDirty && !s.dirty {
 		s.mu.Unlock()
 		return nil
 	}
@@ -1483,32 +1804,7 @@ func (s *PersistentState) SaveIfDirty() error {
 	if err != nil || path == "" {
 		return err
 	}
-	if err := writeBytesAtomic(path, raw, 0o600); err != nil {
-		s.mu.Lock()
-		s.dirty = true
-		s.mu.Unlock()
-		return err
-	}
-	return nil
-}
-
-// Save persists state atomically using compact JSON.
-// Serialization happens under s.mu while file I/O is serialized under s.saveMu,
-// preventing concurrent map iteration/write panics and out-of-order file writes.
-func (s *PersistentState) Save() error {
-	s.saveMu.Lock()
-	defer s.saveMu.Unlock()
-
-	s.mu.Lock()
-	raw, path, err := s.marshalLocked()
-	if err == nil {
-		s.dirty = false
-	}
-	s.mu.Unlock()
-	if err != nil || path == "" {
-		return err
-	}
-	if err := writeBytesAtomic(path, raw, 0o600); err != nil {
+	if err := WriteBytesAtomic(path, raw, 0o600); err != nil {
 		s.mu.Lock()
 		s.dirty = true
 		s.mu.Unlock()
@@ -1518,42 +1814,7 @@ func (s *PersistentState) Save() error {
 }
 
 func (s *PersistentState) marshalLocked() ([]byte, string, error) {
-	snap := struct {
-		QuotaHistory        map[string][]QuotaPoint       `json:"quotaHistory"`
-		LowQuotaSent        map[string]int64              `json:"lowQuotaSent"`
-		QuotaLowSeen        map[string]int64              `json:"quotaLowSeen,omitempty"`
-		QuotaRefillSent     map[string]int64              `json:"quotaRefillSent,omitempty"`
-		AccountCache        map[string]CachedAccountState `json:"accountCache,omitempty"`
-		InstanceAccounts    map[string]string             `json:"instanceAccounts,omitempty"`
-		HiddenColabAccounts map[string]bool               `json:"hiddenColabAccounts,omitempty"`
-		HostAppVersion      string                        `json:"hostAppVersion,omitempty"`
-		HostAppVersionAt    int64                         `json:"hostAppVersionAt,omitempty"`
-		ProfileSnapshot     []string                      `json:"profileSnapshot,omitempty"`
-		ProfileSnapshotAt   int64                         `json:"profileSnapshotAt,omitempty"`
-		VersionUpdateFrom   string                        `json:"versionUpdateFrom,omitempty"`
-		VersionUpdateTo     string                        `json:"versionUpdateTo,omitempty"`
-		VersionUpdateAt     int64                         `json:"versionUpdateAt,omitempty"`
-		VersionUpdateAckAt  int64                         `json:"versionUpdateAckAt,omitempty"`
-		VersionUpdateResume []string                      `json:"versionUpdateResume,omitempty"`
-	}{
-		QuotaHistory:        s.QuotaHistory,
-		LowQuotaSent:        s.LowQuotaSent,
-		QuotaLowSeen:        s.QuotaLowSeen,
-		QuotaRefillSent:     s.QuotaRefillSent,
-		AccountCache:        s.AccountCache,
-		InstanceAccounts:    s.InstanceAccounts,
-		HiddenColabAccounts: s.HiddenColabAccounts,
-		HostAppVersion:      s.HostAppVersion,
-		HostAppVersionAt:    s.HostAppVersionAt,
-		ProfileSnapshot:     s.ProfileSnapshot,
-		ProfileSnapshotAt:   s.ProfileSnapshotAt,
-		VersionUpdateFrom:   s.VersionUpdateFrom,
-		VersionUpdateTo:     s.VersionUpdateTo,
-		VersionUpdateAt:     s.VersionUpdateAt,
-		VersionUpdateAckAt:  s.VersionUpdateAckAt,
-		VersionUpdateResume: s.VersionUpdateResume,
-	}
-	raw, err := json.Marshal(snap)
+	raw, err := json.Marshal(s)
 	if err != nil {
 		return nil, s.path, err
 	}

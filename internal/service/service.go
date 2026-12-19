@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -27,6 +28,41 @@ func resolveHostHome() (string, error) {
 	return os.UserHomeDir()
 }
 
+func realUserHome() string {
+	u, err := user.Current()
+	if err != nil || strings.TrimSpace(u.HomeDir) == "" {
+		return ""
+	}
+	return filepath.Clean(u.HomeDir)
+}
+
+func sameResolvedPath(a, b string) bool {
+	if strings.TrimSpace(a) == "" || strings.TrimSpace(b) == "" {
+		return false
+	}
+	ca, cb := filepath.Clean(a), filepath.Clean(b)
+	if ca == cb {
+		return true
+	}
+	ra, ea := filepath.EvalSymlinks(ca)
+	rb, eb := filepath.EvalSymlinks(cb)
+	return ea == nil && eb == nil && ra == rb
+}
+
+func isHostHomeIsolated(home string) (bool, string) {
+	realHome := realUserHome()
+	if realHome == "" {
+		return false, ""
+	}
+	if strings.TrimSpace(home) != "" && !sameResolvedPath(home, realHome) {
+		return true, fmt.Sprintf("目标 HOME (%s) 与系统用户主目录 (%s) 不一致", filepath.Clean(home), realHome)
+	}
+	if envHome := strings.TrimSpace(os.Getenv("HOME")); envHome != "" && !sameResolvedPath(envHome, realHome) {
+		return true, fmt.Sprintf("HOME 环境变量 (%s) 与系统用户主目录 (%s) 不一致", filepath.Clean(envHome), realHome)
+	}
+	return false, ""
+}
+
 func runServiceCmd(name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), serviceCmdTimeout)
 	defer cancel()
@@ -34,32 +70,7 @@ func runServiceCmd(name string, args ...string) ([]byte, error) {
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, ".agymate-svc-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	cleanup := func() { _ = os.Remove(tmp) }
-	if err := f.Chmod(perm); err != nil {
-		_ = f.Close()
-		cleanup()
-		return err
-	}
-	if _, err := f.Write(data); err != nil {
-		_ = f.Close()
-		cleanup()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		cleanup()
-		return err
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		cleanup()
-		return err
-	}
-	return nil
+	return config.WriteBytesAtomic(path, data, perm)
 }
 
 const (
@@ -174,6 +185,16 @@ func RenderLaunchdPlist(binPath, homeDir, logDir string) string {
 `, xmlEscape(Label), xmlEscape(binPath), xmlEscape(pathEnv), xmlEscape(outLog), xmlEscape(errLog))
 }
 
+func escapeSystemdExecArg(s string) string {
+	r := strings.NewReplacer(
+		`\`, `\\`,
+		`"`, `\"`,
+		`%`, `%%`,
+		`$`, `$$`,
+	)
+	return r.Replace(s)
+}
+
 // RenderSystemdUnit renders a Linux systemd --user service unit running `<binPath> serve`.
 func RenderSystemdUnit(binPath string) string {
 	return fmt.Sprintf(`[Unit]
@@ -182,13 +203,14 @@ After=network.target
 
 [Service]
 Type=simple
+Environment="PATH=%%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
 ExecStart="%s" serve
 Restart=on-failure
 RestartSec=3
 
 [Install]
 WantedBy=default.target
-`, strings.ReplaceAll(binPath, `"`, `\"`))
+`, escapeSystemdExecArg(binPath))
 }
 
 func xmlEscape(s string) string {
@@ -241,6 +263,9 @@ func Restart() (string, error) {
 	}
 	switch runtime.GOOS {
 	case "darwin":
+		if isolated, reason := isHostHomeIsolated(home); isolated {
+			return "", fmt.Errorf("检测到隔离环境（%s），已拒绝操作宿主机 launchd 服务 %s", reason, Label)
+		}
 		domain := "gui/" + strconv.Itoa(os.Getuid())
 		target := domain + "/" + Label
 		plistPath := LaunchdPlistPath(home)
@@ -280,6 +305,17 @@ func Status() (StatusInfo, error) {
 		_, legacyErr := os.Stat(legacyPath)
 		domain := "gui/" + strconv.Itoa(os.Getuid())
 		target := domain + "/" + Label
+		if isolated, reason := isHostHomeIsolated(home); isolated {
+			return StatusInfo{
+				Supported: true,
+				Manager:   "launchd",
+				Label:     Label,
+				UnitPath:  plistPath,
+				Installed: stErr == nil,
+				Running:   false,
+				Detail:    fmt.Sprintf("检测到隔离环境（%s），已跳过宿主机 launchd 状态探测", reason),
+			}, nil
+		}
 		out, printErr := runServiceCmd("launchctl", "print", target)
 		info := StatusInfo{
 			Supported:      true,
@@ -288,7 +324,7 @@ func Status() (StatusInfo, error) {
 			UnitPath:       plistPath,
 			Installed:      stErr == nil,
 			Running:        printErr == nil,
-			LegacyMigrated: legacyErr != nil,
+			LegacyMigrated: false,
 		}
 		if printErr == nil {
 			info.Detail = extractLaunchdSummary(string(out))
@@ -321,6 +357,9 @@ func Status() (StatusInfo, error) {
 }
 
 func installLaunchd(bin, home string) (string, error) {
+	if isolated, reason := isHostHomeIsolated(home); isolated {
+		return "", fmt.Errorf("检测到隔离环境（%s），已拒绝安装宿主机 launchd 服务 %s", reason, Label)
+	}
 	domain := "gui/" + strconv.Itoa(os.Getuid())
 	migrated := cleanupLegacyLaunchd(domain, home)
 
@@ -340,11 +379,17 @@ func installLaunchd(bin, home string) (string, error) {
 	target := domain + "/" + Label
 	if _, err := runServiceCmd("launchctl", "print", target); err == nil {
 		_, _ = runServiceCmd("launchctl", "bootout", target)
-		for i := 0; i < 45; i++ {
+		// Poll with progressive backoff (total ~6s max, fewer subprocess spawns).
+		wait := 100 * time.Millisecond
+		for elapsed := time.Duration(0); elapsed < 6*time.Second; {
 			if _, perr := runServiceCmd("launchctl", "print", target); perr != nil {
 				break
 			}
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(wait)
+			elapsed += wait
+			if wait < 500*time.Millisecond {
+				wait += 100 * time.Millisecond
+			}
 		}
 	}
 	var lastOut []byte
@@ -365,7 +410,9 @@ func installLaunchd(bin, home string) (string, error) {
 			return "", fmt.Errorf("launchctl bootstrap 失败: %w (%s)", lastErr, strings.TrimSpace(string(lastOut)))
 		}
 	}
-	_, _ = runServiceCmd("launchctl", "kickstart", "-k", target)
+	if out, kerr := runServiceCmd("launchctl", "kickstart", "-k", target); kerr != nil {
+		return "", fmt.Errorf("launchctl kickstart 失败: %w (%s)", kerr, strings.TrimSpace(string(out)))
+	}
 	if migrated {
 		return fmt.Sprintf("已安装并启动后台服务 %s（已从旧版 %s 平滑迁移）", plistPath, LegacyLabel), nil
 	}
@@ -373,6 +420,9 @@ func installLaunchd(bin, home string) (string, error) {
 }
 
 func uninstallLaunchd(home string) (string, error) {
+	if isolated, reason := isHostHomeIsolated(home); isolated {
+		return "", fmt.Errorf("检测到隔离环境（%s），已拒绝卸载宿主机 launchd 服务 %s", reason, Label)
+	}
 	domain := "gui/" + strconv.Itoa(os.Getuid())
 	migrated := cleanupLegacyLaunchd(domain, home)
 	plistPath := LaunchdPlistPath(home)
@@ -404,6 +454,8 @@ func cleanupLegacyLaunchd(domain, home string) bool {
 
 func installSystemd(bin, home string) (string, error) {
 	unitPath := SystemdUnitPath(home)
+	_, prevErr := os.Stat(unitPath)
+	alreadyInstalled := prevErr == nil
 	if err := os.MkdirAll(filepath.Dir(unitPath), 0o755); err != nil {
 		return "", err
 	}
@@ -411,13 +463,17 @@ func installSystemd(bin, home string) (string, error) {
 		return "", err
 	}
 	if out, err := runServiceCmd("systemctl", "--user", "daemon-reload"); err != nil {
-		return "", fmt.Errorf("systemctl daemon-reload failed: %w (%s)", err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("systemctl daemon-reload 失败: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	if out, err := runServiceCmd("systemctl", "--user", "enable", "--now", SystemdUnitName); err != nil {
-		return "", fmt.Errorf("systemctl enable --now failed: %w (%s)", err, strings.TrimSpace(string(out)))
+		return "", fmt.Errorf("systemctl enable --now 失败: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
-	_, _ = runServiceCmd("systemctl", "--user", "restart", SystemdUnitName)
-	return fmt.Sprintf("installed and started %s", unitPath), nil
+	if alreadyInstalled {
+		if out, err := runServiceCmd("systemctl", "--user", "restart", SystemdUnitName); err != nil {
+			return "", fmt.Errorf("systemctl restart 失败: %w (%s)", err, strings.TrimSpace(string(out)))
+		}
+	}
+	return fmt.Sprintf("已安装并启动 %s", unitPath), nil
 }
 
 func uninstallSystemd(home string) (string, error) {

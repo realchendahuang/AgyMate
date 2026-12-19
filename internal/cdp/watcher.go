@@ -198,7 +198,20 @@ const (
 	hudVerifyInterval  = 30 * time.Second
 	cdpListHTTPTimeout = 900 * time.Millisecond
 	cdpEvalTimeout     = 6 * time.Second
+	maxExternalZhBytes = 4 << 20 // 4 MiB safety cap for user override zh script
 )
+
+func isLoopbackWSURL(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "ws" && u.Scheme != "wss" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "127.0.0.1" || host == "localhost" || host == "::1"
+}
 
 // SyncResult reports both the discovered CDP targets and whether anything actually changed
 // during a sync pass, enabling strict change-driven Hub SSE broadcasting.
@@ -288,6 +301,12 @@ func (w *Watcher) loadZhScript(path string) (src string, fp string, err error) {
 			}
 			w.mu.Unlock()
 
+			if info.Size() > maxExternalZhBytes {
+				if HasBuiltinZhScript() {
+					return builtinZhScript, w.builtinZhFP, nil
+				}
+				return "", "", fmt.Errorf("external zh script exceeds %d bytes", maxExternalZhBytes)
+			}
 			raw, readErr := os.ReadFile(resolved)
 			if readErr == nil && len(strings.TrimSpace(string(raw))) > 0 {
 				sum := sha256.Sum256(raw)
@@ -377,7 +396,7 @@ func (w *Watcher) ScanTargets(ctx context.Context, instList []instances.Instance
 // rather than an unrelated loopback page opened inside the built-in browser pane
 // (such as a local dev server on localhost:3000) or a sidecar.
 func isAntigravityPageTarget(inst instances.Instance, t cdpTarget) bool {
-	if t.Type != "page" || t.WebSocketDebuggerURL == "" || !localPageURLRe.MatchString(t.URL) {
+	if t.Type != "page" || t.WebSocketDebuggerURL == "" || !isLoopbackWSURL(t.WebSocketDebuggerURL) || !localPageURLRe.MatchString(t.URL) {
 		return false
 	}
 	if inst.Hub != nil && (inst.Hub.HTTPPort > 0 || inst.Hub.HTTPSPort > 0) {
@@ -481,185 +500,47 @@ func (w *Watcher) SyncAllDetailed(ctx context.Context, instList []instances.Inst
 	}
 
 	now := time.Now()
-	hudPushed := false
-	evalCount := 0
-	hfpJSON, _ := json.Marshal(w.hudFP)
+	hfpJSON, err := json.Marshal(w.hudFP)
+	if err != nil {
+		return SyncResult{}
+	}
 	var zhFPJSON []byte
 	if zhFP != "" {
-		zhFPJSON, _ = json.Marshal(zhFP)
+		zhFPJSON, err = json.Marshal(zhFP)
+		if err != nil {
+			zhErr = err
+		}
 	}
 
-	for i := range targets {
-		tgt := &targets[i]
-		key := tgt.InstanceID + "|" + tgt.TargetID
-		sess := newEvalSession(tgt.WSURL)
-
-		if cfg.CDP.ZhInject && zhErr == nil && zhSrc != "" {
-			w.mu.Lock()
-			last := w.lastSeen["zh:"+key]
-			prevZhFP := w.lastZhFP[key]
-			w.mu.Unlock()
-
-			needFullZh := force || prevZhFP == "" || prevZhFP != zhFP
-			if !needFullZh && now.Sub(last) >= zhCheckInterval {
-				// Tiny liveness check (~60 bytes) avoids resending & reparsing ~260KB zh_inject.js every 45s.
-				evalCount++
-				checkVal, checkErr := sess.eval(ctx, fmt.Sprintf(`window.__agyZhFp === %s`, zhFPJSON))
-				if checkErr != nil {
-					tgt.LastError = checkErr.Error()
-				} else if alive, ok := checkVal.(bool); ok && alive {
-					tgt.ZhInjected = true
-					w.mu.Lock()
-					w.lastSeen["zh:"+key] = now
-					w.mu.Unlock()
-				} else {
-					needFullZh = true
-				}
-			} else if !needFullZh {
-				tgt.ZhInjected = true
-			}
-
-			if needFullZh {
-				expr := fmt.Sprintf(`(()=>{
-					if (window.__agyZhFp === %s) return 'skip';
-					window.__agyZhFp = %s;
-					%s
-					return 'ok';
-				})()`, zhFPJSON, zhFPJSON, zhSrc)
-				evalCount++
-				if _, err := sess.eval(ctx, expr); err != nil {
-					tgt.LastError = err.Error()
-				} else {
-					tgt.ZhInjected = true
-					hudPushed = true
-					w.mu.Lock()
-					w.lastSeen["zh:"+key] = now
-					w.lastZhFP[key] = zhFP
-					w.mu.Unlock()
-				}
-			}
+	var (
+		hudPushed bool
+		evalCount int
+		resMu     sync.Mutex
+	)
+	runTarget := func(tgt *TargetStatus) {
+		localPushed, localEvals := w.syncSingleTarget(ctx, tgt, cfg, zhSrc, zhFP, zhFPJSON, zhErr, hfpJSON, hudAllowed, hudFn, force, now)
+		resMu.Lock()
+		if localPushed {
+			hudPushed = true
 		}
-
-		wantHUD := cfg.CDP.WindowHUD && (len(hudAllowed) == 0 || hudAllowed[tgt.InstanceID])
-		if wantHUD && hudFn != nil {
-			if data := hudFn(tgt.InstanceID); data != nil {
-				dataJSON, _ := json.Marshal(data)
-				dataHash := sha256.Sum256(dataJSON)
-
-				w.mu.Lock()
-				st, hasSt := w.hudState[key]
-				w.mu.Unlock()
-
-				unchanged := !force && hasSt && st.active && st.hudFP == w.hudFP &&
-					st.url == tgt.URL && st.hasDataHash && st.dataHash == dataHash
-
-				needPush := !unchanged
-				if unchanged {
-					if now.Sub(st.lastVerifyAt) < hudVerifyInterval {
-						tgt.HUDActive = true
-					} else {
-						// Periodic tiny liveness probe to self-heal manual window reloads without resending HUDData.
-						evalCount++
-						v, verr := sess.eval(ctx, fmt.Sprintf(`window.__agymateHudFp === %s && typeof window.__agymateHudUpdate === 'function'`, hfpJSON))
-						if verr != nil {
-							if tgt.LastError == "" {
-								tgt.LastError = verr.Error()
-							}
-							w.mu.Lock()
-							st.active = false
-							w.hudState[key] = st
-							w.mu.Unlock()
-						} else if alive, ok := v.(bool); ok && alive {
-							tgt.HUDActive = true
-							w.mu.Lock()
-							st.lastVerifyAt = now
-							w.hudState[key] = st
-							w.mu.Unlock()
-						} else {
-							needPush = true
-						}
-					}
-				}
-
-				if needPush {
-					// Fast path: update existing HUD in place without resending & reparsing ~60KB hud.js.
-					fastExpr := fmt.Sprintf(`(()=>{
-						if (window.__agymateHudFp === %s && typeof window.__agymateHudUpdate === 'function') {
-							window.__agymateHudUpdate(%s);
-							return 'ok';
-						}
-						return 'install';
-					})()`, hfpJSON, dataJSON)
-					evalCount++
-					val, err := sess.eval(ctx, fastExpr)
-					if err == nil && (val == "ok" || val == true) {
-						tgt.HUDActive = true
-						hudPushed = true
-					} else if err == nil && val == "install" {
-						installExpr := fmt.Sprintf(`(()=>{
-							if (typeof window.__agymateHudRemove === 'function') {
-								try { window.__agymateHudRemove(); } catch (e) {}
-							}
-							try { delete window.__agymateHudRemove; } catch (e) { window.__agymateHudRemove = undefined; }
-							%s
-							window.__agymateHudFp = %s;
-							if (typeof window.__agymateHudUpdate === 'function') {
-								window.__agymateHudUpdate(%s);
-								return true;
-							}
-							return false;
-						})()`, hudScript, hfpJSON, dataJSON)
-						evalCount++
-						if ival, ierr := sess.eval(ctx, installExpr); ierr != nil {
-							if tgt.LastError == "" {
-								tgt.LastError = ierr.Error()
-							}
-						} else if b, ok := ival.(bool); ok && b {
-							tgt.HUDActive = true
-							hudPushed = true
-						}
-					} else if err != nil {
-						if tgt.LastError == "" {
-							tgt.LastError = err.Error()
-						}
-					}
-
-					w.mu.Lock()
-					if tgt.HUDActive {
-						w.hudState[key] = hudTargetState{
-							url:          tgt.URL,
-							hudFP:        w.hudFP,
-							dataHash:     dataHash,
-							hasDataHash:  true,
-							active:       true,
-							lastVerifyAt: now,
-						}
-					} else {
-						delete(w.hudState, key)
-					}
-					w.mu.Unlock()
-				}
-			}
-			w.mu.Lock()
-			delete(w.lastSeen, "hudoff:"+key)
-			w.mu.Unlock()
-		} else if !wantHUD {
-			w.mu.Lock()
-			hadOff := !w.lastSeen["hudoff:"+key].IsZero()
-			wasActive := w.hudState[key].active
-			w.mu.Unlock()
-			if force || !hadOff || wasActive {
-				evalCount++
-				_, _ = sess.eval(ctx, `if (typeof window.__agymateHudRemove === 'function') { window.__agymateHudRemove(); delete window.__agymateHudFp; }`)
-				hudPushed = true
-				w.mu.Lock()
-				w.lastSeen["hudoff:"+key] = now
-				delete(w.hudState, key)
-				w.mu.Unlock()
-			}
+		evalCount += localEvals
+		resMu.Unlock()
+	}
+	if len(targets) == 1 {
+		runTarget(&targets[0])
+	} else if len(targets) > 1 {
+		var wg sync.WaitGroup
+		sem := make(chan struct{}, 6)
+		for i := range targets {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				runTarget(&targets[idx])
+			}(i)
 		}
-
-		sess.close()
+		wg.Wait()
 	}
 
 	activeKeys := make(map[string]struct{}, len(targets))
@@ -693,6 +574,222 @@ func (w *Watcher) SyncAllDetailed(ctx context.Context, instList []instances.Inst
 		HUDPushed:      hudPushed,
 		EvalCount:      evalCount,
 	}
+}
+
+func (w *Watcher) syncSingleTarget(
+	ctx context.Context,
+	tgt *TargetStatus,
+	cfg config.Config,
+	zhSrc, zhFP string,
+	zhFPJSON []byte,
+	zhErr error,
+	hfpJSON []byte,
+	hudAllowed map[string]bool,
+	hudFn func(instID string) *HUDData,
+	force bool,
+	now time.Time,
+) (bool, int) {
+	key := tgt.InstanceID + "|" + tgt.TargetID
+	sess := newEvalSession(tgt.WSURL)
+	defer sess.close()
+	pushed := false
+	evals := 0
+
+	if cfg.CDP.ZhInject && zhErr == nil && zhSrc != "" {
+		w.mu.Lock()
+		last := w.lastSeen["zh:"+key]
+		prevZhFP := w.lastZhFP[key]
+		w.mu.Unlock()
+
+		needFullZh := force || prevZhFP == "" || prevZhFP != zhFP
+		if !needFullZh && now.Sub(last) >= zhCheckInterval {
+			// Tiny liveness check (~60 bytes) avoids resending & reparsing ~430KB zh_inject.js every 45s.
+			evals++
+			checkVal, checkErr := sess.eval(ctx, fmt.Sprintf(`window.__agyZhFp === %s`, zhFPJSON))
+			if checkErr != nil {
+				tgt.LastError = checkErr.Error()
+			} else if alive, ok := checkVal.(bool); ok && alive {
+				tgt.ZhInjected = true
+				w.mu.Lock()
+				w.lastSeen["zh:"+key] = now
+				w.mu.Unlock()
+			} else {
+				needFullZh = true
+			}
+		} else if !needFullZh {
+			tgt.ZhInjected = true
+		}
+
+		if needFullZh {
+			expr := fmt.Sprintf(`(()=>{
+				if (window.__agyZhFp === %s) return 'skip';
+				%s
+				window.__agyZhFp = %s;
+				return 'ok';
+			})()`, zhFPJSON, zhSrc, zhFPJSON)
+			evals++
+			if _, err := sess.eval(ctx, expr); err != nil {
+				tgt.LastError = err.Error()
+			} else {
+				tgt.ZhInjected = true
+				pushed = true
+				w.mu.Lock()
+				w.lastSeen["zh:"+key] = now
+				w.lastZhFP[key] = zhFP
+				w.mu.Unlock()
+			}
+		}
+	} else if !cfg.CDP.ZhInject {
+		w.mu.Lock()
+		hadZh := w.lastZhFP[key] != "" || !w.lastSeen["zh:"+key].IsZero()
+		w.mu.Unlock()
+		if force || hadZh {
+			evals++
+			if _, err := sess.eval(ctx, `if (typeof window.__agyZhCleanup === 'function') { try { window.__agyZhCleanup(); } catch (e) {} } try { delete window.__agyZhFp; } catch (e) { window.__agyZhFp = ''; }`); err != nil {
+				if tgt.LastError == "" {
+					tgt.LastError = err.Error()
+				}
+			} else {
+				pushed = true
+				w.mu.Lock()
+				delete(w.lastSeen, "zh:"+key)
+				delete(w.lastZhFP, key)
+				w.mu.Unlock()
+			}
+		}
+	}
+
+	wantHUD := cfg.CDP.WindowHUD && (len(hudAllowed) == 0 || hudAllowed[tgt.InstanceID])
+	if wantHUD && hudFn != nil {
+		if data := hudFn(tgt.InstanceID); data != nil {
+			dataJSON, jerr := json.Marshal(data)
+			if jerr != nil {
+				if tgt.LastError == "" {
+					tgt.LastError = jerr.Error()
+				}
+			} else {
+				dataHash := sha256.Sum256(dataJSON)
+
+				w.mu.Lock()
+				st, hasSt := w.hudState[key]
+				w.mu.Unlock()
+
+				unchanged := !force && hasSt && st.active && st.hudFP == w.hudFP &&
+					st.url == tgt.URL && st.hasDataHash && st.dataHash == dataHash
+
+				needPush := !unchanged
+				if unchanged {
+					if now.Sub(st.lastVerifyAt) < hudVerifyInterval {
+						tgt.HUDActive = true
+					} else {
+						// Periodic tiny liveness probe to self-heal manual window reloads without resending HUDData.
+						evals++
+						v, verr := sess.eval(ctx, fmt.Sprintf(`window.__agymateHudFp === %s && typeof window.__agymateHudUpdate === 'function'`, hfpJSON))
+						if verr != nil {
+							if tgt.LastError == "" {
+								tgt.LastError = verr.Error()
+							}
+							w.mu.Lock()
+							st.active = false
+							w.hudState[key] = st
+							w.mu.Unlock()
+						} else if alive, ok := v.(bool); ok && alive {
+							tgt.HUDActive = true
+							w.mu.Lock()
+							st.lastVerifyAt = now
+							w.hudState[key] = st
+							w.mu.Unlock()
+						} else {
+							needPush = true
+						}
+					}
+				}
+
+				if needPush {
+					// Fast path: update existing HUD in place without resending & reparsing ~129KB hud.js.
+					fastExpr := fmt.Sprintf(`(()=>{
+						if (window.__agymateHudFp === %s && typeof window.__agymateHudUpdate === 'function') {
+							window.__agymateHudUpdate(%s);
+							return 'ok';
+						}
+						return 'install';
+					})()`, hfpJSON, dataJSON)
+					evals++
+					val, err := sess.eval(ctx, fastExpr)
+					if err == nil && (val == "ok" || val == true) {
+						tgt.HUDActive = true
+						pushed = true
+					} else if err == nil && val == "install" {
+						installExpr := fmt.Sprintf(`(()=>{
+							if (typeof window.__agymateHudRemove === 'function') {
+								try { window.__agymateHudRemove(); } catch (e) {}
+							}
+							try { delete window.__agymateHudRemove; } catch (e) { window.__agymateHudRemove = undefined; }
+							%s
+							window.__agymateHudFp = %s;
+							if (typeof window.__agymateHudUpdate === 'function') {
+								window.__agymateHudUpdate(%s);
+								return true;
+							}
+							return false;
+						})()`, hudScript, hfpJSON, dataJSON)
+						evals++
+						if ival, ierr := sess.eval(ctx, installExpr); ierr != nil {
+							if tgt.LastError == "" {
+								tgt.LastError = ierr.Error()
+							}
+						} else if b, ok := ival.(bool); ok && b {
+							tgt.HUDActive = true
+							pushed = true
+						}
+					} else if err != nil {
+						if tgt.LastError == "" {
+							tgt.LastError = err.Error()
+						}
+					}
+
+					w.mu.Lock()
+					if tgt.HUDActive {
+						w.hudState[key] = hudTargetState{
+							url:          tgt.URL,
+							hudFP:        w.hudFP,
+							dataHash:     dataHash,
+							hasDataHash:  true,
+							active:       true,
+							lastVerifyAt: now,
+						}
+					} else {
+						delete(w.hudState, key)
+					}
+					w.mu.Unlock()
+				}
+			}
+		}
+		w.mu.Lock()
+		delete(w.lastSeen, "hudoff:"+key)
+		w.mu.Unlock()
+	} else if !wantHUD {
+		w.mu.Lock()
+		hadOff := !w.lastSeen["hudoff:"+key].IsZero()
+		wasActive := w.hudState[key].active
+		w.mu.Unlock()
+		if force || !hadOff || wasActive {
+			evals++
+			if _, rerr := sess.eval(ctx, `if (typeof window.__agymateHudRemove === 'function') { window.__agymateHudRemove(); delete window.__agymateHudFp; }`); rerr != nil {
+				if tgt.LastError == "" {
+					tgt.LastError = rerr.Error()
+				}
+			} else {
+				pushed = true
+				w.mu.Lock()
+				w.lastSeen["hudoff:"+key] = now
+				delete(w.hudState, key)
+				w.mu.Unlock()
+			}
+		}
+	}
+
+	return pushed, evals
 }
 
 // ProbeTargetStatus inspects live window variables (__agyZhFp and #agymate-hud-host shadowRoot)
@@ -771,6 +868,9 @@ func (s *evalSession) evalOnce(ctx context.Context, expression string) (any, err
 	defer cancel()
 
 	if s.conn == nil {
+		if !isLoopbackWSURL(s.wsURL) {
+			return nil, fmt.Errorf("refusing non-loopback CDP websocket URL: %q", s.wsURL)
+		}
 		conn, _, err := websocket.Dial(cctx, s.wsURL, nil)
 		if err != nil {
 			return nil, err

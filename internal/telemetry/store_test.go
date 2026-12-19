@@ -106,17 +106,25 @@ func TestAccountAggregationAndFilterAcrossTelemetrySearchAndCache(t *testing.T) 
 
 	now := time.Now()
 	nowTS := now.Unix()
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix()
+	clampToday := func(offsetSec int64) int64 {
+		ts := nowTS - offsetSec
+		if ts <= todayStart {
+			return todayStart + 1
+		}
+		return ts
+	}
 	uuidMainOld := "11111111-1111-1111-1111-111111111111"
 	uuidMainNew := "22222222-2222-2222-2222-222222222222"
 	uuidIDE := "33333333-3333-3333-3333-333333333333"
 	uuidP1Old := "44444444-4444-4444-4444-444444444444"
 	uuidP1New := "55555555-5555-5555-5555-555555555555"
 
-	createTestConvDB(t, filepath.Join(mainGDir, "conversations", uuidMainNew+".db"), makeStepMetadataBlob(nowTS-60, 1000, 2000, 300, "b-main"))
-	createTestConvDB(t, filepath.Join(mainGDir, "conversations", uuidMainOld+".db"), makeStepMetadataBlob(nowTS-300, 100, 0, 50, "b-main-old"))
-	createTestConvDB(t, filepath.Join(ideGDir, "conversations", uuidIDE+".db"), makeStepMetadataBlob(nowTS-30, 500, 1500, 200, "b-ide"))
-	createTestConvDB(t, filepath.Join(p1GDir, "conversations", uuidP1New+".db"), makeStepMetadataBlob(nowTS-20, 400, 400, 100, "b-p1"))
-	createTestConvDB(t, filepath.Join(p1GDir, "conversations", uuidP1Old+".db"), makeStepMetadataBlob(nowTS-400, 100, 0, 20, "b-p1-old"))
+	createTestConvDB(t, filepath.Join(mainGDir, "conversations", uuidMainNew+".db"), makeStepMetadataBlob(clampToday(60), 1000, 2000, 300, "b-main"))
+	createTestConvDB(t, filepath.Join(mainGDir, "conversations", uuidMainOld+".db"), makeStepMetadataBlob(clampToday(300), 100, 0, 50, "b-main-old"))
+	createTestConvDB(t, filepath.Join(ideGDir, "conversations", uuidIDE+".db"), makeStepMetadataBlob(clampToday(30), 500, 1500, 200, "b-ide"))
+	createTestConvDB(t, filepath.Join(p1GDir, "conversations", uuidP1New+".db"), makeStepMetadataBlob(clampToday(20), 400, 400, 100, "b-p1"))
+	createTestConvDB(t, filepath.Join(p1GDir, "conversations", uuidP1Old+".db"), makeStepMetadataBlob(clampToday(400), 100, 0, 20, "b-p1-old"))
 
 	// Make old UUID DB files clearly older than new ones so keepCount=1 protects new and exposes old.
 	oldTime := now.Add(-2 * time.Hour)
@@ -384,7 +392,8 @@ func TestStoreNonBlockingReadsDuringSlowCollectAndSingleflight(t *testing.T) {
 			close(entered)
 			<-release
 		}
-		return store.parseSingleDB(instID, dbPath)
+		recs, imgs, _ := store.parseSingleDB(instID, dbPath)
+		return recs, imgs
 	}
 
 	// Leader goroutine starts slow collect.

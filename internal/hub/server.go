@@ -114,6 +114,7 @@ type ContextEntry struct {
 // Server orchestrates AgyMate's local HTTP server and background telemetry loops.
 type Server struct {
 	cfgMu          sync.RWMutex
+	cfgSaveMu      sync.Mutex
 	cfg            config.Config
 	state          *config.PersistentState
 	rpcClient      *rpc.Client
@@ -129,6 +130,7 @@ type Server struct {
 	authToken      string
 	startedAt      int64
 
+	bgWG         sync.WaitGroup
 	pollMu       sync.Mutex
 	cdpSyncMu    sync.Mutex
 	mu           sync.RWMutex
@@ -160,13 +162,12 @@ func NewServer(cfg config.Config, frontendFS fs.FS) *Server {
 	rpcCli := rpc.NewClient()
 	authTok, err := config.LoadOrCreateHubToken()
 	if err != nil || strings.TrimSpace(authTok) == "" {
-		// Never fail open: fall back to a strong ephemeral in-memory token if disk persistence fails.
+		// Never fail open or degrade to a predictable timestamp token.
 		buf := make([]byte, 32)
-		if _, rerr := rand.Read(buf); rerr == nil {
-			authTok = hex.EncodeToString(buf)
-		} else {
-			authTok = fmt.Sprintf("ephemeral-%d", time.Now().UnixNano())
+		if _, rerr := rand.Read(buf); rerr != nil {
+			panic("hub: failed to generate ephemeral auth token: " + rerr.Error())
 		}
+		authTok = hex.EncodeToString(buf)
 	}
 	s := &Server{
 		cfg:            cfg,
@@ -187,6 +188,7 @@ func NewServer(cfg config.Config, frontendFS fs.FS) *Server {
 		subs:           make(map[chan string]struct{}),
 	}
 	s.tracker = hooks.NewTracker(s.Config)
+	s.tracker.SetAlertDispatcher(s.sendAlertAsync)
 	s.colabCollector.SetHiddenChecker(s.state.IsColabHidden)
 	s.colabWB = colab.NewWorkbench(s.colabCollector, "", s.handleColabWorkbenchEvent)
 	dockCfg := dockEngineConfigFromApp(cfg, s.handleDockEvent)
@@ -225,14 +227,14 @@ func (s *Server) Start(ctx context.Context) {
 	s.bootDone = bootCh
 	s.mu.Unlock()
 
-	go func() {
+	s.spawnBG(func() {
 		s.PollOnce(ctx)
 		close(bootCh)
 		if s.Config().CDP.Enabled {
 			s.SyncCDPOnce(ctx, false)
 		}
 		if s.dockMgr != nil {
-			go func() {
+			s.spawnBG(func() {
 				plat := dock.ProbePlatform("")
 				if plat.Supported && plat.AppInstalled && plat.HelperBuilt {
 					pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -240,7 +242,7 @@ func (s *Server) Start(ctx context.Context) {
 					cancel()
 					s.broadcast("dock")
 				}
-			}()
+			})
 		}
 
 		for {
@@ -264,9 +266,9 @@ func (s *Server) Start(ctx context.Context) {
 				s.PollOnce(ctx)
 			}
 		}
-	}()
+	})
 
-	go func() {
+	s.spawnBG(func() {
 		select {
 		case <-bootCh:
 		case <-ctx.Done():
@@ -284,7 +286,32 @@ func (s *Server) Start(ctx context.Context) {
 				}
 			}
 		}
+	})
+}
+
+// Wait blocks until all tracked background goroutines spawned by Start or Hub handlers exit.
+func (s *Server) Wait() {
+	s.bgWG.Wait()
+}
+
+func (s *Server) spawnBG(fn func()) {
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		fn()
 	}()
+}
+
+func (s *Server) schedulePollAsync(forceColab bool) {
+	parent := s.backgroundCtx()
+	if parent.Err() != nil {
+		return
+	}
+	s.spawnBG(func() {
+		pctx, cancel := context.WithTimeout(parent, 15*time.Second)
+		defer cancel()
+		s.PollOnceWithForce(pctx, forceColab)
+	})
 }
 
 func (s *Server) waitBootPoll(ctx context.Context) {
@@ -331,7 +358,11 @@ func (s *Server) PollOnceWithForce(ctx context.Context, forceColab bool) {
 			defer wg.Done()
 			rctx, cancel := context.WithTimeout(ctx, 4*time.Second)
 			defer cancel()
-			snap := s.rpcClient.FetchInstance(rctx, in.ID, in.Hub, s.state)
+			expectedSandbox := ""
+			if in.Kind == instances.KindProfile {
+				expectedSandbox = in.SandboxAccount
+			}
+			snap := s.rpcClient.FetchInstanceForSandbox(rctx, in.ID, in.Hub, s.state, expectedSandbox)
 			resCh <- rpcRes{id: in.ID, snap: snap}
 		}(inst)
 	}
@@ -445,15 +476,18 @@ func (s *Server) noteHostAppVersion(cfg config.Config, instList []instances.Inst
 	if installed == "" {
 		return
 	}
+	prevVer := s.state.LastHostAppVersion()
 	changed, previous := s.state.NoteHostAppVersion(installed, runningProfiles, now)
 	if changed {
 		// Persist the pre-update resume snapshot before the asynchronous heal pass starts.
 		_ = s.state.SaveIfDirty()
-		go s.syncSandboxesAfterUpdate(cfg, previous, installed)
+		s.spawnBG(func() {
+			s.syncSandboxesAfterUpdate(cfg, previous, installed)
+		})
 		return
 	}
-	// Persist the baseline / running-set change promptly so a Hub restart cannot lose it.
-	if s.state.IsDirty() {
+	// Persist the initial version baseline immediately; routine running-set updates follow the 60s throttle.
+	if prevVer == "" && s.state.IsDirty() {
 		_ = s.state.SaveIfDirty()
 	}
 }
@@ -607,6 +641,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/conversation", s.handleConversation)
 	mux.HandleFunc("GET /api/conversation/export", s.handleConversationExport)
 	mux.HandleFunc("GET /api/quota/history", s.handleQuotaHistory)
+	mux.HandleFunc("GET /api/quota/recommend", s.handleQuotaRecommend)
 	mux.HandleFunc("GET /api/sessions", s.handleSessions)
 	mux.HandleFunc("GET /api/doctor", s.handleDoctor)
 	mux.HandleFunc("POST /api/doctor/fix", s.handleDoctorFix)
@@ -641,7 +676,14 @@ func (s *Server) Handler() http.Handler {
 					return
 				}
 			}
-			w.Header().Set("Cache-Control", "no-store")
+			switch {
+			case strings.HasPrefix(r.URL.Path, "/fonts/"):
+				w.Header().Set("Cache-Control", "public, max-age=86400, immutable")
+			case strings.HasSuffix(r.URL.Path, ".svg") || strings.HasSuffix(r.URL.Path, ".png"):
+				w.Header().Set("Cache-Control", "private, max-age=3600")
+			default:
+				w.Header().Set("Cache-Control", "private, max-age=60")
+			}
 			fileSrv.ServeHTTP(w, r)
 		})
 	}
@@ -726,12 +768,12 @@ func (s *Server) sendAlertAsync(cfg config.Config, title, msg string) {
 	}
 	select {
 	case s.alertSem <- struct{}{}:
-		go func(c config.Config, t, m string) {
+		s.spawnBG(func() {
 			defer func() { <-s.alertSem }()
 			tctx, cancel := context.WithTimeout(parent, 6*time.Second)
 			defer cancel()
-			_ = s.notifier.Dispatch(tctx, c, t, m)
-		}(cfg, title, msg)
+			_ = s.notifier.Dispatch(tctx, cfg, title, msg)
+		})
 	default:
 		// Alert dispatch queue saturated; drop overflow to prevent unbounded goroutine growth.
 	}
@@ -779,12 +821,20 @@ func (s *Server) activeCascadeIDs() map[string]bool {
 	return out
 }
 
+const maxOptionalJSONBytes = 1 << 20
+
 func decodeOptionalJSON(r *http.Request, dst any) error {
 	if r.Body == nil {
 		return nil
 	}
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-	if err != nil || len(strings.TrimSpace(string(raw))) == 0 {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxOptionalJSONBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(raw) > maxOptionalJSONBytes {
+		return fmt.Errorf("request body too large (max %d bytes)", maxOptionalJSONBytes)
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
 		return nil
 	}
 	return json.Unmarshal(raw, dst)

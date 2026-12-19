@@ -531,13 +531,18 @@ def start_server(bindir, model, mm, alias, ctx, kv, mtp):
     if mtp:
         cmd += ["--spec-type", "draft-mtp"]
     if API_KEY:
-        cmd += ["--api-key", API_KEY]
+        key_path = os.path.join(RUN_DIR, "server.api_key")
+        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as kfh:
+            kfh.write(API_KEY)
+        cmd += ["--api-key-file", key_path]
     cmd += shlex.split(EXTRA)
     with open(os.path.join(RUN_DIR, "server.cmd"), "w") as fh:
         fh.write(redact(shlex.join(cmd)) + "\n")
     # start_new_session: detached from the worker and kernel.
-    p = subprocess.Popen(cmd, env=server_env(bindir), stdout=open(SERVER_LOG, "w"), stderr=subprocess.STDOUT,
-                         stdin=subprocess.DEVNULL, start_new_session=True)
+    with open(SERVER_LOG, "w") as srv_log:
+        p = subprocess.Popen(cmd, env=server_env(bindir), stdout=srv_log, stderr=subprocess.STDOUT,
+                             stdin=subprocess.DEVNULL, start_new_session=True)
     _server[0] = p
     return p
 

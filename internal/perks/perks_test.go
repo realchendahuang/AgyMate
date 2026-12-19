@@ -61,6 +61,12 @@ func TestResolveTierAndCombinedROI(t *testing.T) {
 	if len(snap.Perks) != 7 {
 		t.Fatalf("expected 7 independent perks, got %d", len(snap.Perks))
 	}
+	if snap.Perks[3].Title != "4. GCP 与 API 月度赠金" || snap.Perks[6].Title != "7. 生态权益" {
+		t.Fatalf("unexpected compact perk titles: %q, %q", snap.Perks[3].Title, snap.Perks[6].Title)
+	}
+	if got := formatCommaFloat2(6412.42); got != "6,412.42" {
+		t.Fatalf("formatCommaFloat2(6412.42) = %q, want 6,412.42", got)
+	}
 	if len(snap.ClaimSteps) != 4 {
 		t.Fatalf("expected 4 claim steps, got %d", len(snap.ClaimSteps))
 	}

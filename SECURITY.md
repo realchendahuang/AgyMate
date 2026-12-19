@@ -15,7 +15,8 @@ AgyMate is designed as a **100% local, zero-telemetry** companion tool:
    - macOS Keychain checks inspect metadata attributes only (`security find-generic-password` without `-w`) and never read or export secrets.
 
 3. **Credential Hygiene & Permissions**
-   - Configuration (`config.json`), local Hub token (`hub.token`), Colab OAuth tokens (`colab_accounts.json`), and isolated profile metadata are written atomically with `0600` permissions inside `0700` directories.
+   - Configuration (`config.json`), local Hub token (`hub.token`), Colab OAuth tokens (`colab_accounts.json`), optional saved Gemini API key (`gemini_api_key`), and isolated profile metadata are written atomically with `0600` permissions inside `0700` directories.
+   - Gemini.app dock runtime artifacts (task briefs, alive markers, results, lock tickets, and lock files) are written with `0600` permissions.
    - Profile inheritance (`agymate profile create --inherit host`) strips sensitive tokens and redacts secret-like keys when copying MCP server configurations.
    - Official `main` and `ide` slots are strictly protected against lifecycle stop/delete/heal mutations.
 

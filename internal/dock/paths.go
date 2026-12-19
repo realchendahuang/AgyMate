@@ -14,7 +14,6 @@ import (
 
 const (
 	defaultGeminiAppPath        = "/Applications/Gemini.app"
-	defaultGeminiPlistRelPath   = "Library/Preferences/com.google.GeminiMacOS.plist"
 	defaultAccountConfigRelPath = "Library/Application Support/com.google.GeminiMacOS/account_config"
 )
 
@@ -104,7 +103,7 @@ func CanonicalPath(raw string) string {
 // AtomicWriteFile writes data to path via a temp file in the same directory and atomic rename.
 func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
@@ -126,6 +125,10 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 		_ = tmp.Close()
 		return err
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
@@ -144,6 +147,23 @@ func WriteJSONAtomic(path string, v any, perm os.FileMode) error {
 	}
 	raw = append(raw, '\n')
 	return AtomicWriteFile(path, raw, perm)
+}
+
+func trimJSONLLines(path string, keep int) {
+	all, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	trimmed := strings.TrimRight(string(all), "\n")
+	if trimmed == "" {
+		return
+	}
+	lines := strings.Split(trimmed, "\n")
+	if len(lines) <= keep {
+		return
+	}
+	kept := strings.Join(lines[len(lines)-keep:], "\n") + "\n"
+	_ = AtomicWriteFile(path, []byte(kept), 0o600)
 }
 
 // ReadJSONFile reads JSON from path into dst. Returns false if file doesn't exist or fails to parse.

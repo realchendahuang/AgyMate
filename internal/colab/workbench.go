@@ -267,12 +267,37 @@ func (wb *Workbench) saveLocked() {
 	if err != nil {
 		return
 	}
-	tmp := wb.statePath + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+	dir := filepath.Dir(wb.statePath)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(wb.statePath)+".*.tmp")
+	if err != nil {
 		return
 	}
-	_ = os.Rename(tmp, wb.statePath)
-	_ = os.Chmod(wb.statePath, 0o600)
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		return
+	}
+	if err := os.Rename(tmpPath, wb.statePath); err != nil {
+		return
+	}
+	cleanup = false
 }
 
 // CheckCLI probes local google-colab-cli / ssh / ed25519 key readiness and caches the result.
@@ -397,12 +422,17 @@ func (wb *Workbench) StartSession(ctx context.Context, opts StartSessionOptions)
 			break
 		}
 		probe, err := wb.driver.ProbeGPU(ctx, stateFile, name)
-		if err == nil {
-			lastProbe = probe
-			sess.ActualGPU = probe.GPUName
-			sess.VRAMMiB = probe.VRAMMiB
-			sess.VRAMGiB = probe.VRAMGiB
+		if err != nil {
+			if opts.MinVRAMGiB > 0 {
+				sess.LastError = fmt.Sprintf("显存探测失败（跳过抽卡释放，避免误删已分配 VM）：%v", err)
+			}
+			provErr = nil
+			break
 		}
+		lastProbe = probe
+		sess.ActualGPU = probe.GPUName
+		sess.VRAMMiB = probe.VRAMMiB
+		sess.VRAMGiB = probe.VRAMGiB
 		if opts.MinVRAMGiB > 0 && probe.VRAMMiB < opts.MinVRAMGiB*1024 {
 			provErr = fmt.Errorf("第 %d/%d 次抽卡仅分配到 %.1f GiB (%s)，低于要求的 %d GiB，已自动释放重试",
 				attempt, maxAttempts, probe.VRAMGiB, probe.GPUName, opts.MinVRAMGiB)
@@ -439,11 +469,22 @@ func (wb *Workbench) StartSession(ctx context.Context, opts StartSessionOptions)
 		Grace:       5 * time.Minute,
 	})
 	if wdErr != nil {
-		sess.LastError = "VM 已启动，但看门狗初始化警告：" + wdErr.Error()
-		sess.DeadlineEpoch = wb.now().Unix() + int64(opts.MaxHours*3600)
-	} else {
-		sess.DeadlineEpoch = deadline
+		stopErr := wb.driver.StopSession(context.Background(), stateFile, name)
+		if stopErr != nil {
+			sess.LastError = fmt.Sprintf("看门狗启动失败（%v），且自动释放 VM 失败：%v（请立即手动执行 colab stop -s %s）", wdErr, stopErr, name)
+		} else {
+			sess.LastError = fmt.Sprintf("看门狗启动失败，已自动释放 VM 防止失控计费：%v", wdErr)
+		}
+		sess.Status = "failed"
+		wb.mu.Lock()
+		cp = sess
+		wb.sessions[name] = &cp
+		wb.saveLocked()
+		wb.mu.Unlock()
+		wb.emit(WorkbenchEvent{Kind: EventWorkbenchChanged, Session: name, Message: sess.LastError})
+		return sess, errors.New(sess.LastError)
 	}
+	sess.DeadlineEpoch = deadline
 	if sess.ActualGPU == "" && lastProbe.GPUName != "" {
 		sess.ActualGPU = lastProbe.GPUName
 	}
@@ -536,24 +577,25 @@ func (wb *Workbench) StopSession(ctx context.Context, name string) error {
 
 // DeployModel starts an asynchronous Hugging Face GGUF deployment onto a Colab GPU and mounts it to 127.0.0.1.
 func (wb *Workbench) DeployModel(parentCtx context.Context, opts DeployModelOptions) (ModelDeployment, error) {
-	repo := strings.TrimSpace(opts.Repo)
-	repo = strings.TrimPrefix(repo, "https://huggingface.co/")
-	repo = strings.TrimPrefix(repo, "http://huggingface.co/")
-	repo = strings.Trim(repo, "/")
-	if parts := strings.Split(repo, "/"); len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return ModelDeployment{}, fmt.Errorf("无效的 Hugging Face 仓库 %q（格式应为 owner/repo）", opts.Repo)
-	} else {
-		repo = parts[0] + "/" + parts[1]
+	repo, err := normalizeHFRepo(opts.Repo)
+	if err != nil {
+		return ModelDeployment{}, err
 	}
 
 	remotePort := opts.RemotePort
 	if remotePort == 0 {
 		remotePort = 8000
 	}
+	if remotePort < 1 || remotePort > 65535 {
+		return ModelDeployment{}, fmt.Errorf("无效的远端端口：%d", remotePort)
+	}
 	if remotePort == 8080 {
 		return ModelDeployment{}, errors.New("禁止在 VM 8080 端口部署模型（与 Colab 内置服务冲突），请使用 8000 等端口")
 	}
 	localPort := opts.LocalPort
+	if localPort < 0 || localPort > 65535 {
+		return ModelDeployment{}, fmt.Errorf("无效的本地端口：%d", localPort)
+	}
 	if localPort == 0 {
 		p, err := PickFreeLoopbackPort(11435)
 		if err != nil {
@@ -709,10 +751,16 @@ func (wb *Workbench) RunNotebookJob(parentCtx context.Context, opts NotebookJobO
 	if remotePort == 0 {
 		remotePort = 8001
 	}
+	if remotePort < 1 || remotePort > 65535 {
+		return ModelDeployment{}, fmt.Errorf("无效的远端端口：%d", remotePort)
+	}
 	if remotePort == 8080 {
 		return ModelDeployment{}, errors.New("禁止使用 VM 8080 端口，请使用 8001")
 	}
 	localPort := opts.LocalPort
+	if localPort < 0 || localPort > 65535 {
+		return ModelDeployment{}, fmt.Errorf("无效的本地端口：%d", localPort)
+	}
 	if localPort == 0 {
 		p, err := PickFreeLoopbackPort(18001)
 		if err != nil {
@@ -886,11 +934,14 @@ func (wb *Workbench) EvaluateCostGuards(ctx context.Context, snap Snapshot) []Wo
 
 	var events []WorkbenchEvent
 	for _, b := range breached {
-		_ = wb.StopSession(ctx, b.session)
+		msg := b.reason
+		if err := wb.StopSession(ctx, b.session); err != nil {
+			msg = fmt.Sprintf("%s（但自动停止失败：%v，请立即手动释放 VM）", b.reason, err)
+		}
 		ev := WorkbenchEvent{
 			Kind:    EventCostGuardStopped,
 			Session: b.session,
-			Message: b.reason,
+			Message: msg,
 		}
 		events = append(events, ev)
 		wb.emit(ev)
@@ -915,16 +966,16 @@ os.chmod(script_path, 0o755)
 extra_env = json.loads(base64.b64decode(%q).decode("utf-8"))
 env = dict(os.environ)
 env.update(extra_env)
-log_fh = open(os.path.join(%q, "worker.log"), "wb")
-p = subprocess.Popen(
-    [sys.executable, "-u", script_path],
-    env=env,
-    stdin=subprocess.DEVNULL,
-    stdout=log_fh,
-    stderr=subprocess.STDOUT,
-    start_new_session=True,
-    close_fds=True,
-)
+with open(os.path.join(%q, "worker.log"), "wb") as log_fh:
+    p = subprocess.Popen(
+        [sys.executable, "-u", script_path],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=log_fh,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+        close_fds=True,
+    )
 print("AGYMATE_WORKER:" + json.dumps({"pid": p.pid}))
 `, runDir, runDir, filename, scriptB64, envB64, runDir)
 
@@ -933,16 +984,26 @@ print("AGYMATE_WORKER:" + json.dumps({"pid": p.pid}))
 }
 
 func (wb *Workbench) pollWorkerUntilTerminal(ctx context.Context, depID, stateFile string, initial ModelDeployment, healthPath string) {
-	ticker := time.NewTicker(4 * time.Second)
-	defer ticker.Stop()
-
+	const (
+		baseInterval    = 4 * time.Second
+		maxBackoff      = 15 * time.Second
+		readyInterval   = 30 * time.Second
+		maxExecFailures = 10
+	)
+	waitDur := baseInterval
+	consecutiveFails := 0
 	tunnelOpened := false
+
 	for {
+		timer := time.NewTimer(waitDur)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
-			py := fmt.Sprintf(`
+		case <-timer.C:
+		}
+
+		py := fmt.Sprintf(`
 import json, os
 p = %q
 if os.path.exists(p):
@@ -951,90 +1012,109 @@ if os.path.exists(p):
 else:
     print("AGYMATE_STATUS:{}")
 `, initial.StatusFile)
-			out, err := wb.driver.ExecPython(ctx, stateFile, initial.Session, py, 20*time.Second)
-			if err != nil {
-				continue
-			}
-			raw, ok := extractMarkerJSON(out, "AGYMATE_STATUS:")
-			if !ok || raw == "{}" {
-				continue
-			}
-			var st struct {
-				State    string         `json:"state"`
-				Stage    string         `json:"stage"`
-				Message  string         `json:"message"`
-				Progress *float64       `json:"progress"`
-				Outputs  map[string]any `json:"outputs"`
-			}
-			if json.Unmarshal([]byte(raw), &st) != nil {
-				continue
-			}
-
-			wb.updateDeployment(depID, func(d *ModelDeployment) {
-				if st.Stage != "" {
-					d.Stage = st.Stage
-				}
-				if st.Message != "" {
-					d.Message = st.Message
-				}
-				if st.Progress != nil {
-					d.Progress = *st.Progress
-				}
-				if len(st.Outputs) > 0 {
-					d.Outputs = st.Outputs
-				}
-			})
-
-			switch st.State {
-			case "failed":
-				wb.failDeployment(depID, firstNonEmptyColab(st.Message, "VM Worker 执行失败"))
+		out, err := wb.driver.ExecPython(ctx, stateFile, initial.Session, py, 20*time.Second)
+		if err != nil {
+			consecutiveFails++
+			if consecutiveFails >= maxExecFailures {
+				wb.failDeployment(depID, fmt.Sprintf("连续 %d 次轮询 VM 状态失败：%v", consecutiveFails, err))
 				return
-			case "ready", "done":
-				if !tunnelOpened {
-					tv, terr := wb.tunnels.Start(ctx, TunnelSpec{
-						Session:      initial.Session,
-						Account:      initial.Account,
-						StateFile:    stateFile,
-						LocalPort:    initial.LocalPort,
-						RemotePort:   initial.RemotePort,
-						Label:        firstNonEmptyColab(initial.Repo, initial.NotebookURL),
-						HealthPath:   healthPath,
-						DeploymentID: depID,
-					})
-					if terr != nil {
-						wb.failDeployment(depID, "模型已就绪，但建立 127.0.0.1 SSH 隧道失败："+terr.Error())
-						return
-					}
-					tunnelOpened = true
-					wb.updateDeployment(depID, func(d *ModelDeployment) {
-						d.State = st.State
-						d.Progress = 1.0
-						d.TunnelID = tv.ID
-						d.LocalPort = tv.LocalPort
-						if d.Kind == "llama-cpp" {
-							d.OpenAIBaseURL = fmt.Sprintf("http://127.0.0.1:%d/v1", tv.LocalPort)
-						}
-						d.WebUIURL = fmt.Sprintf("http://127.0.0.1:%d/", tv.LocalPort)
-					})
-					evKind := EventDeployReady
-					if initial.Kind == "notebook-job" {
-						evKind = EventNotebookCompleted
-					}
-					wb.emit(WorkbenchEvent{
-						Kind:         evKind,
-						DeploymentID: depID,
-						Session:      initial.Session,
-						Repo:         initial.Repo,
-						LocalURL:     fmt.Sprintf("http://127.0.0.1:%d/v1", tv.LocalPort),
-						Message:      st.Message,
-					})
-				}
-				// Keep monitoring done/ready state at slower cadence or exit for finished notebook job.
-				if st.State == "done" {
+			}
+			waitDur = waitDur * 2
+			if waitDur > maxBackoff {
+				waitDur = maxBackoff
+			}
+			continue
+		}
+		consecutiveFails = 0
+		if tunnelOpened {
+			waitDur = readyInterval
+		} else {
+			waitDur = baseInterval
+		}
+
+		raw, ok := extractMarkerJSON(out, "AGYMATE_STATUS:")
+		if !ok || raw == "{}" {
+			continue
+		}
+		var st struct {
+			State    string         `json:"state"`
+			Stage    string         `json:"stage"`
+			Message  string         `json:"message"`
+			Progress *float64       `json:"progress"`
+			Outputs  map[string]any `json:"outputs"`
+		}
+		if json.Unmarshal([]byte(raw), &st) != nil {
+			continue
+		}
+
+		wb.updateDeployment(depID, func(d *ModelDeployment) {
+			if st.Stage != "" {
+				d.Stage = st.Stage
+			}
+			if st.Message != "" {
+				d.Message = st.Message
+			}
+			if st.Progress != nil {
+				d.Progress = *st.Progress
+			}
+			if len(st.Outputs) > 0 {
+				d.Outputs = st.Outputs
+			}
+		})
+
+		switch st.State {
+		case "failed":
+			wb.failDeployment(depID, firstNonEmptyColab(st.Message, "VM Worker 执行失败"))
+			return
+		case "ready", "done":
+			if !tunnelOpened {
+				tv, terr := wb.tunnels.Start(ctx, TunnelSpec{
+					Session:      initial.Session,
+					Account:      initial.Account,
+					StateFile:    stateFile,
+					LocalPort:    initial.LocalPort,
+					RemotePort:   initial.RemotePort,
+					Label:        firstNonEmptyColab(initial.Repo, initial.NotebookURL),
+					HealthPath:   healthPath,
+					DeploymentID: depID,
+				})
+				if terr != nil {
+					wb.failDeployment(depID, fmt.Sprintf("服务已就绪，但建立 127.0.0.1 SSH 隧道失败：%v（注意：关联 GPU VM %s 仍在运行，请手动释放避免继续计费）", terr, initial.Session))
 					return
 				}
+				tunnelOpened = true
+				localURL := fmt.Sprintf("http://127.0.0.1:%d/v1", tv.LocalPort)
+				if initial.Kind == "notebook-job" {
+					localURL = fmt.Sprintf("http://127.0.0.1:%d/", tv.LocalPort)
+				}
+				wb.updateDeployment(depID, func(d *ModelDeployment) {
+					d.State = st.State
+					d.Progress = 1.0
+					d.TunnelID = tv.ID
+					d.LocalPort = tv.LocalPort
+					if d.Kind == "llama-cpp" {
+						d.OpenAIBaseURL = fmt.Sprintf("http://127.0.0.1:%d/v1", tv.LocalPort)
+					}
+					d.WebUIURL = fmt.Sprintf("http://127.0.0.1:%d/", tv.LocalPort)
+				})
+				evKind := EventDeployReady
+				if initial.Kind == "notebook-job" {
+					evKind = EventNotebookCompleted
+				}
+				wb.emit(WorkbenchEvent{
+					Kind:         evKind,
+					DeploymentID: depID,
+					Session:      initial.Session,
+					Repo:         initial.Repo,
+					LocalURL:     localURL,
+					Message:      st.Message,
+				})
+			}
+			if st.State == "done" {
 				return
 			}
+			// For llama-cpp "ready", keep lightweight monitoring so post-ready crashes update state.
+			waitDur = readyInterval
 		}
 	}
 }
@@ -1092,6 +1172,7 @@ func balanceForAccountInSnapshot(snap Snapshot, account string) float64 {
 				return a.CurrentBalance
 			}
 		}
+		return -1
 	}
 	return snap.CurrentBalance
 }

@@ -31,6 +31,9 @@ description: >-
 # 查看各在线实例的分桶配额明细、重置倒计时与燃烧耗尽预警（Runway）
 ~/.local/bin/agymate quota
 ~/.local/bin/agymate quota --json
+
+# 合规只读推荐当前余量最高且健康未串号的实例（支持 auto | gemini | claude）
+~/.local/bin/agymate quota --best --pool auto --json
 ```
 
 ### 2. SQLite Token 消耗与等效 API 账单统计
@@ -46,11 +49,31 @@ description: >-
 
 # 按指定实例过滤（all | main | ide | <profile>）或导出 CSV
 ~/.local/bin/agymate tokens --preset last_30d --instance main --csv
+
+# 按数据源过滤（all | antigravity | gemini-cli，默认聚合全部只读本地源）
+~/.local/bin/agymate tokens --preset this_month --source gemini-cli --json
 ```
 
 ### 3. 跨实例历史会话全文检索（FTS5）
 
 ```bash
+# 查询或导出单条会话（Markdown / 脱敏交接简报）
+~/.local/bin/agymate export <cascade-id> --mode digest
+~/.local/bin/agymate export <cascade-id> --mode full --redact
+
+# 权益与 GCP 预算护栏（Ultra / Pro）
+~/.local/bin/agymate perks
+~/.local/bin/agymate perks --json
+~/.local/bin/agymate perks verify-key
+~/.local/bin/agymate perks budget-guard
+
+# 子代理中枢（Gemini.app 后台任务调度）
+~/.local/bin/agymate dock status
+~/.local/bin/agymate dock dispatch --dir /path/to/repo --brief brief.md
+~/.local/bin/agymate dock steer <task-id> --msg "修正方向"
+~/.local/bin/agymate dock conv-health
+~/.local/bin/agymate dock rename-conv <conv-id> --title "新标题"
+
 # 跨全部发现的实例检索历史对话标题、工作区与摘要片段
 ~/.local/bin/agymate search "<关键词>" --limit 20
 ~/.local/bin/agymate search "<关键词>" --instance main --json
@@ -82,20 +105,24 @@ description: >-
 # 列出全部主客户端、IDE 与隔离沙盒实例状态（PID、账号、登录态、断链数）
 ~/.local/bin/agymate profile list
 
-# 创建新的隔离多开沙盒（可选 --desc 备注、--launch 创建后立即启动、--workspace 指定目录）
-~/.local/bin/agymate profile create <name> --desc "工作账号" --launch
+# 创建新的隔离多开沙盒（可选 --desc / --links / --inherit / --no-mcp / --launch / --workspace）
+~/.local/bin/agymate profile create <name> --desc "工作账号" --links minimal --inherit host --launch
 
-# 启动 / 停止 / 自愈修复 / 删除指定隔离实例
+# 启动 / 停止 / 自愈修复 / 同步 / 删除指定隔离实例
 ~/.local/bin/agymate profile launch <name> --workspace /path/to/repo
 ~/.local/bin/agymate profile stop <name>
-~/.local/bin/agymate profile heal <name>        # 无参数或 --all 可批量修复全部隔离实例断链与过期锁
-~/.local/bin/agymate profile delete <name>      # 删除前务必向用户二次确认
+~/.local/bin/agymate profile heal <name> --sync-env --upgrade-links   # 无参数或 --all 批量修复
+~/.local/bin/agymate profile sync                                     # 按主客户端版本收敛已停止实例
+~/.local/bin/agymate profile bind /path/to/repo <name>                  # 绑定工作区到指定实例（agymate launch 自动路由）
+~/.local/bin/agymate profile unbind /path/to/repo                       # 解除工作区绑定
+~/.local/bin/agymate profile bindings --json                            # 查看全部工作区绑定
+~/.local/bin/agymate profile delete <name>                            # 删除前务必向用户二次确认
 ```
 
 ### 6. 环境健康体检、窗口浮窗（HUD）与后台服务
 
 ```bash
-# 执行全量环境健康检查（客户端版本、断链、OAuth、CDP 目标、Hooks 与 Sidecar 状态）
+# 执行全量环境健康检查（客户端版本、断链、OAuth、CDP 目标、Hooks、Sidecar 与 agent_config 静默故障体检：MCP/Hooks/Skills/Rules）
 ~/.local/bin/agymate doctor
 ~/.local/bin/agymate doctor --fix               # 执行一键无损安全修复
 ~/.local/bin/agymate doctor --redact --json     # 导出脱敏诊断信息（用于提交 Issue）
@@ -109,6 +136,7 @@ description: >-
 # 检查或开关 Antigravity 客户端中文汉化与右上角 HUD 浮窗
 ~/.local/bin/agymate launch --install-app       # macOS 创建 ~/Applications/Antigravity (AgyMate).app 快捷启动器
 ~/.local/bin/agymate launch                     # 以 CDP 增强模式启动官方客户端（开启悬浮窗 + 中文汉化）
+~/.local/bin/agymate launch --restart           # 优雅重启以开启 CDP 浮窗与汉化
 ~/.local/bin/agymate zh on                      # 启用内置 Antigravity 客户端中文汉化（--builtin 切回内置 / --script 覆盖）
 ~/.local/bin/agymate zh off                     # 关闭客户端中文汉化
 ~/.local/bin/agymate zh status

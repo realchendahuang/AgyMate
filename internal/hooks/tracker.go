@@ -35,12 +35,13 @@ type LiveSession struct {
 }
 
 // Tracker maintains live session states from Hooks + RPC + SQLite step inspection
-// and dispatches Telegram alerts asynchronously.
+// and dispatches Telegram/Webhook alerts asynchronously.
 type Tracker struct {
-	mu       sync.Mutex
-	sessions map[string]*LiveSession // key: conversationId
-	notifier *notify.Client
-	getCfg   func() config.Config
+	mu            sync.Mutex
+	sessions      map[string]*LiveSession // key: conversationId
+	notifier      *notify.Client
+	getCfg        func() config.Config
+	alertDispatch func(cfg config.Config, title, messageHTML string)
 }
 
 // NewTracker constructs a session state tracker.
@@ -50,6 +51,31 @@ func NewTracker(getCfg func() config.Config) *Tracker {
 		notifier: notify.NewClient(),
 		getCfg:   getCfg,
 	}
+}
+
+// SetAlertDispatcher installs a custom asynchronous alert dispatcher (e.g. Hub's bounded alertSem queue).
+func (t *Tracker) SetAlertDispatcher(fn func(cfg config.Config, title, messageHTML string)) {
+	t.mu.Lock()
+	t.alertDispatch = fn
+	t.mu.Unlock()
+}
+
+func (t *Tracker) dispatchAlert(cfg config.Config, title, msg string) {
+	if msg == "" {
+		return
+	}
+	t.mu.Lock()
+	fn := t.alertDispatch
+	t.mu.Unlock()
+	if fn != nil {
+		fn(cfg, title, msg)
+		return
+	}
+	go func(c config.Config, ttl, m string) {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		_ = t.notifier.Dispatch(ctx, c, ttl, m)
+	}(cfg, title, msg)
 }
 
 func (t *Tracker) config() config.Config {
@@ -133,7 +159,10 @@ func (t *Tracker) Ingest(ev EventPayload) LiveSession {
 			dur = 0
 		}
 		sess.DurationSec = dur
-		isErr := ev.Error != "" || (ev.TerminationReason != "" && ev.TerminationReason != "NO_TOOL_CALL" && ev.TerminationReason != "USER_CANCELED")
+		isErr := ev.Error != "" || (ev.TerminationReason != "" &&
+			ev.TerminationReason != "NO_TOOL_CALL" &&
+			ev.TerminationReason != "STOP_REASON_END_TURN" &&
+			ev.TerminationReason != "USER_CANCELED")
 		if isErr {
 			sess.State = "error"
 		} else {
@@ -152,13 +181,7 @@ func (t *Tracker) Ingest(ev EventPayload) LiveSession {
 	out := *sess
 	t.mu.Unlock()
 
-	if sendMsg != "" {
-		go func(c config.Config, msg string) {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
-			_ = t.notifier.Dispatch(ctx, c, "AgyMate Session", msg)
-		}(cfg, sendMsg)
-	}
+	t.dispatchAlert(cfg, "AgyMate Session", sendMsg)
 	return out
 }
 
@@ -179,8 +202,10 @@ func (t *Tracker) ReconcileRPC(inst instances.Instance, snap rpc.InstanceSnapsho
 	var probes []approvalProbe
 	var alerts []string
 
+	seenActive := make(map[string]bool, len(snap.Trajectories))
 	t.mu.Lock()
 	for _, tr := range snap.Trajectories {
+		seenActive[tr.CascadeID] = true
 		if !tr.Running && tr.Status != "CASCADE_RUN_STATUS_WAITING" {
 			// Update title/idle if tracked
 			if sess, ok := t.sessions[tr.CascadeID]; ok {
@@ -240,8 +265,16 @@ func (t *Tracker) ReconcileRPC(inst instances.Instance, snap rpc.InstanceSnapsho
 		}
 	}
 
-	// Expire stale non-running sessions after 2 hours
+	// Demote orphaned running/waiting sessions that vanished from the RPC Top-20 window
+	// and went silent for >10 minutes, then expire idle/error sessions after 2 hours.
 	for cid, sess := range t.sessions {
+		if (sess.State == "running" || sess.State == "waiting_approval") &&
+			sess.InstanceID == inst.ID &&
+			!seenActive[cid] &&
+			now-sess.UpdatedAt > 600 {
+			sess.State = "idle"
+			sess.UpdatedAt = now
+		}
 		if sess.State != "running" && sess.State != "waiting_approval" && now-sess.UpdatedAt > 7200 {
 			delete(t.sessions, cid)
 		}
@@ -275,11 +308,7 @@ func (t *Tracker) ReconcileRPC(inst instances.Instance, snap rpc.InstanceSnapsho
 	}
 
 	for _, msg := range alerts {
-		go func(c config.Config, m string) {
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
-			_ = t.notifier.Dispatch(ctx, c, "AgyMate Approval", m)
-		}(cfg, msg)
+		t.dispatchAlert(cfg, "AgyMate Approval", msg)
 	}
 }
 

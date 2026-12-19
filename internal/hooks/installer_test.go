@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/realchendahuang/AgyMate/internal/config"
+	"github.com/realchendahuang/AgyMate/internal/instances"
+	"github.com/realchendahuang/AgyMate/internal/rpc"
 )
 
 func TestMergeHooksFilePreservesExistingKeysAndNoBackup(t *testing.T) {
@@ -266,5 +268,58 @@ func TestTrackerIngestUsesConfiguredProfilesDir(t *testing.T) {
 	})
 	if sess.InstanceID != "alpha" {
 		t.Fatalf("expected inferred InstanceID=alpha from custom ProfilesDir, got %q", sess.InstanceID)
+	}
+}
+
+func TestTrackerEndTurnNotErrorAndStaleRunningDemoted(t *testing.T) {
+	cfg := config.DefaultConfig()
+	cfg.Telegram.Enabled = true
+	cfg.Telegram.BotToken = "tok"
+	cfg.Telegram.ChatID = "1"
+	cfg.Telegram.NotifyOnError = true
+	cfg.Telegram.NotifyOnStop = false
+
+	tr := NewTracker(func() config.Config { return cfg })
+	dispatched := 0
+	tr.SetAlertDispatcher(func(_ config.Config, _, _ string) {
+		dispatched++
+	})
+
+	sess := tr.Ingest(EventPayload{
+		ConversationID:    "cid-end-turn",
+		InstanceID:        "main",
+		HookEventName:     "Stop",
+		TerminationReason: "STOP_REASON_END_TURN",
+	})
+	if sess.State != "idle" || dispatched != 0 {
+		t.Fatalf("expected STOP_REASON_END_TURN to be idle with 0 error alerts, got state=%q dispatched=%d", sess.State, dispatched)
+	}
+
+	// Simulate an orphaned running session absent from RPC Top-20 for > 10m.
+	tr.mu.Lock()
+	tr.sessions["cid-orphan"] = &LiveSession{
+		ConversationID: "cid-orphan",
+		InstanceID:     "main",
+		State:          "running",
+		UpdatedAt:      tr.sessions["cid-end-turn"].UpdatedAt - 900,
+	}
+	tr.mu.Unlock()
+	tr.ReconcileRPC(instances.Instance{ID: "main"}, rpc.InstanceSnapshot{})
+	for _, s := range tr.Snapshot() {
+		if s.ConversationID == "cid-orphan" && s.State != "idle" {
+			t.Fatalf("expected orphaned running session demoted to idle, got %q", s.State)
+		}
+	}
+}
+
+func TestShellQuoteWindowsAndCustomMarkerBoundary(t *testing.T) {
+	if got := shellQuoteForGOOS(`C:\Program Files\AgyMate\agymate.exe`, "windows"); got != `"C:\Program Files\AgyMate\agymate.exe"` {
+		t.Fatalf("unexpected windows shellQuote: %s", got)
+	}
+	if _, ok := matchProfileAfterMarker("/tmp/foo/bar/p1/home", "/foo/bar/"); ok {
+		t.Fatal("expected unanchored prefix /foo/bar/ NOT to match /tmp/foo/bar/p1/home")
+	}
+	if id, ok := matchProfileAfterMarker("/foo/bar/p1/home", "/foo/bar/"); !ok || id != "p1" {
+		t.Fatalf("expected exact /foo/bar/ match -> p1, got ok=%v id=%q", ok, id)
 	}
 }

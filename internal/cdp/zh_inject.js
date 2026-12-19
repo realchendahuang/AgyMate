@@ -18,7 +18,6 @@
     "Docs": "文档",
     "Docs & API Reference": "文档与 API 参考",
     "Toggle Developer Tools": "开发者工具",
-    "New Window": "新窗口",
     "Quit": "退出",
     "Cancel": "取消",
     "Confirm Quit": "确认退出",
@@ -41,26 +40,20 @@
     "Cannot open folder": "无法打开文件夹",
     "WSL distro not found": "未找到 WSL 发行版",
     "WSL setup failed": "WSL 配置失败",
-    "Open workspace": "打开工作区",
     "Open workspaces": "打开工作区",
-    "Open Workspace": "打开工作区",
     "Open Workspaces": "打开工作区",
     "Welcome to the new Antigravity!": "欢迎使用全新 Antigravity！",
-    "Antigravity has been redesigned to put agents first with new capabilities. If you'd still like a code editor, you can download it as a separate app named": "Antigravity 已经重构为以智能体为核心的全新平台。如果您仍需要代码编辑器，可以将其作为名为以下的独立应用下载：",
     "Antigravity IDE": "Antigravity IDE 编辑器",
     "Download the Antigravity IDE": "下载 Antigravity IDE",
     "Explore the new Antigravity": "探索全新 Antigravity",
-    "Setting up…": "正在启动/设置中...",
     "Agent": "智能体",
     "Agents": "智能体",
     "Subagent": "子智能体",
     "Subagents": "子智能体",
     "Task": "任务",
     "Tasks": "任务",
-    "Workspace": "工作区",
     "Workspaces": "工作区",
     "Command": "命令",
-    "Run": "运行",
     "Settings": "设置",
     "Model": "模型",
     "Stop": "停止",
@@ -72,7 +65,6 @@
     "Error": "错误",
     "Success": "成功",
     "Pending": "等待中",
-    "Running": "运行中",
     "Completed": "已完成",
     "Failed": "已失败",
     "Branch": "分支",
@@ -90,10 +82,8 @@
     "Type a command...": "输入命令...",
     "Settings & Preferences": "设置与偏好",
     "General": "通用",
-    "Themes": "主题",
     "Language": "语言",
     "Model Selection": "模型选择",
-    "Advanced": "高级",
     "Developer": "开发者",
     "Save": "保存",
     "Close": "关闭",
@@ -109,7 +99,6 @@
     "Connected": "已连接",
     "Disconnected": "已断开",
     "Select a folder": "选择文件夹",
-    "Open Folder": "打开文件夹",
     "Create Project": "创建项目",
     "create project": "创建项目",
     "New Project": "新建项目",
@@ -117,7 +106,6 @@
     "Create New Project": "创建新项目",
     "Open Project": "打开项目",
     "open project": "打开项目",
-    "Reset Zoom": "重置缩放",
     "Toggle Fullscreen": "切换全屏",
     "Antigravity": "Antigravity",
     "Antigravity 2.0": "Antigravity 2.0",
@@ -135,14 +123,9 @@
     "Run Commands": "运行命令",
     "Web Browsing": "网页浏览",
     "Define Subagents": "定义子智能体",
-    "Call MCP Tools": "调用 MCP 工具",
-    "Inherit Workspace": "继承工作区",
-    "Branch Workspace": "分支隔离工作区",
-    "Share Workspace": "共享工作区",
     "timer": "定时器",
     "Timers": "定时器",
     "Cron Jobs": "计划任务",
-    "Schedule": "调度",
     "Directory analysis": "目录分析",
     "Web search": "网页搜索",
     "File edit": "文件编辑",
@@ -152,8 +135,6 @@
     // Added sentences & refined for user experience
     "Permissions": "权限",
     "Configure global allowed and denied resource permissions. Learn more.": "配置全局允许与拒绝的资源访问权限。了解更多。",
-    "Configure global allowed and denied resource permissions.": "配置全局允许与拒绝的资源访问权限。",
-    "Learn more.": "了解更多。",
     "Learn more": "了解更多",
     "Project-Specific Settings": "项目专属设置",
     "Project-Specific": "项目专属",
@@ -162,23 +143,17 @@
     "like Sandbox and Terminal command execution.": "例如沙盒与终端命令执行。",
     "Go to Projects": "转到项目",
     "File Permissions": "文件权限",
-    "File Access Rules": "文件访问规则",
     "Configure allowed and denied paths for file reads and writes.": "配置文件读写的允许与拒绝路径。",
     "Network Permissions": "网络权限",
-    "Network Access Rules": "网络访问规则",
     "Configure allowed and denied URLs for reading.": "配置允许或禁止读取的 URL。",
-    "Terminal & Tooling Permissions": "终端和工具权限",
     "Terminal Commands": "终端命令",
     "Configure allowed terminal commands.": "配置允许执行的终端命令。",
-    "Commands Outside Sandbox": "沙盒外命令",
     "Configure allowed commands outside the sandbox.": "配置允许在沙盒外执行的终端命令。",
-    "MCP Tools": "MCP 工具",
     "Tool Permissions": "工具权限",
     "Tool permissions": "工具权限",
     "工具 Permissions": "工具权限",
     "Configure external tools via Model Context Protocol.": "通过模型上下文协议 (MCP) 配置外部工具。",
     "Global": "全局",
-    "Sandbox": "沙盒",
     "Sandbox enabled": "沙盒已启用",
     "Sandbox disabled": "沙盒已禁用",
     "Allowed": "已允许",
@@ -188,14 +163,11 @@
     "Tools": "工具",
 
     // Appearance & Settings
-    "Appearance": "外观",
     "Configure the Agent's visual theme and display preferences.": "配置智能体的视觉主题与显示偏好。",
     "Chat Settings": "聊天设置",
     "Verbose Agent Chat": "显示智能体详细输出",
     "Display and preserve intermediate thinking steps": "显示并保留智能体中间思考过程",
     "Choose light, dark, or inherit system settings.": "选择浅色、深色，或继承系统设置。",
-    "Dark": "深色",
-    "Light": "浅色",
     "Light Theme": "浅色主题",
     "Preset": "预设",
     "Default Light": "默认浅色",
@@ -206,11 +178,9 @@
     "Default Dark": "默认深色",
     
     // Customizations
-    "Customizations": "自定义",
     "Configure default behaviors, skills, and MCP servers.": "配置默认行为、技能以及 MCP 服务器。",
     "Token Usage": "Token 使用详情",
     "The breakdown below shows token usage from customizations like skills, rules, and MCP. If the budget is exceeded, large customizations will be truncated automatically.": "以下详情展示了来自技能、规则和 MCP 等自定义项的 Token 使用情况。如果额度超限，大型自定义内容将被自动截断。",
-    "of the customization budget is available.": "的自定义额度可用。",
     "% of the customization budget is available.": "% 的自定义额度可用。",
     "% of the customization budget is available。": "% 的自定义额度可用。",
     "% of the customization budget is available": "% 的自定义额度可用。",
@@ -232,11 +202,8 @@
     "Google plugins": "Google 插件",
     "Official Google plugins": "Google 官方插件",
     "Official Google plugins designed for Antigravity.": "专为 Antigravity 设计的 Google 官方扩展插件。",
-    "Plugins are packaged collections of skills and MCPs to help the Agent in Antigravity work with Google developer products. You can always change your choices in Settings.": "插件是技能和 MCP 的打包集合，用于协助 Antigravity 中的智能体使用 Google 开发者产品。你可以随时在设置中更改你的选择。",
     "Plugins are packaged collections of skills and MCPs to help the Agent in Antigravity work with Google developer products. You can always change your choices in Settings": "插件是技能和 MCP 的打包集合，用于协助 Antigravity 中的智能体使用 Google 开发者产品。你可以随时在设置中更改你的选择",
-    "Plugins are packaged collections of skills and MCPs to help the Agent in Antigravity work with Google developer products.": "插件是技能和 MCP 的打包集合，用于协助 Antigravity 中的智能体使用 Google 开发者产品。",
     "Plugins are packaged collections of skills and MCPs to help the Agent in Antigravity work with Google developer products": "插件是技能和 MCP 的打包集合，用于协助 Antigravity 中的智能体使用 Google 开发者产品",
-    "You can always change your choices in Settings.": "你可以随时在设置中更改你的选择。",
     "You can always change your choices in Settings": "你可以随时在设置中更改你的选择",
     "Plugins are packaged collections of skills and MCPs to help the Agent in": "插件是技能和 MCP 的打包集合，用于协助智能体在",
     "Plugins are packaged collections of skills and MCPs to help the Agent in ": "插件是技能和 MCP 的打包集合，用于协助智能体在 ",
@@ -293,9 +260,7 @@
     "Use Add MCP to browse the store, or add a custom server via the MCP config.": "使用“添加 MCP”浏览应用商店，或通过 MCP 配置文件添加自定义服务器。",
     "Use Add MCP to browse the store, or add a custom server via the MCP config": "使用“添加 MCP”浏览应用商店，或通过 MCP 配置文件添加自定义服务器",
     "No MCP servers installed": "未安装任何 MCP 服务器",
-    "Add MCP": "添加 MCP",
     "Open MCP Config": "打开 MCP 配置文件",
-    "Guidelines for interacting with GitHub and request permissions from the user when commands fail due to restrictions in the agent environment.": "与 GitHub 交互的执行规范；当命令因智能体环境受限失败时，向用户提请权限确认的指南。",
     // 官方 Firebase 与 Google Cloud 扩展插件深度汉化
     "Skills and MCP servers for building with Firebase.": "用于基于 Firebase 构建应用的专属技能与 MCP 服务器。",
     "Skills and MCP servers for building with Firebase": "用于基于 Firebase 构建应用的专属技能与 MCP 服务器",
@@ -336,7 +301,6 @@
     "latest web best practices": "最新的 Web 最佳实践",
 
     // 3. Google Antigravity SDK
-    "Google Antigravity SDK": "Google Antigravity SDK",
     "Using the Antigravity Python SDK to build AI agents.": "使用官方 Antigravity Python SDK 构建自定义 AI 智能体。",
     "Using the Antigravity Python SDK to build AI agents": "使用官方 Antigravity Python SDK 构建自定义 AI 智能体",
     "Using the Antigravity Python SDK to build AI 智能体": "使用官方 Antigravity Python SDK 构建自定义 AI 智能体",
@@ -365,7 +329,6 @@
     "happy path Dart and Flutter development workflows": "标准的 Dart 与 Flutter 开发工作流",
 
     // 8. Google Maps Platform
-    "Google Maps Platform": "Google Maps Platform",
     "Build and prototype location-aware applications with Google Maps Platform. Integrate interactive maps, search and inspect Places details, calculate optimal routes.": "基于 Google Maps Platform 构建并原型设计位置感知应用。支持集成交互式地图、搜索与查看地点详情、计算最优行车路线。",
     "Build and prototype location-aware applications with Google Maps Platform. Integrate interactive maps, search and inspect Places details, calculate optimal routes": "基于 Google Maps Platform 构建并原型设计位置感知应用。支持集成交互式地图、搜索与查看地点详情、计算最优行车路线",
     "Integrate interactive maps, search and inspect Places details, calculate optimal routes.": "集成交互式地图、搜索与查看地点详情、计算最优行车路线。",
@@ -384,11 +347,7 @@
     "Use this skill when writing code that calls the Gemini API for text generation, multi-turn chat, multimodal understanding, image generation, video generation, streaming responses, background research tasks, function calling, structured output, or migrating from the old generateContent API. This skill covers the Interactions API, the recommended way to use Gemini models and agents in Python and TypeScript.": "在编写调用 Gemini API 进行文本生成、多轮对话、多模态理解、图像/视频生成、流式响应、后台调研、函数调用、结构化输出或从旧版迁移时使用此技能。本技能覆盖 Interactions API，这是在 Python 和 TypeScript 中使用 Gemini 模型与智能体的官方推荐方式。",
     "Use this skill when building real-time, bidirectional streaming applications with the Gemini Live API. Covers WebSocket-based audio/video/text streaming, voice activity detection (VAD), native audio features, function calling, session management, ephemeral tokens for client-side auth, live translation, and all Live API configuration options. SDKs covered - google-genai (Python), @google/genai (JavaScript/TypeScript).": "在通过 Gemini Live API 构建低延迟双向实时流式应用时使用此技能。覆盖基于 WebSocket 的音视频/文本流、语音活动检测 (VAD)、原生音频特性、函数调用、会话管理、客户端临时令牌认证、实时翻译及所有 Live API 配置项。",
     "Use this skill for generative video editing, text-to-video, image-referenced video generation, first-frame-to-video, first-and-last-frame transitions, and video extensions using Gemini Omni 1.1 Flash (gemini-omni-1.1-flash) via the official google-genai SDK. Includes workflows for pre-processing/optimizing high-resolution or long source videos with ffmpeg, stripping audio for full sound regeneration, and handling turn-by-turn video editing and parallel execution.": "在使用 Gemini Omni 1.1 Flash (gemini-omni-1.1-flash) 通过官方 google-genai SDK 进行生成式视频编辑、文生视频、图像参考视频生成、首尾帧过渡及视频拓展时使用此技能。包含使用 ffmpeg 预处理优化高分辨率源视频、音频分离以及多轮分步编辑工作流。",
-    "How to render rich interactive HTML widgets inline in the chat or as standalone artifacts. Use this skill when you want to show the user diagrams, data visualizations, interactive controls, educational walkthroughs, or any rich visual content beyond plain text and markdown.": "如何在对话中以内联方式或作为独立工件渲染丰富的交互式 HTML 小部件。当需要向用户展示架构图表、数据可视化、交互式控件、教程回顾或超出纯文本与 Markdown 的丰富视觉内容时使用此技能。",
-    "Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers.": "Antigravity 自定义扩展系统的完整指南与技术参考。用于阐述自定义项的工作机制、加载优先级、自动发现机制，并指导技能、规则、插件、钩子及 MCP 服务器的创建。",
-    "Provides a comprehensive guide, quick reference, and sitemap for Google Antigravity (AGY), including the Antigravity CLI (agy), Antigravity 2.0, Antigravity IDE, Python SDK, slash commands, keybindings, and customizations (skills, rules, MCP, sidecars). Activate this skill when the user asks questions about how to use, configure, or customize Antigravity, AGY, the agy CLI, the Antigravity IDE, or Antigravity 2.0.": "提供 Google Antigravity (AGY) 的完整指南、速查参考与系统导航，涵盖 Antigravity CLI (agy)、Antigravity 2.0、Antigravity IDE、Python SDK、斜杠命令、快捷键及自定义扩展（技能、规则、MCP、Sidecar）。",
     // Account
-    "Account": "账号",
     "Manage your plan, credentials, and general preferences.": "管理您的计划、凭据和常规偏好。",
     "Enable Telemetry": "启用遥测",
     "When toggled on, Antigravity collects usage data to help Google enhance performance and features.": "开启后，Antigravity 会收集匿名使用数据，以帮助 Google 持续改进性能和功能。",
@@ -407,11 +366,8 @@
     "Browser Settings": "浏览器设置",
     "Configure the browser subagent. It requires Google Chrome to be installed. The browser subagent can be invoked by typing /browser in the conversation input box.": "配置浏览器子智能体。这需要安装 Google Chrome。可以在对话输入框中输入 /browser 来调用浏览器子智能体。",
     "Configure the browser subagent. It requires Google Chrome to be installed. The browser subagent can be invoked by typing": "配置浏览器子智能体。这需要安装 Google Chrome。可以通过输入",
-    "Configure the browser subagent. It requires": "配置浏览器子智能体。这需要",
-    "in the conversation input box.": "在对话输入框中调用该子智能体。",
     "Browser Javascript Execution Policy": "浏览器 JavaScript 执行策略",
     "Controls whether the agent can run custom JavaScript to automate complex browser actions.": "控制智能体是否可以运行自定义 JavaScript 以自动化复杂的浏览器操作。",
-    "Request Review": "需要人工审核",
     "Disabled": "已禁用",
     "Block all browser JavaScript execution.": "禁止执行所有浏览器 JavaScript。",
     "Prompt for approval before running browser scripts.": "在运行浏览器脚本前需人工批准。",
@@ -419,18 +375,15 @@
     "Actuation Permissions": "动作执行权限",
     "Browser Actuation Rules": "浏览器操作控制规则",
     "Configure allowed and denied URLs for browser actuation.": "配置允许或禁止浏览器执行动作的 URL 列表。",
-    "App Settings": "应用设置",
     "Prevent Sleep": "防止计算机休眠",
     "Prevent the computer from sleeping while the app is running.": "在应用运行时防止计算机进入休眠状态。",
     "Keep In Menu Bar": "常驻系统托盘",
     "The app will be accessible from the menu bar and will keep running in the background when all windows are closed.": "关闭所有窗口后，应用将常驻菜单栏并在后台保持运行。",
-    "Notifications": "通知",
     "Notification Settings": "通知设置",
     "To modify notification settings, open your operating system's system preferences.": "如需修改通知设置，请打开您操作系统的系统偏好设置。",
 
     // Agent Settings
     "Agent Settings": "智能体设置",
-    "Security Preset": "安全预设",
     "Choose a predefined security preset for the agent. This controls terminal auto-execution policy, and file access policy.": "为智能体选择预定义的安全预设。这将控制终端自动执行策略和文件访问策略。",
     "Choose a predefined security preset for the agent.": "为智能体选择预定义的安全预设。",
     "This controls terminal auto-execution policy, and file access policy.": "这将控制终端自动执行策略和文件访问策略。",
@@ -474,11 +427,8 @@
     "Always": "总是",
     "Auto": "自动",
     "Manual": "手动",
-    "Ask": "询问",
     "Binary not found": "未找到核心二进制组件",
-    "No updates available": "当前已是最新版本，暂无可用更新。",
     "No updates available.": "当前已是最新版本，暂无可用更新。",
-    "Up to date": "已是最新版本",
     "Permission denied": "权限不足 / 无访问权限",
     "Permission denied.": "权限不足 / 无访问权限。",
     "Permissions and Memberships": "权限与成员资格",
@@ -493,24 +443,16 @@
     "Review this code": "审核此代码",
     "Review my design": "审核我的设计",
     "Review this paper": "审核此论文/文档",
-    "Local Permissions": "项目专属权限",
     "Inherits from global settings. Local permissions have higher priority.": "继承自全局设置。项目专属权限具有更高的优先级。",
     "Inherits from global settings.": "继承自全局设置。",
-    "Local permissions have higher priority.": "项目专属权限具有更高的优先级。",
     "Danger Zone": "危险区域",
     "Delete Project": "删除项目",
-    "Permanently delete this project and all of its conversations.": "永久删除当前项目及其包含的所有历史对话。",
     
     // Additional Agent Settings & Context Menu
     "Custom": "自定义",
-    "Outside of folders file access policy": "文件夹外文件访问策略",
-    "Configures how the agent tries to access files outside of its working folders.": "配置智能体如何尝试访问其工作文件夹外部的文件。",
     "Terminal command Auto execution": "终端命令自动执行",
-    "Controls whether terminal commands require your approval before running.": "控制终端命令在运行前是否需要您批准。",
-    "Require Review": "需要审核",
     "Add Context": "添加上下文",
     "Media": "媒体",
-    "Mentions": "提及",
     "Actions": "操作",
     "Browser": "浏览器",
     "Worktree": "工作树",
@@ -520,21 +462,14 @@
     "Ask anything, @to mention, /for actions": "输入任何问题，输入 @ 提及，/ 触发操作",
     "Ask anything, @ to mention, / for commands": "输入任何问题，输入 @ 提及，/ 触发命令",
     "Ask anything, @to mention, /for commands": "输入任何问题，输入 @ 提及，/ 触发命令",
-    "Overview": "概览",
-    "Artifacts": "工件",
     "Conversations": "对话",
     "Agent settings and permissions for conversations outside of projects.": "项目外部对话的智能体设置和权限配置。",
     "Not in Project": "不在项目中",
     "Manage project folders, agent settings, and permissions.": "管理项目文件夹、智能体设置和专属权限。",
 
     // Security Presets
-    "Requires manual review for all terminal commands and file accesses outside of the working folders.": "运行终端命令以及访问工作区外的文件时，均需手动人工审核。",
     "Full Machine": "完整本机访问",
-    "All terminal commands require review. The agent can read or write to any file in the machine.": "所有终端命令均需审核，智能体可读写本机上的任意文件。",
     "Unrestricted": "无限制模式",
-    "Disables all safety barriers for maximal iteration velocity.": "禁用所有安全屏障以获得极致的迭代效率。",
-    "Manually customize individual settings.": "手动自定义各项具体设置。",
-    "Always Proceed": "自动继续",
 
     // Themes
     "One Light": "One 浅色",
@@ -566,7 +501,6 @@
     "Select Previous Conversation": "选择上一个对话",
     "Select Next Conversation": "选择下一个对话",
     "Open Settings": "打开设置",
-    "Conversation": "对话",
     "Conversation History": "历史对话",
     "Conversation history": "历史对话",
     "Toggle Model Selector": "切换模型选择器",
@@ -574,7 +508,6 @@
     "Find in Pane": "在窗格中查找",
     "Layout Controls": "布局控制",
     "Toggle Sidebar": "切换侧边栏",
-    "Toggle Auxiliary Pane": "切换辅助窗格",
     "Zoom In": "放大",
     "Zoom Out": "缩小",
     "Reset Zoom": "重置缩放",
@@ -590,7 +523,6 @@
     "Provide Feedback": "提供反馈",
     "Provide feedback": "提供反馈",
     "Feedback Type": "反馈类型",
-    "Bug Report": "Bug 报告",
     "Feature Request": "功能请求",
     "Auth and Billing": "账号与计费",
     "General Feedback": "常规反馈",
@@ -600,15 +532,10 @@
     "How this feature would help you and other users": "此功能如何帮助您和其他用户",
     "Describe the feature you would like to see...": "请描述您希望获得的新功能...",
     "Attach a screenshot (optional)": "添加屏幕截图（可选）",
-    "Attach Antigravity server logs": "附带 Antigravity 服务器日志",
     "Send feedback as": "发送反馈身份",
     "We recommend attaching logs. Attaching logs will help the Antigravity team act on and prioritize your feedback.": "我们建议附带日志。这将有助于 Antigravity 团队更快速、更有针对性地处理您的问题。",
 
     // Automatic Update Menus
-    "Checking for Updates...": "正在检查更新...",
-    "Downloading Update...": "正在下载更新...",
-    "Restart to Update": "重启以应用更新",
-    "Check for Updates": "检查更新",
     "No updates available": "当前已是最新版本",
     "Update available": "发现新版本",
     "Downloading...": "正在下载...",
@@ -623,10 +550,7 @@
 
     // 偏好设置区
     "Inherits from": "继承自",
-    "Rules": "规则",
-    "Skills": "技能",
     "Plugin": "插件",
-    "Plugins": "插件",
     "Customize": "自定义",
     "Setup": "设置",
 
@@ -645,7 +569,6 @@
     "Configure tab completion, suggestions, and navigation behavior.": "配置 Tab 补全、建议以及导航行为。",
 
     // 编辑器与市场
-    "Marketplace": "扩展市场",
     "Marketplace Item URL": "扩展市场项目 URL",
     "Marketplace Gallery URL": "扩展市场图库 URL",
     "Changes the base URL on each extension page. You must restart Antigravity to use the new marketplace after changing this value.": "更改每个扩展页面的基础 URL。更改此值后，必须重启 Antigravity 才能使用新的扩展市场。",
@@ -665,8 +588,6 @@
     "in the conversation input box.": "在对话输入框中调用浏览器子智能体。",
 
     // 提及菜单 (@ Mentions)
-    "Rules": "规则",
-    "Conversation": "对话",
     "PDF Document": "PDF 文档",
     "MCP Resource": "MCP 资源",
     "Browser Page": "浏览器页面",
@@ -676,7 +597,6 @@
     "Directory": "目录",
 
     // 对话区
-    "Conversation Width": "对话宽度",
     "Configure the maximum width of the conversation panel.": "配置对话面板的最大宽度。",
     "New Conversation in Project": "项目内新建对话",
     "Show": "显示",
@@ -710,7 +630,6 @@
     "Please list the steps to reproduce the issue": "请列出复现该问题的步骤",
 
     // 通知与其他
-    "Manage your notification preferences.": "管理您的通知偏好。",
     "Manage application settings.": "管理应用设置。",
     "Refresh quota and credits data": "刷新配额与额度数据",
 
@@ -739,15 +658,12 @@
     "space": "空间",
     "visit": "访问",
     "editor": "编辑器",
-    "marketplace": "扩展市场",
     "avatar": "头像",
     "name": "名称",
     "messages": "消息",
     "message": "消息",
 
     // ===== 第2轮验证新增 (2.2.1 配额/限额/aria-label) =====
-    "Weekly Limit": "每周限额",
-    "Five Hour Limit": "五小时限额",
     "Hourly Limit": "每小时限额",
     "Daily Limit": "每日限额",
     "Monthly Limit": "每月限额",
@@ -765,478 +681,10 @@
     "or join the": "或加入",
 
     // 智能体执行标签与步骤状态 (Agent Execution Labels)
-    "Ran command": "已运行命令",
-    "Ran commands": "已运行命令",
-    "Running command": "正在运行命令",
-    "Running commands": "正在运行命令",
-    "Run command": "运行命令",
-    "Run commands": "运行命令",
-    "Explored files, ran commands, edited files": "已探索文件、已执行命令、已编辑文件",
-    "Explored files, ran commands, edited artifact": "已探索文件、已执行命令、已编辑工件",
-    "Explored files, ran commands, edited artifacts": "已探索文件、已执行命令、已编辑工件",
-    "Running commands, editing files": "正在运行命令、编辑文件",
-    "Running commands, editing artifact": "正在运行命令、编辑工件",
-    "Running commands, editing artifacts": "正在运行命令、编辑工件",
-    "Checking command status": "正在检查命令状态",
-    "Checked command status": "已检查命令状态",
-    "Analyzing Task Log": "正在分析任务日志",
-    "Analyzed Task Log": "已分析任务日志",
-    "Analyzing content": "正在分析内容",
-    "Analyzed content": "已分析内容",
-    "Unknown file edit": "未知文件编辑",
-    "termination request": "终止请求",
-    "User cancelled agent execution.": "用户已取消智能体执行。",
-    "User cancelled agent execution": "用户已取消智能体执行",
-    "Agent execution failed.": "智能体执行失败。",
-    "Agent execution failed": "智能体执行失败",
-    "The agent has encountered an internal error.": "智能体遇到了内部错误。",
-    "Used MCP tool": "调用 MCP 工具",
-    "Used tool": "调用工具",
-    "Generated image": "已生成图像",
-    "Browser task": "浏览器任务",
-    "Opened browser": "已打开浏览器",
-    "Read URL": "读取 URL",
-    "Searched web": "网页搜索",
-    "Invoked subagent": "调用子智能体",
-    "Git commit": "Git 提交",
-    "Searched for files": "搜索文件",
-    "Searched files": "已搜索文件",
-    "Code search": "代码搜索",
-    "Internal search": "内部搜索",
 
     // ===== 2.26.0 界面文案补充（依据 Web UI bundle 全量比对 + 运行时 DOM 抓取）=====
     // 环境 / 选择器
-    "Select Environment": "选择环境",
-    "Local": "本地",
-    "Toggle Environment Selector": "切换环境选择器",
-    "Toggle Project Selector": "切换项目选择器",
-    "Select Billing Model": "选择计费模型",
-    "Select Default Branch": "选择默认分支",
-    "Select All": "全选",
-    "Select Agent": "选择智能体",
-    "Select Project": "选择项目",
-    "Select Resource(s)": "选择资源",
-    "Select Theme": "选择主题",
-    "Select Workspace": "选择工作区",
-    "Select Worktree": "选择工作树",
-    "Select Folder(s)": "选择文件夹",
-    "Select category to search...": "选择要搜索的分类...",
-    "Select a model in the model selector": "在模型选择器中选择模型",
-    "Select a model to send message": "选择要发送消息的模型",
-    "Select workspace to send message": "选择要发送消息的工作区",
-    "Select your license": "选择你的许可证",
-    "Select an option": "选择一个选项",
-    "Choose Region": "选择区域",
-    "Choose a License": "选择许可证",
-    "Open Agent on Reload": "窗口重载时打开智能体面板",
-    "Open the agent panel on window reload": "窗口重载时打开智能体面板",
-    "Open Browser Setup": "打开浏览器设置",
-    "Open Command Palette": "打开命令面板",
-    "Open Commit Graph": "打开提交图",
-    "Open Conversation": "打开对话",
-    "Open Conversation History": "打开对话历史",
-    "Open File": "打开文件",
-    "Open Keyboard Shortcuts": "打开键盘快捷键",
-    "Open Preferences": "打开首选项",
-    "Open Preview": "打开预览",
-    "Open Project Picker": "打开项目选择器",
-    "Open Search": "打开搜索",
-    "Open Tabs": "打开标签页列表",
-    "Open Terminal": "打开终端",
-    "Open Workspace Selector": "打开工作区选择器",
-    "Open in Browser": "在浏览器中打开",
-    "Open in Built-in Browser": "在内置浏览器中打开",
-    "Open in External Browser": "在外部浏览器中打开",
-    "Open in New Tab": "在新标签页中打开",
-    "Open in New Window": "在新窗口中打开",
-    "Open in Preview": "在预览中打开",
-    "Open in Preview Tab": "在预览标签页中打开",
-    "Open in Side Pane": "在侧边窗格中打开",
-    "Open in Tab": "在标签页中打开",
-    "Open in Notebook View": "在笔记本视图中打开",
-    "Open in external browser": "在外部浏览器中打开",
-    "Open in Critique": "在 Critique 中打开",
-    "Open link": "打开链接",
-    "Open plugin page": "打开插件页面",
-    "Open project settings": "打开项目设置",
-    "Open settings menu": "打开设置菜单",
-    "Open skill page": "打开技能页面",
-    "Open the change": "打开该更改",
-    "Open the page in system browser": "在系统浏览器中打开该页面",
-    "Open search in external browser": "在外部浏览器中搜索",
-    "Open System Browser": "打开系统浏览器",
-    "Open System Preferences": "打开系统偏好设置",
-    "Open Launchpad": "打开 Launchpad",
-    "Open Hub": "打开 Hub",
-    "View Debug": "查看调试",
-    "View Diff": "查看差异",
-    "View File": "查看文件",
-    "View Logs": "查看日志",
-    "View Page": "查看页面",
-    "View comments": "查看评论",
-    "View network request": "查看网络请求",
-    "View network requests": "查看网络请求",
-    "View or edit comment": "查看或编辑评论",
-    "View archived in the sidebar": "在侧边栏中查看已归档",
-    "View full search results": "查看完整搜索结果",
-    "Toggle Editor": "切换编辑器",
-    "Toggle File Viewer": "切换文件查看器",
-    "Toggle Overview Panel": "切换概览面板",
-    "Toggle Status Bar": "切换状态栏",
-    "Toggle Thumbnails": "切换缩略图",
-    "Toggle Sidebar, conversations need attention": "切换侧边栏（有对话需要关注）",
-    "Show All": "显示全部",
-    "Show details": "显示详情",
-    "Show or Hide Plugins": "显示或隐藏插件",
-    "Show suggestions when typing in the editor": "在编辑器中输入时显示建议",
-    "Show temporary and forked workspaces": "显示临时及派生工作区",
-    "Show token": "显示令牌",
-    "Hide token": "隐藏令牌",
-    "Hide Thumbnail Sidebar": "隐藏缩略图侧边栏",
-    "Show Thumbnail Sidebar": "显示缩略图侧边栏",
-    "Show all resources": "显示全部资源",
-    "Show fewer resources": "显示更少资源",
-    "Show more results on Agent Market": "在智能体市场显示更多结果",
-    "Show settings anyway": "仍然显示设置",
-    "Close Sidebar": "关闭侧边栏",
-    "Close panel": "关闭面板",
-    "Close skills panel": "关闭技能面板",
-    "Close Logs Modal": "关闭日志弹窗",
-    "Close Other Tabs": "关闭其他标签页",
-    "Close Settings": "关闭设置",
-    "Close Tab": "关闭标签页",
-    "Close Tabs to the Right": "关闭右侧标签页",
-    "Close Terminal Tab": "关闭终端标签页",
-    "Pin Tab": "固定标签页",
-    "Unpin Tab": "取消固定标签页",
-    "Tab to Jump": "Tab 键跳转",
-    "Tab to Import": "Tab 键导入",
-    "Next Page": "下一页",
-    "Previous Page": "上一页",
-    "Next match": "下一个匹配",
-    "Previous match": "上一个匹配",
-    "Next question": "下一个问题",
-    "Previous question": "上一个问题",
-    "Next side question": "下一个侧边问题",
-    "Previous side question": "上一个侧边问题",
-    "Next Aux Pane Tab": "下一个辅助窗格标签",
-    "Previous Aux Pane Tab": "上一个辅助窗格标签",
-    "Next toast": "下一个通知",
-    "Previous toast": "上一个通知",
-    "Collapse Diffs": "折叠差异",
-    "Expand Diffs": "展开差异",
-    "Collapse queued messages": "折叠排队消息",
-    "Expand queued messages": "展开排队消息",
-    "Collapse subagents": "折叠子智能体",
-    "Expand subagents": "展开子智能体",
-    "Collapse idle": "折叠空闲项",
-    "Collapse string": "折叠字符串",
-    "Expand long string": "展开长字符串",
-    "Collapse toast": "折叠通知",
-    "Add All": "全部添加",
-    "Add Custom Model": "添加自定义模型",
-    "Add Model": "添加模型",
-    "Add Workspace": "添加工作区",
-    "Add Terminal": "添加终端",
-    "Add Folder": "添加文件夹",
-    "Add Resource": "添加资源",
-    "Add Handler": "添加处理器",
-    "Add Hook Card": "添加钩子卡片",
-    "Add to Chat": "添加到对话",
-    "Add to allowlist": "添加到允许列表",
-    "Create New": "新建",
-    "Create a Project": "创建项目",
-    "Create project from scratch": "从零开始创建项目",
-    "Create a Plugin with the Agent": "借助智能体创建插件",
-    "Create with Prompt": "使用提示词创建",
-    "Remove All": "全部移除",
-    "Remove audio": "移除音频",
-    "Remove policy": "移除策略",
-    "Remove resource": "移除资源",
-    "Delete Task": "删除任务",
-    "Delete Terminal": "删除终端",
-    "Delete agent": "删除智能体",
-    "Delete plugin": "删除插件",
-    "Delete workspace": "删除工作区",
-    "Delete Handler": "删除处理器",
-    "Delete Hook": "删除钩子",
-    "Delete comment": "删除评论",
-    "Delete Data Directory": "删除数据目录",
-    "Delete Permanently": "永久删除",
-    "Delete organization policy": "删除组织策略",
-    "Delete repository policy": "删除仓库策略",
-    "Rename Conversation": "重命名对话",
-    "Edit Conversation Title": "编辑对话标题",
-    "Restore Conversation": "恢复对话",
-    "Archive This Conversation": "归档此对话",
-    "Conversation Archived": "对话已归档",
-    "Conversation unavailable": "对话不可用",
-    "Conversation turns": "对话轮次",
-    "Conversation navigator off": "对话导航器已关闭",
-    "Conversation copied as Markdown to clipboard": "对话已以 Markdown 复制到剪贴板",
-    "Move Down": "下移",
-    "Move Up": "上移",
-    "Move to New Group": "移到新分组",
-    "Group Actions": "分组操作",
-    "Sort By": "排序方式",
-    "Sort By Input Model": "按输入模型排序",
-    "Sort Projects": "排序项目",
-    "Sort Workspaces": "排序工作区",
-    "Sort and filter conversations": "排序并筛选对话",
-    "Review pending conversations": "审查待处理的对话",
-    "Copy Message": "复制消息",
-    "Copy as Markdown": "复制为 Markdown",
-    "Copy output": "复制输出",
-    "Copy response": "复制回复",
-    "Copy value": "复制值",
-    "Copy email address": "复制邮箱地址",
-    "Copy sign-in link": "复制登录链接",
-    "Link copied to clipboard.": "链接已复制到剪贴板。",
-    "Paste code": "粘贴代码",
-    "Paste code here": "在此粘贴代码",
-    "Paste key": "粘贴密钥",
-    "Paste auth code": "粘贴认证码",
-    "Replace with": "替换为",
-    "Search conversations...": "搜索对话...",
-    "Search files...": "搜索文件...",
-    "Search across files...": "跨文件搜索...",
-    "Search projects...": "搜索项目...",
-    "Search workspaces...": "搜索工作区...",
-    "Search for commands...": "搜索命令...",
-    "Search for conversations...": "搜索对话...",
-    "Search for files in the project...": "在项目中搜索文件...",
-    "Search for content to open": "搜索要打开的内容",
-    "Search complete": "搜索完成",
-    "Search failed": "搜索失败",
-    "Search results": "搜索结果",
-    "Find in Conversation": "在对话中查找",
-    "Clear Search": "清除搜索",
-    "Clear search": "清除搜索",
-    "Clear filter": "清除筛选",
-    "Clear all": "全部清除",
-    "Filter resources...": "筛选资源...",
-    "Loading apps...": "正在加载应用...",
-    "Loading available plugins...": "正在加载可用插件...",
-    "Loading custom agents...": "正在加载自定义智能体...",
-    "Loading customizations...": "正在加载自定义项...",
-    "Loading events...": "正在加载事件...",
-    "Loading hooks...": "正在加载钩子...",
-    "Loading installed plugins...": "正在加载已安装插件...",
-    "Loading instances...": "正在加载实例...",
-    "Loading licenses...": "正在加载许可证...",
-    "Loading models...": "正在加载模型...",
-    "Loading page": "正在加载页面",
-    "Loading resources...": "正在加载资源...",
-    "Loading skills...": "正在加载技能...",
-    "Loading subagent...": "正在加载子智能体...",
-    "Loading token usage...": "正在加载令牌用量...",
-    "Loading trajectory...": "正在加载轨迹...",
-    "Loading workspace customizations...": "正在加载工作区自定义项...",
-    "Loading worktrees...": "正在加载工作树...",
-    "Loading Notebook View...": "正在加载笔记本视图...",
-    "Agent Auto-Fix Lints": "智能体自动修复 Lint",
-    "Agent Edits": "智能体编辑",
-    "Agent Team": "智能体团队",
-    "Agent options": "智能体选项",
-    "Agent Hooks Configuration": "智能体钩子配置",
-    "Agent Security Settings": "智能体安全设置",
-    "Agent security mode": "智能体安全模式",
-    "Agent finished": "智能体已完成",
-    "Agent stopped": "智能体已停止",
-    "Agent encountered an internal error.": "智能体遇到内部错误。",
-    "Agent terminated due to error": "智能体因错误而终止",
-    "Agent data is not available": "智能体数据不可用",
-    "Accept Step": "接受步骤",
-    "Reject Step": "拒绝步骤",
-    "Cancel Step": "取消步骤",
-    "Cancel step": "取消步骤",
-    "Cancel All Tasks": "取消所有任务",
-    "Cancel Generation": "取消生成",
-    "Cancel recording": "取消录音",
-    "Cancel Sending Message": "取消发送消息",
-    "Stop All Subagents": "停止所有子智能体",
-    "Stop Subagent": "停止子智能体",
-    "Stop subagent": "停止子智能体",
-    "Stop Task": "停止任务",
-    "Stop Voice Recording": "停止语音录制",
-    "Stop recording": "停止录音",
-    "Task Log": "任务日志",
-    "Task Logs": "任务日志",
-    "Task not found": "未找到任务",
-    "Continue Response": "继续回复",
-    "Explain and Fix": "解释并修复",
-    "Debug and fix": "调试并修复",
-    "Help me understand the current context.": "帮我理解当前上下文。",
-    "Run Now": "立即运行",
-    "Send Now": "立即发送",
-    "Stop Recording and Send": "停止录音并发送",
-    "Mute mic": "静音麦克风",
-    "Unmute mic": "取消静音麦克风",
-    "Project Settings": "项目设置",
-    "Project Folders": "项目文件夹",
-    "Project Agent": "项目智能体",
-    "Project not found": "未找到项目",
-    "Project already exists": "项目已存在",
-    "Project management is not available": "项目管理不可用",
-    "Workspace Settings": "工作区设置",
-    "Workspace Creation": "创建工作区",
-    "Workspace File Access": "工作区文件访问",
-    "Workspace Web Access": "工作区网络访问",
-    "Workspace Command Access": "工作区命令访问",
-    "Workspace File Explorer": "工作区文件浏览器",
-    "Workspace name cannot be empty": "工作区名称不能为空",
-    "Workspace setup warning": "工作区设置警告",
-    "Workspace mismatch actions": "工作区不匹配操作",
-    "Workspace folder suggestions": "工作区文件夹建议",
-    "Fork in Current Workspace": "在当前工作区中派生",
-    "Fork in New Workspace": "在新工作区中派生",
-    "Fork in Shared Workspace": "在共享工作区中派生",
-    "Fork conversation in this folder": "在此文件夹中派生对话",
-    "Fork warning": "派生警告",
-    "Archive Workspace": "归档工作区",
-    "Archive project": "归档项目",
-    "Allow List Terminal Commands": "终端命令允许列表",
-    "Deny List Terminal Commands": "终端命令拒绝列表",
-    "Advanced Command Access": "高级命令访问",
-    "Advanced File Access": "高级文件访问",
-    "Advanced Web Access": "高级网络访问",
-    "Agent Non-Workspace File Access": "智能体非工作区文件访问",
-    "Run terminal commands with sandbox restrictions.": "在沙盒限制下运行终端命令。",
-    "Terminal commands the agent can execute.": "智能体可执行的终端命令。",
-    "Review permissions": "审查权限",
-    "Confirm Browser Interaction": "确认浏览器交互",
-    "Manage Permissions": "管理权限",
-    "Manage Hooks": "管理钩子",
-    "Manage Skills": "管理技能",
-    "Configure Branches": "配置分支",
-    "Configure Worktree Branches": "配置工作树分支",
-    "Configure GitHub access policies.": "配置 GitHub 访问策略。",
-    "Review Policy": "审查策略",
-    "Enable Notifications": "启用通知",
-    "Enable Chat": "启用对话",
-    "Enable Overages": "启用超额用量",
-    "Enable Shell Integration": "启用 Shell 集成",
-    "Enable Text Selection": "启用文本选择",
-    "Disable Text Selection": "禁用文本选择",
-    "Font Size": "字号",
-    "Zoom Level": "缩放级别",
-    "Tab Speed": "标签建议速度",
-    "Debug Mode": "调试模式",
-    "General Compactor": "常规压缩器",
-    "General Punctuation": "常规标点",
-    "General work": "常规工作",
-    "Settings Unavailable": "设置不可用",
-    "Reset Onboarding": "重置引导流程",
-    "Reset to preset": "重置为预设",
-    "Switch to Dark Mode": "切换到深色模式",
-    "Switch to Light Mode": "切换到浅色模式",
-    "Switch Roles": "切换角色",
-    "Set the speed of tab suggestions": "设置标签建议速度",
-    "Set Project Name": "设置项目名称",
-    "Editor background color.": "编辑器背景色。",
-    "Editor default foreground color.": "编辑器默认前景色。",
-    "Input box background.": "输入框背景色。",
-    "Input box border.": "输入框边框色。",
-    "Input box foreground.": "输入框前景色。",
-    "Input box foreground color for placeholder text.": "输入框占位文本前景色。",
-    "Output view background color.": "输出视图背景色。",
-    "Output view sticky scroll background color.": "输出视图粘性滚动背景色。",
-    "Font size used for a label.": "标签使用的字号。",
-    "Layout Hierarchy": "布局层级",
-    "Layout Partition": "布局分区",
-    "Layout Partitioning": "布局分区",
-    "Debug view layout": "调试视图布局",
-    "Apply layout results": "应用布局结果",
-    "Find roots": "查找根目录",
-    "Branch Changes": "分支更改",
-    "Stage change": "暂存更改",
-    "Stage and commit all changes": "暂存并提交所有更改",
-    "Discard unstaged changes": "丢弃未暂存的更改",
-    "Revert file changes": "还原文件更改",
-    "Commit message cannot be empty": "提交信息不能为空",
-    "Commit staged changes": "提交已暂存的更改",
-    "Commit succeeded": "提交成功",
-    "Push succeeded": "推送成功",
-    "Pull requests": "拉取请求",
-    "Pull request creation": "创建拉取请求",
-    "Open a pull request": "打开拉取请求",
-    "Open a merge request": "打开合并请求",
-    "Merge Conflict": "合并冲突",
-    "Undo to Here": "撤销到此处",
-    "Run in a new worktree": "在新的工作树中运行",
-    "Run in a new git worktree": "在新的 Git 工作树中运行",
-    "Run in your current workspace": "在当前工作区中运行",
-    "Download File": "下载文件",
-    "Download image": "下载图片",
-    "Download video": "下载视频",
-    "Download Diagnostics": "下载诊断信息",
-    "Upload Files": "上传文件",
-    "Upload to Agent": "上传给智能体",
-    "Upload to Google Drive": "上传到 Google 云端硬盘",
-    "Upload Debug Bundle": "上传调试包",
-    "Upload debug bundle": "上传调试包",
-    "Show in File Explorer": "在文件资源管理器中显示",
-    "Show in File Manager": "在文件管理器中显示",
-    "Read Files": "读取文件",
-    "Read files": "读取文件",
-    "Read URLs": "读取网址",
-    "Read page": "读取页面",
-    "Read Browser Page in Browser": "在浏览器中读取页面",
-    "Export Artifact": "导出构件",
-    "Export artifact": "导出构件",
-    "Install Update": "安装更新",
-    "Update Anyway": "仍然更新",
-    "Reload app": "重新加载应用",
-    "Reload this window.": "重新加载此窗口。",
-    "Restart Main Language Server": "重启主语言服务器",
-    "Confirm Window Reload": "确认重载窗口",
-    "Confirm Undo": "确认撤销",
-    "Confirm Selection": "确认选择",
-    "Back to": "返回到",
-    "Back to home": "返回首页",
-    "Generate Share Link": "生成分享链接",
-    "Generate personalized rules": "生成个性化规则",
-    "Mention Page": "提及页面",
-    "Command Center": "命令中心",
-    "Command Setup Script": "命令设置脚本",
-    "Agent Market Search Results": "智能体市场搜索结果",
-    "Connect your account to browse": "连接账号以浏览",
-    "Continue with Google": "使用 Google 继续",
-    "Continue with Google Cloud": "使用 Google Cloud 继续",
-    "Continue with different account": "使用其他账号继续",
-    "Sign in again": "重新登录",
-    "Sign in with a different account": "使用其他账号登录",
-    "Log back in": "重新登录",
-    "Log in to use the agent": "登录以使用智能体",
-    "Refresh Skills": "刷新技能",
-    "Refresh skills": "刷新技能",
-    "Refresh all credentials": "刷新所有凭据",
-    "Refresh custom agents": "刷新自定义智能体",
-    "Refresh customizations": "刷新自定义项",
-    "Refresh skills paths": "刷新技能路径",
-    "Write a comment...": "写评论...",
-    "Write and edit docs": "编写和编辑文档",
-    "Save Comment": "保存评论",
-    "Edit Comment": "编辑评论",
-    "Edit comment": "编辑评论",
-    "Submit comment": "提交评论",
-    "Submit Appeal": "提交申诉",
-    "Pick at most 2 reasons": "最多选择 2 个原因",
-    "Input required": "需要输入",
-    "Model quota reached": "已达模型配额",
-    "Model selector loading": "正在加载模型选择器",
-    "Model Label": "模型标签",
-    "Add not supported on this list": "此列表不支持添加",
-    "Remove not supported on this list": "此列表不支持移除",
-    "Set not supported on this list": "此列表不支持设置",
-    "write access to this path": "对此路径的写入权限",
-    "read access to this path": "对此路径的读取权限",
-    "terminal auto execution policy value": "终端自动执行策略值",
-    "lint error": "Lint 错误",
     // ===== 2.26.0 补充：作者漏翻 + React 片段化整句 =====
-    "Models within this group": "本组内的模型",
-    "Windows Subsystem for Linux": "适用于 Linux 的 Windows 子系统",
-    "Run the app against a Linux environment. Connecting relaunches the app into the selected WSL distro.": "在 Linux 环境中运行应用。连接后会将应用重新启动到所选的 WSL 发行版。",
     // ===== 2.28.0 新增：内置浏览器、通行密钥、安全沙箱与标签页 =====
     "Choose a Passkey": "选择通行密钥 (Passkey)",
     "Choose a passkey": "选择通行密钥",
@@ -1260,22 +708,14 @@
     "Script execution failed": "脚本执行失败",
     "Script aborted by host": "脚本已被宿主中止",
     "Webview Browser": "内置浏览器",
-    "Open in Browser": "在浏览器中打开",
     "Open in Default Browser": "在默认浏览器中打开",
-    "Open in New Window": "在新窗口中打开",
     "Open Link in New Tab": "在新标签页中打开链接",
     "Open link in new tab": "在新标签页中打开链接",
     "New Tab": "新标签页",
-    "Close Tab": "关闭标签页",
-    "Close Other Tabs": "关闭其他标签页",
-    "Close Tabs to the Right": "关闭右侧标签页",
     "Reload Tab": "重新加载标签页",
     "Duplicate Tab": "复制标签页",
-    "Pin Tab": "固定标签页",
-    "Unpin Tab": "取消固定标签页",
     "Mute Tab": "静音标签页",
     "Unmute Tab": "取消静音标签页",
-    "Back": "后退",
     "Forward": "前进",
     "Copy URL": "复制链接",
     "Copy link address": "复制链接地址",
@@ -1288,7 +728,6 @@
     // aria-label 无障碍标签 (这些会影响屏幕阅读器与提示)
     "Sidebar": "侧边栏",
     "Display Options": "显示选项",
-    "Message input": "消息输入框",
     "Record voice memo": "录制语音备忘",
     "Typeahead menu": "预输入菜单",
     "voice memo": "语音备忘",
@@ -1302,7 +741,6 @@
     "current model": "当前模型",
 
     // ===== 第4轮验证补充 (显示选项下拉菜单) =====
-    "Group By": "分组方式",
     "Last Updated": "最近更新",
     "Alphabetical (A-Z)": "字母顺序 (A-Z)",
     "Date Added": "添加日期",
@@ -1313,17 +751,6 @@
     "Environment": "环境",
     "None": "无",
     "Fast": "快速",
-    "Sort Conversations": "对话排序",
-    "Last Prompt": "最新提示词",
-    "Last prompt": "最新提示词",
-    "Archived Only": "仅已归档",
-    "Active Only": "仅活跃",
-    "Pinned Only": "仅置顶",
-    "Unarchived Only": "仅未归档",
-    "Last 7 days": "最近 7 天",
-    "Last 24 hours": "最近 24 小时",
-    "Last 30 days": "最近 30 天",
-    "Display": "显示",
 
     // 第5轮: 单数形式补全 (分组选项)
     "Project": "项目",
@@ -1359,7 +786,6 @@
     "including": "包括",
     "Allow/deny agent read access to specific files or directories.": "允许/拒绝智能体读取特定文件或目录。",
     "Allow/deny agent write access to specific files or directories.": "允许/拒绝智能体写入特定文件或目录。",
-    "Allow/deny": "允许/拒绝",
     "read access": "读取权限",
     "write access": "写入权限",
     "specific files or directories": "特定文件或目录",
@@ -1475,7 +901,6 @@
     "pin": "置顶",
     "Unpin": "取消置顶",
     "unpin": "取消置顶",
-    "Archive": "归档",
     "archive": "归档",
     "Unarchive": "取消归档",
     "unarchive": "取消归档",
@@ -1490,7 +915,6 @@
     "Copy terminal command": "复制终端命令",
     "Conversation name": "对话名称",
     "Conversation Name": "对话名称",
-    "Conversation ID": "对话 ID",
     "conversation id": "对话 ID",
     "Workspace Name": "工作区名称",
     "workspace name": "工作区名称",
@@ -1500,13 +924,9 @@
     "project name": "项目名称",
     "Copy": "复制",
     "copy": "复制",
-    "Copied": "已复制",
     "copied": "已复制",
-    "Copied!": "已复制！",
     "Copy Content": "复制内容",
     "Copy content": "复制内容",
-    "Copy Link": "复制链接",
-    "Copy link": "复制链接",
     "Copy Path": "复制路径",
     "Copy path": "复制路径",
     "Copy Image": "复制图片",
@@ -1542,9 +962,7 @@
     "unread": "未读",
     "Active": "活跃",
     "active": "活跃",
-    "Idle": "空闲",
     "idle": "空闲",
-    "Canceling": "正在取消",
     "canceling": "正在取消",
 
     // ===== Antigravity 2.13.0+ 深度汉化补充 =====
@@ -1554,7 +972,6 @@
     "Side question": "侧边提问",
     "Side question answered.": "侧边提问已回答。",
     "Side question answered": "侧边提问已回答",
-    "View side question": "查看侧边提问",
     "Minimize side question": "最小化侧边提问",
     "Delete side question": "删除侧边提问",
     "Cancel questionnaire": "取消问答",
@@ -1633,7 +1050,6 @@
     "Equalize Split Panes": "均分分屏窗格",
     "Restore split view": "恢复分屏视图",
     "Close split view and go to forked conversation": "关闭分屏视图并转到派生的对话",
-    "View Split Diff": "查看分屏差异",
     "Resize terminal panes": "调整终端窗格大小",
 
     // 派生 (Fork) 交互与子菜单
@@ -1698,8 +1114,6 @@
     "Forked conversation": "派生的对话",
     "Scratch Files": "暂存文件",
     "No scratch files": "暂无暂存文件",
-    "Show Whitespace Changes": "显示空白字符变动",
-    "Hide Whitespace Changes": "隐藏空白字符变动",
     "Search Conversations": "搜索对话",
     "Search Projects": "搜索项目",
     "Search Workspaces": "搜索工作区",
@@ -1747,7 +1161,6 @@
     "Waiting for dependents": "等待依赖任务",
     "Waiting for message": "等待消息",
     "Canceling": "正在取消",
-    "Errored": "发生错误",
     "Idle": "空闲",
     "Unspecified": "未指定",
     "Research Agent": "调研智能体",
@@ -1789,14 +1202,10 @@
     "Tool action": "工具操作",
     "Built-in tools": "内置工具",
     "External tools": "外部工具",
-    "Running command": "运行命令",
     "Analyzing directory": "分析目录",
     "Analyzed directory": "分析目录",
     "analyzed directory": "分析目录",
-    "Analyzed": "分析",
-    "analyzed": "分析",
     "Searching the web": "搜索网页",
-    "Editing file": "编辑文件",
     "Viewing file": "查看文件",
     "Semantic searching": "语义搜索",
 
@@ -1837,7 +1246,6 @@
 
     // 自定义技能与规则 (Customizations & Skills)
     "Customizations": "自定义配置",
-    "Skills": "技能",
     "Skill": "技能",
     "Rules": "规则",
     "Rule": "规则",
@@ -1854,12 +1262,8 @@
     "Setting up…": "正在启动/设置中...",
     "Setting up...": "正在启动/设置中...",
     "Recent Workspaces": "最近工作区",
-    "Clear Cache": "清除缓存",
-    "Reset Settings": "重置设置",
     "Log Out": "退出登录",
     "Sign In": "登录",
-    "Sign in with Google": "使用 Google 账号登录",
-    "Signed in as": "当前登录为",
     "Check for Updates": "检查更新",
     "Checking for Updates...": "正在检查更新...",
     "Downloading Update...": "正在下载更新...",
@@ -1868,16 +1272,11 @@
     "New version available": "有新版本可用",
     "Automatic 检查更新": "自动检查更新",
     "Automatic check for updates": "自动检查更新",
-    "Automatic Check for Updates": "自动检查更新",
     "Automatic Updates": "自动更新",
     "Automatic updates": "自动更新",
-    "Automatically prompt you to restart the app when a new update is available. When disabled, you can check for updates manually from the app menu.": "当有新版本可用时，自动提示您重启应用以完成更新。禁用后，您仍可通过应用菜单手动检查更新。",
     "Automatically prompt you to restart the app when a new update is available. When disabled, you can check for updates manually from the app menu": "当有新版本可用时，自动提示您重启应用以完成更新。禁用后，您仍可通过应用菜单手动检查更新",
-    "Automatically prompt you to restart the app when a new update is available.": "当有新版本可用时，自动提示您重启应用以完成更新。",
     "Automatically prompt you to restart the app when a new update is available": "当有新版本可用时，自动提示您重启应用以完成更新",
-    "When disabled, you can check for updates manually from the app menu.": "禁用后，您仍可通过应用菜单手动检查更新。",
     "When disabled, you can check for updates manually from the app menu": "禁用后，您仍可通过应用菜单手动检查更新",
-    "Copy code": "复制代码",
     "Copied!": "已复制！",
     "Copied": "已复制",
     "Collapse": "折叠",
@@ -1888,38 +1287,12 @@
     "Overview": "概览",
 
     // ===== 对话流步骤标签与执行状态 (用户定制方案 3) =====
-    "Run": "运行",
-    "run": "运行",
-    "Ran": "运行",
-    "ran": "运行",
-    "Running": "运行中",
-    "running": "运行中",
     "Thought": "思考过程",
     "thought": "思考过程",
     "Thinking...": "思考中...",
     "thinking...": "思考中...",
-    "Thinking": "思考中",
     "thinking": "思考中",
-    "Explored": "检索",
-    "explored": "检索",
-    "Exploring": "检索中",
-    "exploring": "检索中",
-    "Edited": "编辑",
-    "edited": "编辑",
-    "Editing": "编辑中",
-    "editing": "编辑中",
-    "Viewed": "查看",
-    "viewed": "查看",
-    "Viewing": "查看中",
-    "viewing": "查看中",
-    "Searched": "搜索",
-    "searched": "搜索",
-    "Searching": "搜索中",
-    "searching": "搜索中",
-    "Working...": "处理中...",
     "working...": "处理中...",
-    "Working": "处理中",
-    "working": "处理中",
     "Load older messages": "加载更早消息",
     "Artifact not found": "未找到产物文件",
     "could not be opened": "无法打开",
@@ -2089,8 +1462,6 @@
     "all conversations": "全部对话",
     "Other Conversations": "其他对话",
     "other conversations": "其他对话",
-    "Undo to this point": "撤销到此处",
-    "Copy code": "复制代码",
     "copy code": "复制代码",
     "At mention code block": "提及代码块",
     "Add inline comment": "添加行内注释",
@@ -2129,9 +1500,7 @@
     "scan the QR code": "扫描二维码",
     "open the link below.": "打开下方链接。",
     "open the link below": "打开下方链接",
-    "Remote Control": "远程控制",
     "Remote control": "远程控制",
-    "remote control": "远程控制",
     "Scan the code to open this device in remote control, or copy link.": "扫描二维码以在远程控制中打开此设备，或复制链接。",
     "Scan the code to open this device in Remote Control, or copy link.": "扫描二维码以在远程控制中打开此设备，或复制链接。",
     "Scan the code to open this device in remote control, or copy link": "扫描二维码以在远程控制中打开此设备，或复制链接",
@@ -2166,7 +1535,6 @@
     "or copy link": "或复制链接",
     "Copy link": "复制链接",
     "copy link": "复制链接",
-    "Copy Link": "复制链接",
     "Link copied": "链接已复制",
     "Link copied!": "链接已复制！",
     "Scan the code": "扫描二维码",
@@ -2200,7 +1568,6 @@
     "request-review": "请求人工审查",
     "Request review (Ask before every command)": "请求人工审查 (每次运行命令前询问)",
     "Proceed in sandbox": "在沙盒中直接执行",
-    "Proceed in Sandbox": "在沙盒中直接执行",
     "proceed-in-sandbox": "在沙盒中直接执行",
     "Proceed in sandbox (Run in sandbox without asking)": "在沙盒中直接执行 (沙盒内无需询问)",
     "Strict": "严格模式",
@@ -2724,7 +2091,6 @@
     "View raw markdown": "查看原生 Markdown",
     "Copy raw markdown": "复制原生 Markdown",
     "Clear Conversation": "清除对话",
-    "Export Conversation": "导出对话",
     "Share Conversation": "分享对话",
 
     // === 2.18.1 补全：智能体运行态胶囊与状态提示 ===
@@ -2854,7 +2220,6 @@
     "Project options": "项目选项",
     "Agent response": "智能体回复",
     "Undo to this point": "撤销至此处",
-    "Explored files, ran commands": "已探索文件，已执行命令",
     "Exploring file, running commands, editing artifact": "正在探索文件、运行命令、编辑工件",
     "Exploring file, running commands, editing artifacts": "正在探索文件、运行命令、编辑工件",
     "Drag to select a region to comment": "拖动以选取区域进行评论",
@@ -4833,7 +4198,6 @@
     "wsl": "WSL", "distro": "发行版", "distros": "发行版"
   };
 
-  const combinedDict = Object.assign({}, coreWords, dictionary);
   // 性能优化 1：预先构建全小写字典 Map，将未命中小写查找由 O(N) 降低为 O(1)
   const lowerDictionary = new Map();
   for (const k in dictionary) {
@@ -4845,6 +4209,20 @@
 
   const stringCache = new Map();
   const MAX_STRING_CACHE = 5000;
+
+  function cacheSet(key, val) {
+    if (stringCache.has(key)) {
+      stringCache.delete(key);
+    } else if (stringCache.size >= MAX_STRING_CACHE) {
+      const oldest = stringCache.keys().next().value;
+      if (oldest !== undefined) stringCache.delete(oldest);
+    }
+    stringCache.set(key, val);
+  }
+
+  function replaceTrimmed(text, trimmed, fixed) {
+    return text.replace(trimmed, () => fixed);
+  }
 
   const escapeRegExp = (str) => {
     const specials = ['[', ']', '(', ')', '{', '}', '*', '+', '?', '.', '^', '$', '|', '\\'];
@@ -4868,9 +4246,30 @@
       return text;
     }
 
-    // 0. 极速缓存查询（O(1) 命中瞬间返回）
+    // 0. 极速缓存查询（O(1) 命中瞬间返回，LRU 更新顺序）
     if (stringCache.has(trimmed)) {
-      return text.replace(trimmed, stringCache.get(trimmed));
+      const hit = stringCache.get(trimmed);
+      stringCache.delete(trimmed);
+      stringCache.set(trimmed, hit);
+      return replaceTrimmed(text, trimmed, hit);
+    }
+
+    // 0b. O(1) 精确与大小写不敏感词典查询前置（避免对常见 UI 词先跑 ~70 条正则）
+    const exactHit = dictionary[trimmed];
+    if (exactHit !== undefined) {
+      cacheSet(trimmed, exactHit);
+      return replaceTrimmed(text, trimmed, exactHit);
+    }
+    const normalizedSpace = trimmed.includes('\n') || trimmed.includes('  ') ? trimmed.replace(/\s+/g, ' ') : trimmed;
+    if (normalizedSpace !== trimmed && dictionary[normalizedSpace] !== undefined) {
+      const nh = dictionary[normalizedSpace];
+      cacheSet(trimmed, nh);
+      return replaceTrimmed(text, trimmed, nh);
+    }
+    const ciHit = lowerDictionary.get(trimmed.toLowerCase());
+    if (ciHit !== undefined) {
+      cacheSet(trimmed, ciHit);
+      return replaceTrimmed(text, trimmed, ciHit);
     }
 
     // ===== 首页问候语（动态用户名，保留原文姓名） =====
@@ -4886,8 +4285,8 @@
         }
       );
       if (fixed !== trimmed) {
-        if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-        return text.replace(trimmed, fixed);
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
       }
     }
     if (/^(?:Hey|Welcome back|Good to see you|Hi)\s*[,，]?\s*([^,，.]{1,40})[,，]\s*(?:what should we build today|where should we pick up)\?$/i.test(trimmed)) {
@@ -4895,8 +4294,8 @@
         .replace(/^(?:Hey|Welcome back|Good to see you|Hi)\s*[,，]?\s*([^,，.]{1,40})[,，]\s*what should we build today\?$/i, '你好，$1，今天想构建什么？')
         .replace(/^(?:Hey|Welcome back|Good to see you|Hi)\s*[,，]?\s*([^,，.]{1,40})[,，]\s*where should we pick up\?$/i, '欢迎回来，$1，我们从哪里继续？');
       if (fixed !== trimmed) {
-        if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-        return text.replace(trimmed, fixed);
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
       }
     }
 
@@ -4908,8 +4307,8 @@
         '在设置与插件市场中自定义智能体、插件与产品体验。我们不会向你展示广告，也不会让广告商影响'
       );
       if (fixed !== trimmed) {
-        if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-        return text.replace(trimmed, fixed);
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
       }
     }
     if (/Automated safeguards help to protect your conversations/i.test(trimmed)) {
@@ -4918,8 +4317,8 @@
         '自动化防护机制有助于保护你的对话免受不安全内容影响。即便如此，用户仍应了解智能体可能带来的风险，包括数据外泄。'
       );
       if (fixed !== trimmed) {
-        if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-        return text.replace(trimmed, fixed);
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
       }
     }
     if (/agents are powerful and will help you get a lot done/i.test(trimmed)) {
@@ -4928,8 +4327,8 @@
         ' 的智能体能力强大，能帮你比以往更好、更快地完成大量工作，但仍请务必核实智能体执行的操作。'
       );
       if (fixed !== trimmed) {
-        if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-        return text.replace(trimmed, fixed);
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
       }
     }
     if (/Help us improve Antigravity\. Allow Google to collect/i.test(trimmed)) {
@@ -4938,8 +4337,8 @@
         '帮助我们改进 Antigravity。允许 Google 收集并使用你的交互数据（受 Google Antigravity 服务条款与 Google 隐私权政策约束）。你可以随时在设置中更改此选项。'
       );
       if (fixed !== trimmed) {
-        if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-        return text.replace(trimmed, fixed);
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
       }
     }
     if (/Stay up to date\. Sign up for newsletters/i.test(trimmed)) {
@@ -4948,8 +4347,8 @@
         '保持了解最新动态。订阅资讯邮件、使用技巧提示以及有关 Antigravity 的其他通知。'
       );
       if (fixed !== trimmed) {
-        if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-        return text.replace(trimmed, fixed);
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
       }
     }
     if (/Control whether the agent prompts you to review artifacts/i.test(trimmed)) {
@@ -4958,19 +4357,19 @@
         '控制智能体是否提示你审阅其生成的工件。'
       );
       if (fixed !== trimmed) {
-        if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-        return text.replace(trimmed, fixed);
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
       }
     }
     if (/^(?:Terms of Service|Privacy Policy)\.?$/i.test(trimmed)) {
       const fixed = /Terms of Service/i.test(trimmed) ? '服务条款' : '隐私权政策';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
     if (/^Antigravity says\.?$/i.test(trimmed)) {
       const fixed = 'Antigravity 的说法。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
     // 引导弹窗中带链接的句子被 React 拆成多个文本节点，按碎片逐段替换
     const fragRules = [
@@ -4990,389 +4389,389 @@
     ];
     for (const [fragRe, fragFixed] of fragRules) {
       if (fragRe.test(trimmed)) {
-        if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fragFixed);
-        return text.replace(trimmed, fragFixed);
+        cacheSet(trimmed, fragFixed);
+        return replaceTrimmed(text, trimmed, fragFixed);
       }
     }
 
         // ===== 2.29.1 对话区选中文本浮动引用按钮（自适应快捷键） =====
-    if (/^Quote(?:s+(Ctrl+[a-zA-Z0-9]+|Cmd+[a-zA-Z0-9]+))?$/i.test(trimmed)) {
-      const fixed = trimmed.replace(/^Quote(?:s+(Ctrl+[a-zA-Z0-9]+|Cmd+[a-zA-Z0-9]+))?$/i, (match, shortcut) => {
-        return shortcut ? ('引用 ' + shortcut.toUpperCase().replace('CTRL', 'Ctrl').replace('CMD', 'Cmd')) : '引用';
+    if (/^Quote(?:\s+((?:Ctrl|Cmd)\+[a-zA-Z0-9]+))?$/i.test(trimmed)) {
+      const fixed = trimmed.replace(/^Quote(?:\s+((?:Ctrl|Cmd)\+[a-zA-Z0-9]+))?$/i, (match, shortcut) => {
+        return shortcut ? ('引用 ' + shortcut.replace(/^ctrl/i, 'Ctrl').replace(/^cmd/i, 'Cmd')) : '引用';
       });
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // ===== 2.29.1 置顶对话排序菜单动态双重保障 =====
     if (/^(?:Sort By|Sort by)$/i.test(trimmed)) {
       const fixed = '排序方式';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Last Updated|Last updated)$/i.test(trimmed)) {
       const fixed = '最近更新';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Custom Order|Custom order)$/i.test(trimmed)) {
       const fixed = '自定义排序';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
         // ===== 2.29.1 扩展市场分类货架与描述动态双重保障 =====
     if (/^Design,\s*Creative\s*&\s*Media$/i.test(trimmed)) {
       const fixed = '设计、创意与媒体';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Productivity\s*&\s*Project\s*Management$/i.test(trimmed)) {
       const fixed = '生产力与项目管理';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Cloud\s*Hosting\s*&\s*Deployment$/i.test(trimmed)) {
       const fixed = '云托管与部署';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Developer\s+(?:Tools|工具)$/i.test(trimmed)) {
       const fixed = '开发者工具';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Business$/i.test(trimmed)) {
       const fixed = '商业与商务';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Design,\s*creative,\s*and\s*media\s*tools[.。]?$/i.test(trimmed)) {
       const fixed = '设计、创意与媒体工具。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Plan\s*work,\s*track\s*issues,\s*sign\s*documents,\s*and\s*manage\s*your\s*notes\s*and\s*files[.。]?$/i.test(trimmed)) {
       const fixed = '规划工作、跟踪事务、签署文档并管理笔记与文件。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Deploy\s*and\s*host\s*your\s*apps,\s*sites,\s*and\s*their\s*backends[.。]?$/i.test(trimmed)) {
       const fixed = '部署并托管你的应用程序、网站及其后端服务。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^APIs,\s*services,\s*and\s*tools\s*to\s*build,\s*test,\s*secure,\s*and\s*run\s*your\s*apps[.。]?$/i.test(trimmed)) {
       const fixed = '用于构建、测试、保护和运行应用程序的 API、服务与工具。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Payments,\s*CRM,\s*accounting,\s*data,\s*identity,\s*customer\s*support,\s*marketing,\s*and\s*workflow\s*automation[.。]?$/i.test(trimmed)) {
       const fixed = '支付、CRM、记账、数据、身份识别、客户支持、营销和工作流自动化。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
         // ===== 2.29.1+ 自动化面板空状态与第三方免责声明动态双重保障 =====
     if (/^No\s+(?:automations?|自动化)\s+yet$/i.test(trimmed)) {
       const fixed = '暂无自动化';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Run a prompt on a schedule, like a morning summary of yesterday's changes\.\s*Runs show up here[.。]?$/i.test(trimmed)) {
       const fixed = '按计划定时运行提示词，例如每天早晨汇总昨天的更改。运行记录将显示在此处。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Google does not control the availability or functionality of third party developer tools\./i.test(trimmed)) {
       const fixed = 'Google 不控制第三方开发者工具的可用性或功能。连接到你的 Antigravity 实例的第三方开发者工具数据可能会与 Google 共享。Google 将根据 Google 隐私权政策保护此类数据，详情请参阅：';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // ===== 2.30.0 扩展市场搜索框占位符动态双重保障 =====
     if (/^Search customizations\.{0,3}$/i.test(trimmed)) {
       const fixed = '搜索自定义项...';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // ===== 2.30.0 设置面板新增动态双重保障 (界面布局/对话布局/快捷键搜索/浏览器规则) =====
     if (/^Interface\s+Layout$/i.test(trimmed)) {
       const fixed = '界面布局';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Knowledge\s+Work$/i.test(trimmed)) {
       const fixed = '知识工作';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Software\s+Engineering$/i.test(trimmed)) {
       const fixed = '软件工程';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Simplified\s+interface\s+for\s+research,\s*writing,\s*and\s+everyday\s+tasks[.。]?$/i.test(trimmed)) {
       const fixed = '专为调研、写作和日常任务打造的精简界面。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Full\s+interface\s+for\s+coding,\s*developer\s+tools,\s*and\s+managing\s+agents[.。]?$/i.test(trimmed)) {
       const fixed = '涵盖编程、开发者工具与智能体管理的完整界面。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Chat\s+Layout$/i.test(trimmed)) {
       const fixed = '对话布局';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Fill$/i.test(trimmed)) {
       const fixed = '铺满';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Search|搜索)\s+shortcuts\.{0,3}$/i.test(trimmed)) {
       const fixed = '搜索快捷键...';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Configure\s+allowed\s+and\s+denied\s+URLs\s+for\s+the\s+browser\s+subagent/i.test(trimmed)) {
       const fixed = trimmed.includes('Google Chrome')
         ? '配置浏览器子智能体（通过 /browser 调用）允许和拒绝访问的 URL。需要 Google Chrome。'
         : '配置浏览器子智能体（通过 /browser 调用）允许和拒绝访问的 URL。需要 ';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // ===== 2.30.0 语音选择器与过滤菜单动态保障 =====
     if (/^Auto\s+Pin$/i.test(trimmed)) {
       const fixed = '自动置顶';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Choose\s+Antigravity(?:'s)?\s+Voice$/i.test(trimmed)) {
       const fixed = '选择 Antigravity 的声音';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Use\s+([A-Za-z0-9_-]+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Use\s+([A-Za-z0-9_-]+)$/i, '使用 $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Clear|清除)\s+and\s+friendly[.。]?$/i.test(trimmed)) {
       const fixed = '清晰友好';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // ===== 2.29.1 扩展市场通用模式匹配 =====
     if (/^(.+)\s+plugin for Antigravity$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^(.+)\s+plugin for Antigravity$/i, 'Antigravity 的 $1 插件');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^The first (.+) tool call opens a browser window to authorize your workspace[.。]?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^The first (.+) tool call opens a browser window to authorize your workspace[.。]?$/i, '首次调用 $1 工具时会打开浏览器窗口以授权你的工作区。');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (trimmed.startsWith("Teamwork Graph CLI is Atlassian's agent-first interface")) {
       const fixed = "Teamwork Graph CLI 是 Atlassian 专为智能体打造的工作上下文接口：汇集 Jira 议题、Confluence 页面、Bitbucket PR 以及连接的第三方数据源。专为 Antigravity 等编码智能体量身定制，由 Atlassian 上下文图谱驱动。试试说：“根据此 PR 起草一个 Jira issue 并关联到史诗”。安装后运行 /twg-setup 将 Atlassian Teamwork Graph CLI 连接到 Antigravity。";
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // ===== 2.21.0 专属动态模式匹配与防御 =====
     // Customizations 扩展市场与已安装动态模式
     if (/^See\s+(\d+)\s+more$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^See\s+(\d+)\s+more$/i, '查看其余 $1 项');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^See\s+less$/i.test(trimmed)) {
       const fixed = '收起';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^See\s+more\s+in\s+(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^See\s+more\s+in\s+(.+)$/i, '在“$1”中查看更多');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Install\s+(.+)$/i.test(trimmed)) {
       const target = trimmed.replace(/^Install\s+/i, '');
       const translatedTarget = translateString(target);
       const fixed = '安装 ' + translatedTarget;
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Uninstall\s+(.+)$/i.test(trimmed)) {
       const target = trimmed.replace(/^Uninstall\s+/i, '');
       const translatedTarget = translateString(target);
       const fixed = '卸载 ' + translatedTarget;
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(\d+)\s+(?:tools?|工具)\s+enabled$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^(\d+)\s+(?:tools?|工具)\s+enabled$/i, '已启用 $1 个工具');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Custom Agents|Custom 智能体|custom agents)$/i.test(trimmed)) {
       const fixed = '自定义智能体';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Skills\s*&\s*Rules|skills\s*&\s*rules)$/i.test(trimmed)) {
       const fixed = '技能与规则';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Built In|Built-in|built in)$/i.test(trimmed)) {
       const fixed = '内置';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Loading plugin[.…]*$/i.test(trimmed)) {
       const fixed = '正在加载插件...';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // ===== 显示选项与筛选子菜单动态防御 =====
     if (/^(?:Last 提示词|Last Prompt|Last prompt)$/i.test(trimmed)) {
       const fixed = '最新提示词';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Sort Conversations|Sort conversations|sort conversations)$/i.test(trimmed)) {
       const fixed = '对话排序';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Archived Only|Archived only|archived only)$/i.test(trimmed)) {
       const fixed = '仅已归档';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Last\s+(\d+)\s+days?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Last\s+(\d+)\s+days?$/i, '最近 $1 天');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Last\s+(\d+)\s+hours?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Last\s+(\d+)\s+hours?$/i, '最近 $1 小时');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Show\s+(\d+)\s+breakdowns?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Show\s+(\d+)\s+breakdowns?$/i, '显示 $1 项明细');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Hide\s+breakdowns?$/i.test(trimmed)) {
       const fixed = '隐藏明细';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // ===== 智能体执行标签、工具组与步骤状态动态正则匹配 =====
     // 1. 夹生词清理：Ran 命令 -> 已运行命令
     if (/^Ran\s+命令$/i.test(trimmed)) {
       const fixed = '已运行命令';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
     if (/^Running\s+命令$/i.test(trimmed)) {
       const fixed = '正在运行命令';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
     if (/^Ran\s+命令:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Ran\s+命令:\s*(.+)$/i, '已运行命令: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
     if (/^Running\s+命令:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Running\s+命令:\s*(.+)$/i, '正在运行命令: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
     if (/^Ran\s+(\d+)\s+命令$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Ran\s+(\d+)\s+命令$/i, '已运行 $1 条命令');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
     if (/^Running\s+(\d+)\s+命令$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Running\s+(\d+)\s+命令$/i, '正在运行 $1 条命令');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // 执行模式副标题动态匹配
     if (/^Every command requires approval[.。]?$/i.test(trimmed)) {
       const fixed = /[.。]$/.test(trimmed) ? '每条命令都需要审批。' : '每条命令都需要审批';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
     if (/^Ask before sensitive operations[.。]?$/i.test(trimmed)) {
       const fixed = /[.。]$/.test(trimmed) ? '在执行敏感操作前询问。' : '在执行敏感操作前询问';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
     if (/^Run all commands without restrictions[.。]?$/i.test(trimmed)) {
       const fixed = /[.。]$/.test(trimmed) ? '无限制运行所有命令。' : '无限制运行所有命令';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
     if (/^Run all commands in sandbox without restrictions[.。]?$/i.test(trimmed)) {
       const fixed = /[.。]$/.test(trimmed) ? '在沙盒中无限制运行所有命令。' : '在沙盒中无限制运行所有命令';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // 2. 动词三联/复合短语（已完成与进行中）
@@ -5380,378 +4779,378 @@
       const isArt = /artifacts?$/i.test(trimmed);
       const fixed = trimmed.replace(/^Explored\s+(\d+)\s+files?,\s*ran\s+(\d+)\s+commands?,\s*edited\s+(\d+)\s+(?:files?|artifacts?)$/i, 
         isArt ? '已探索 $1 个文件，已执行 $2 条命令，已编辑 $3 个工件' : '已探索 $1 个文件，已执行 $2 条命令，已编辑 $3 个文件');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Exploring\s+(\d+)\s+files?,\s*running\s+(\d+)\s+commands?,\s*editing\s+(\d+)\s+(?:files?|artifacts?)$/i.test(trimmed)) {
       const isArt = /artifacts?$/i.test(trimmed);
       const fixed = trimmed.replace(/^Exploring\s+(\d+)\s+files?,\s*running\s+(\d+)\s+commands?,\s*editing\s+(\d+)\s+(?:files?|artifacts?)$/i, 
         isArt ? '正在探索 $1 个文件，正在运行 $2 条命令，正在编辑 $3 个工件' : '正在探索 $1 个文件，正在运行 $2 条命令，正在编辑 $3 个文件');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Explored\s+files?,\s*ran\s+commands?,\s*edited\s+(?:files?|artifacts?)$/i.test(trimmed)) {
       const fixed = /artifacts?$/i.test(trimmed) ? '已探索文件、已执行命令、已编辑工件' : '已探索文件、已执行命令、已编辑文件';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Exploring\s+files?,\s*running\s+commands?,\s*editing\s+(?:files?|artifacts?)$/i.test(trimmed)) {
       const fixed = /artifacts?$/i.test(trimmed) ? '正在探索文件、运行命令、编辑工件' : '正在探索文件、运行命令、编辑文件';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Explored\s+(\d+)\s+files?,\s*ran\s+(\d+)\s+commands?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Explored\s+(\d+)\s+files?,\s*ran\s+(\d+)\s+commands?$/i, '已探索 $1 个文件，已执行 $2 条命令');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Exploring\s+(\d+)\s+files?,\s*running\s+(\d+)\s+commands?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Exploring\s+(\d+)\s+files?,\s*running\s+(\d+)\s+commands?$/i, '正在探索 $1 个文件，正在运行 $2 条命令');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Explored\s+files?,\s*ran\s+commands?$/i.test(trimmed)) {
       const fixed = '已探索文件，已执行命令';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Exploring\s+files?,\s*running\s+commands?$/i.test(trimmed)) {
       const fixed = '正在探索文件，正在运行命令';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Running\s+commands?,\s*editing\s+(?:files?|artifacts?)$/i.test(trimmed)) {
       const fixed = /artifacts?$/i.test(trimmed) ? '正在运行命令、编辑工件' : '正在运行命令、编辑文件';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Ran\s+commands?,\s*edited\s+(?:files?|artifacts?)$/i.test(trimmed)) {
       const fixed = /artifacts?$/i.test(trimmed) ? '已执行命令、已编辑工件' : '已执行命令、已编辑文件';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Explored\s+files?,\s*edited\s+(?:files?|artifacts?)$/i.test(trimmed)) {
       const fixed = /artifacts?$/i.test(trimmed) ? '已探索文件、已编辑工件' : '已探索文件、已编辑文件';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Exploring\s+files?,\s*editing\s+(?:files?|artifacts?)$/i.test(trimmed)) {
       const fixed = /artifacts?$/i.test(trimmed) ? '正在探索文件、编辑工件' : '正在探索文件、编辑文件';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // 3. 统计数字类模式
     if (/^Ran\s+(\d+)\s+commands?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Ran\s+(\d+)\s+commands?$/i, '已运行 $1 条命令');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Running\s+(\d+)\s+commands?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Running\s+(\d+)\s+commands?$/i, '正在运行 $1 条命令');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Ran\s+(\d+)\s+command$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Ran\s+(\d+)\s+command$/i, '已运行 $1 条命令');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Running\s+(\d+)\s+command$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Running\s+(\d+)\s+command$/i, '正在运行 $1 条命令');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Explored\s+(\d+)\s+files?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Explored\s+(\d+)\s+files?$/i, '已探索 $1 个文件');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Exploring\s+(\d+)\s+files?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Exploring\s+(\d+)\s+files?$/i, '正在探索 $1 个文件');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Edited\s+(\d+)\s+files?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Edited\s+(\d+)\s+files?$/i, '已编辑 $1 个文件');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Editing\s+(\d+)\s+files?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Editing\s+(\d+)\s+files?$/i, '正在编辑 $1 个文件');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Edited\s+(\d+)\s+artifacts?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Edited\s+(\d+)\s+artifacts?$/i, '已编辑 $1 个工件');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Editing\s+(\d+)\s+artifacts?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Editing\s+(\d+)\s+artifacts?$/i, '正在编辑 $1 个工件');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // 4. 具体工具步骤行模式
     if (/^Ran\s+command:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Ran\s+command:\s*(.+)$/i, '已运行命令: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Running\s+command:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Running\s+command:\s*(.+)$/i, '正在运行命令: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Waiting for command completion \(up to (\d+) seconds\)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Waiting for command completion \(up to (\d+) seconds\)$/i, '等待命令执行完成（最多 $1 秒）');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Rejected sending (?:termination request|input) to command$/i.test(trimmed)) {
       const isTerm = /termination/i.test(trimmed);
       const fixed = isTerm ? '已拒绝向命令发送终止请求' : '已拒绝向命令发送输入';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Sent (?:termination request|input) to command$/i.test(trimmed)) {
       const isTerm = /termination/i.test(trimmed);
       const fixed = isTerm ? '已向命令发送终止请求' : '已向命令发送输入';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Suggested sending (?:termination request|input) to command$/i.test(trimmed)) {
       const isTerm = /termination/i.test(trimmed);
       const fixed = isTerm ? '建议向命令发送终止请求' : '建议向命令发送输入';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Sending (?:termination request|input) to command$/i.test(trimmed)) {
       const isTerm = /termination/i.test(trimmed);
       const fixed = isTerm ? '正在向命令发送终止请求' : '正在向命令发送输入';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Error sending (?:termination request|input) to command$/i.test(trimmed)) {
       const isTerm = /termination/i.test(trimmed);
       const fixed = isTerm ? '向命令发送终止请求时出错' : '向命令发送输入时出错';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Canceled edit to (.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Canceled edit to (.+)$/i, '已取消对 $1 的编辑');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Canceled creation of (.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Canceled creation of (.+)$/i, '已取消创建 $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Canceled deletion of (.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Canceled deletion of (.+)$/i, '已取消删除 $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Used MCP tool:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Used MCP tool:\s*(.+)$/i, '调用 MCP 工具: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Used tool:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Used tool:\s*(.+)$/i, '调用工具: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Generated image:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Generated image:\s*(.+)$/i, '生成图像: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Browser task:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Browser task:\s*(.+)$/i, '浏览器任务: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Opened browser:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Opened browser:\s*(.+)$/i, '已打开浏览器: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Read URL:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Read URL:\s*(.+)$/i, '读取 URL: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Searched web:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Searched web:\s*(.+)$/i, '网页搜索: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Invoked subagent:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Invoked subagent:\s*(.+)$/i, '调用子智能体: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Searched for files:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Searched for files:\s*(.+)$/i, '搜索文件: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Searched for\s+"([^"]+)"$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Searched for\s+"([^"]+)"$/i, '搜索: "$1"');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Code search:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Code search:\s*(.+)$/i, '代码搜索: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Internal search:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Internal search:\s*(.+)$/i, '内部搜索: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Listed directory\s+(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Listed directory\s+(.+)$/i, '列出目录: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^No more older messages(?:,\s*showing\s+(\d+)\s+of\s+(\d+))?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^No more older messages(?:,\s*showing\s+(\d+)\s+of\s+(\d+))?$/i, (m, a, b) => {
         return a && b ? ('已无更早的历史消息（共显示 ' + a + ' / ' + b + ' 条）') : '已无更早的历史消息';
       });
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Select model,\s*current:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Select model,\s*current:\s*(.+)$/i, '选择模型，当前为: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Opens external link:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Opens external link:\s*(.+)$/i, '打开外部链接: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Send feedback as\s+(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Send feedback as\s+(.+)$/i, '以 $1 身份发送反馈');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Show All|Show all|show all|显示 All)$/i.test(trimmed)) {
       const fixed = '显示全部';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:File Reads|文件 Reads|file reads)$/i.test(trimmed)) {
       const fixed = '文件读取';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:File Writes|文件 Writes|file writes)$/i.test(trimmed)) {
       const fixed = '文件写入';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Project options|项目 options)$/i.test(trimmed)) {
       const fixed = '项目选项';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Agent response|智能体 response)$/i.test(trimmed)) {
       const fixed = '智能体回复';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:View Usage|View usage|view usage|查看 Usage)$/i.test(trimmed)) {
       const fixed = '查看使用额度';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Permanently delete|Permanently 删除)$/i.test(trimmed)) {
       const fixed = '永久删除';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (trimmed.includes('could not be opened')) {
       const replacedCouldNot = trimmed.replace(/could not be opened/gi, '无法打开');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, replacedCouldNot);
-      return text.replace(trimmed, replacedCouldNot);
+      cacheSet(trimmed, replacedCouldNot);
+      return replaceTrimmed(text, trimmed, replacedCouldNot);
     }
 
     if (/Scan the code to/i.test(trimmed)) {
       if (/Scan the code to.*,\s*or\s*$/i.test(trimmed)) {
         const fixed = '扫描二维码以在远程控制中打开此设备，或';
-        if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-        return text.replace(trimmed, fixed);
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
       }
       if (/Scan the code to.*(?:copy link|复制链接)/i.test(trimmed)) {
         const fixed = '扫描二维码以在远程控制中打开此设备，或复制链接。';
-        if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-        return text.replace(trimmed, fixed);
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
       }
       if (/Scan the code to.*(?:Remote Control|远程\s*控制)/i.test(trimmed)) {
         const fixed = '扫描二维码以在远程控制中打开此设备';
-        if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-        return text.replace(trimmed, fixed);
+        cacheSet(trimmed, fixed);
+        return replaceTrimmed(text, trimmed, fixed);
       }
     }
 
@@ -5760,140 +5159,140 @@
       if (!/Scan the QR code/i.test(trimmed)) {
         fixed = '借助远程控制从另一台设备继续工作。';
       }
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/Scan the QR code or open the link below/i.test(trimmed)) {
       const fixed = '扫描下方二维码或打开下方链接。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Invalid tool call$/i.test(trimmed)) {
       const fixed = '无效的工具调用';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^No Project$/i.test(trimmed)) {
       const fixed = '无项目';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^See all\s*\(([^)]+)\)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^See all\s*\(([^)]+)\)$/i, '查看全部 ($1)');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Ran\s+(\d+)\s*(?:commands|命令)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Ran\s+(\d+)\s*(?:commands|命令)$/i, '已运行 $1 条命令');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Load older messages,\s*showing\s+(\d+)\s+of\s+(\d+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Load older messages,\s*showing\s+(\d+)\s+of\s+(\d+)$/i, '加载历史消息，正在显示 $1 / $2 条');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Fold lines\s+([0-9-]+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Fold lines\s+([0-9-]+)$/i, '折叠第 $1 行');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Advanced\s*Settings|Advanced\s*设置|advanced\s*settings)$/i.test(trimmed)) {
       const fixed = '高级设置';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Collapse\s*All|Collapse\s*all|collapse\s*all)$/i.test(trimmed)) {
       const fixed = '全部折叠';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Expand\s*All|Expand\s*all|expand\s*all)$/i.test(trimmed)) {
       const fixed = '全部展开';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Inherit\s*Global|Inherits\s*Global|继承\s*Global)$/i.test(trimmed)) {
       const fixed = '继承全局';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Inherits\s+your\s+Global\s+Permissions\s+when\s+working\s+in\s+this\s+project\.?$/i.test(trimmed)) {
       const fixed = '在此项目中工作时继承您的全局权限。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Also\s+includes.*(?:Global\s+Permissions|全局权限).*when\s+working\s+in\s+this\s+project/i.test(trimmed)) {
       const fixed = '在当前项目中工作时，亦继承全局权限配置。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Modify permissions for/i.test(trimmed)) {
       const fixed = '修改针对文件系统、终端命令以及 MCP 工具的安全权限。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^(?:Tool[\s ]+Permissions|工具[\s ]*Permissions)$/i.test(trimmed)) {
       const fixed = '工具权限';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Setting up WSL:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Setting up WSL:\s*(.+)$/i, '正在配置 WSL: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Installing into\s*(.+?)[…\.]*$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Installing into\s*(.+?)[…\.]*$/i, '正在安装到 $1…');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^This folder belongs to the WSL distro "([^"]+)", but this window is connected to "([^"]+)"\.?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^This folder belongs to the WSL distro "([^"]+)", but this window is connected to "([^"]+)"\.?$/i, '此文件夹属于 WSL 发行版“$1”，但当前窗口连接到“$2”。');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^This location cannot be opened in WSL:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^This location cannot be opened in WSL:\s*(.+)$/i, '无法在 WSL 中打开此位置: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^The WSL distro "([^"]+)" is no longer installed\.?$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^The WSL distro "([^"]+)" is no longer installed\.?$/i, 'WSL 发行版“$1”已不再安装。');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Antigravity opened on Windows instead\.?$/i.test(trimmed)) {
       const fixed = 'Antigravity 已改为在 Windows 本地打开。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Connected to WSL:\s*(.+)$/i.test(trimmed)) {
       const fixed = trimmed.replace(/^Connected to WSL:\s*(.+)$/i, '已连接到 WSL: $1');
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/% of the (?:customization )?budget is (?:available|used)/i.test(trimmed)) {
@@ -5907,8 +5306,8 @@
       } else if (/used/i.test(trimmed)) {
         fixed = trimmed.replace(/(\d+(?:\.\d+)?)% of the (?:customization )?budget is used[.。]?/i, '已使用 $1% 的自定义额度。');
       }
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Plugins are packaged collections of/i.test(trimmed)) {
@@ -5922,14 +5321,14 @@
       } else {
         fixed = '插件是技能和 MCP 的打包集合，用于协助智能体在';
       }
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^You can always change your choices in Settings[.。]?$/i.test(trimmed)) {
       const fixed = '你可以随时在设置中更改你的选择。';
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^Antigravity work with Google developer products/i.test(trimmed)) {
@@ -5937,8 +5336,8 @@
       if (/change your choices in Settings/i.test(trimmed)) {
         fixed = 'Antigravity 中协同 Google 开发者产品工作。你可以随时在设置中更改你的选择。';
       }
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     if (/^work with Google developer products/i.test(trimmed)) {
@@ -5946,8 +5345,8 @@
       if (/change your choices in Settings/i.test(trimmed)) {
         fixed = '协同 Google 开发者产品工作。你可以随时在设置中更改你的选择。';
       }
-      if (stringCache.size < MAX_STRING_CACHE) stringCache.set(trimmed, fixed);
-      return text.replace(trimmed, fixed);
+      cacheSet(trimmed, fixed);
+      return replaceTrimmed(text, trimmed, fixed);
     }
 
     // --- Dynamic Agent Logs Regex Rules (Fixed Escaping) ---
@@ -5973,10 +5372,6 @@
     }
     if (/^Edited (.*) \+(\d+) -(\d+)$/i.test(trimmed)) {
       dynamicMatch = dynamicMatch.replace(/^Edited (.*) \+(\d+) -(\d+)/i, '编辑 $1 (+$2 -$3)');
-      isDynamic = true;
-    }
-    if (/^Canceled taskkill/.test(trimmed)) {
-      dynamicMatch = dynamicMatch.replace(/^Canceled (.*)/, '已取消 $1');
       isDynamic = true;
     }
     if (/^\d+(?:\.\d+)?% of the (?:customization )?budget is (?:available|used)[.。]?$/i.test(trimmed)) {
@@ -6090,10 +5485,6 @@
       dynamicMatch = dynamicMatch.replace(/^Tool is running as a background task with task id: (.+)$/i, '工具正在后台运行 (任务ID: $1)');
       isDynamic = true;
     }
-    if (/^Thought (?:for|持续) (.+)$/i.test(trimmed)) {
-      dynamicMatch = dynamicMatch.replace(/^Thought (?:for|持续) (.+)$/i, '思考了 $1');
-      isDynamic = true;
-    }
     if (/^Thinking (?:for|持续) (.+)$/i.test(trimmed)) {
       dynamicMatch = dynamicMatch.replace(/^Thinking (?:for|持续) (.+)$/i, '思考了 $1');
       isDynamic = true;
@@ -6154,28 +5545,10 @@
       isDynamic = true;
     }
     if (isDynamic) {
-      return text.replace(trimmed, dynamicMatch);
+      cacheSet(trimmed, dynamicMatch);
+      return replaceTrimmed(text, trimmed, dynamicMatch);
     }
     // --- End Dynamic Regex ---
-
-    // 1. Direct Literal Match (Exact match including punctuation)
-    if (dictionary[trimmed]) {
-      return text.replace(trimmed, dictionary[trimmed]);
-    }
-
-    // Normalizing internal multiple whitespace/newlines for multi-sentence cards
-    const normalizedSpace = trimmed.replace(/\s+/g, ' ');
-    if (dictionary[normalizedSpace]) {
-      return text.replace(trimmed, dictionary[normalizedSpace]);
-    }
-    
-    // 性能：大小写不敏感匹配改用预先构建的 O(1) 索引 lowerDictionary，
-    // 语义与原先遍历整本词典完全一致（取首个 toLowerCase 相同的键），
-    // 但避免了每次未命中都要线性扫描两千余条词典。
-    const caseInsensitiveHit = lowerDictionary.get(trimmed.toLowerCase());
-    if (caseInsensitiveHit !== undefined) {
-      return text.replace(trimmed, caseInsensitiveHit);
-    }
 
     // 2. Intelligent Punctuation Stripping & Reconstruction
     let core = trimmed;
@@ -6205,7 +5578,9 @@
     const coreTranslated = dictionary[core] || lowerDictionary.get(core.toLowerCase()) || '';
 
     if (coreTranslated) {
-      return text.replace(trimmed, coreTranslated + trailPunc);
+      const outCore = coreTranslated + trailPunc;
+      cacheSet(trimmed, outCore);
+      return replaceTrimmed(text, trimmed, outCore);
     }
 
     // 3. Fallback to word-by-word ONLY for short strings (<= 3 words)
@@ -6237,42 +5612,11 @@
     let finalTranslated = replaced ? temp : core;
     // 消除中文字符之间可能由分词替换残留的英文空格，提升翻译句子的连贯精致度
     finalTranslated = finalTranslated.replace(/([\u4e00-\u9fa5])\s+([\u4e00-\u9fa5])/g, '$1$2');
-    // 特殊去重清洗：防止前置分词造成的“使用使用”与半中半英长句残留
-    finalTranslated = finalTranslated.replace(/使用使用 Google 插件构建/g, '使用 Google 插件构建');
-    finalTranslated = finalTranslated.replace(/Advanced\s*设置/gi, '高级设置');
-    finalTranslated = finalTranslated.replace(/Collapse\s*All/gi, '全部折叠');
-    finalTranslated = finalTranslated.replace(/Expand\s*All/gi, '全部展开');
-    finalTranslated = finalTranslated.replace(/了解更多关于\s*继承\s*Global/gi, '了解更多关于 继承全局');
-    finalTranslated = finalTranslated.replace(/继承\s*Global/gi, '继承全局');
-    finalTranslated = finalTranslated.replace(/Also\s+includes\s*(?:Global\s*Permissions|全局权限)\s*when\s+working\s+in\s+this\s+project\.?[。.]?/gi, '在当前项目中工作时，亦继承全局权限配置。');
-    finalTranslated = finalTranslated.replace(/Configure 智能体 执行[,\s]+queued 消息 delivery[,\s]+and 权限[。.]?/g, '配置智能体执行策略、消息队列发送机制以及安全权限。');
-    finalTranslated = finalTranslated.replace(/Automatic 检查更新/g, '自动检查更新');
-    finalTranslated = finalTranslated.replace(/每周限额\s*Remaining/gi, '每周限额剩余');
-    finalTranslated = finalTranslated.replace(/五小时限额\s*Remaining/gi, '5 小时限额剩余');
-    finalTranslated = finalTranslated.replace(/Claude and GPT 模型/g, 'Claude 与 GPT 模型');
-    finalTranslated = finalTranslated.replace(/命令\s*palette/gi, '命令面板');
-    finalTranslated = finalTranslated.replace(/Scan the code to .*(?:copy link|复制链接)[。.]?/gi, '扫描二维码以在远程控制中打开此设备，或复制链接。');
-    finalTranslated = finalTranslated.replace(/Scan the code to (?:打开|open) this (?:设备|device) in 远程\s*(?:Control|控制)[,\s]+or (?:复制链接|copy link)[。.]?/gi, '扫描二维码以在远程控制中打开此设备，或复制链接。');
-    finalTranslated = finalTranslated.replace(/(?:工作了\s*持续|总耗时\s*持续|Worked for)\s*(.+)/gi, '总耗时 $1');
-    finalTranslated = finalTranslated.replace(/(?:Thought\s*持续|思考了\s*持续)\s*(.+)/gi, '思考了 $1');
-    finalTranslated = finalTranslated.replace(/查看\s*could not be opened/gi, '查看文件无法打开');
-    finalTranslated = finalTranslated.replace(/could not be opened/gi, '无法打开');
-    finalTranslated = finalTranslated.replace(/(\d+)\s+searches?/gi, '$1 次搜索');
-    finalTranslated = finalTranslated.replace(/(?:Type|输入)\s*\/\s*(?:and|并|和)?\s*(?:select|选择)?\s*['"]?plan['"]?\s*to\s+have\s+the\s+agent\s+generate\s+a\s+plan[。.]?/gi, '输入 / 并选择 plan 来让智能体生成计划。');
-    finalTranslated = finalTranslated.replace(/输入\s*\/\s*并\s*选择\s*plan\s*来让智能体生成计划[。.]?/g, '输入 / 并选择 plan 来让智能体生成计划。');
-    finalTranslated = finalTranslated.replace(/^Ran\s*命令$/i, '已运行命令');
-    finalTranslated = finalTranslated.replace(/^Running\s*命令$/i, '正在运行命令');
-    finalTranslated = finalTranslated.replace(/^Run\s*命令$/i, '运行命令');
-    finalTranslated = finalTranslated.replace(/^Ran\s*命令:\s*(.+)$/i, '已运行命令: $1');
-    finalTranslated = finalTranslated.replace(/^Running\s*命令:\s*(.+)$/i, '正在运行命令: $1');
-    finalTranslated = finalTranslated.replace(/^Run\s*命令:\s*(.+)$/i, '运行命令: $1');
     if (matchPunc) {
       finalTranslated += trailPunc;
     }
-    if (stringCache.size < MAX_STRING_CACHE) {
-      stringCache.set(trimmed, finalTranslated);
-    }
-    return text.replace(trimmed, finalTranslated);
+    cacheSet(trimmed, finalTranslated);
+    return replaceTrimmed(text, trimmed, finalTranslated);
   }
 
   // 用于精确匹配代码编辑器、语法高亮等容器类名（收敛范围，防止误杀带 font-mono 或 viewer 的正常 UI）
@@ -6303,6 +5647,20 @@
   const skipCache = new WeakMap();
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'KBD', 'SAMP', 'VAR']);
   const UI_ATTRS = ['placeholder', 'title', 'aria-label'];
+
+  function hasThinkingTriggerSibling(node) {
+    const parent = node && node.parentElement;
+    if (!parent || !parent.children) return false;
+    const kids = parent.children;
+    const lim = Math.min(kids.length, 6);
+    for (let i = 0; i < lim; i++) {
+      const k = kids[i];
+      if (k.tagName === 'BUTTON' && k.getAttribute && k.getAttribute('data-testid') === 'thinking-collapsible-trigger') {
+        return node !== k && !(k.contains && k.contains(node));
+      }
+    }
+    return false;
+  }
 
   function isExcludedHost(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
@@ -6359,10 +5717,14 @@
 
     // 3. 特殊特权放行：针对执行步骤的药丸标签（如 Ran, Explored, Edited, Viewed, Thought, Thinking, Working 等）
     // 无论其父级为 SPAN、CODE 还是 BUTTON，只要是系统执行药丸且不在用户提问气泡内，一律无条件放行汉化
-    // 使用 textContent 替代 innerText，消除遍历 DOM 时的强制同步布局回流（Forced Reflow）
-    const textContent = (element.textContent || '').trim();
+    // 仅对轻量叶子节点读取 textContent，避免在大型 React 容器上拼接整棵子树文本
+    let textContent = '';
+    if (element.childNodes && element.childNodes.length <= 2) {
+      const rawTxt = element.textContent || '';
+      if (rawTxt.length <= 64) textContent = rawTxt.trim();
+    }
         // 选中文本快捷引用气泡（Quote / Quote Ctrl+L / Quote Cmd+L）特权放行
-    if (/^Quote(?:s+(?:Ctrl|Cmd)+[a-zA-Z0-9]+)?$/i.test(textContent)) {
+    if (/^Quote(?:\s+(?:Ctrl|Cmd)\+[a-zA-Z0-9]+)?$/i.test(textContent)) {
       skipCache.set(element, false);
       return false;
     }
@@ -6379,12 +5741,9 @@
             break;
           }
         }
-        if (checkCur.parentElement && checkCur.parentElement.querySelector) {
-          const trigger = checkCur.parentElement.querySelector(':scope > button[data-testid="thinking-collapsible-trigger"]');
-          if (trigger && checkCur !== trigger && !trigger.contains(checkCur)) {
-            inThinkingContent = true;
-            break;
-          }
+        if (checkCur.parentElement && hasThinkingTriggerSibling(checkCur)) {
+          inThinkingContent = true;
+          break;
         }
         checkCur = checkCur.parentElement;
       }
@@ -6456,12 +5815,9 @@
       }
 
       // 思考折叠栏内容区域：位于 thinking-collapsible-trigger 旁的展开正文容器
-      if (cur.parentElement && cur.parentElement.querySelector) {
-        const trigger = cur.parentElement.querySelector(':scope > button[data-testid="thinking-collapsible-trigger"]');
-        if (trigger && cur !== trigger && !trigger.contains(cur)) {
-          shouldSkip = true;
-          break;
-        }
+      if (cur.parentElement && hasThinkingTriggerSibling(cur)) {
+        shouldSkip = true;
+        break;
       }
 
       // 用户输入框与富文本编辑器（输入前/输入中绝对不翻译）
@@ -6597,8 +5953,27 @@
     return true;
   }
 
-  // 性能优化 3：已处理文本节点记忆化 WeakSet，消除父容器重绘时的重复遍历
+  // 性能优化 3：已处理文本节点与属性记忆化，消除父容器重绘与 safeScan 的重复工作
   const translatedNodes = new WeakSet();
+  const translatedAttrs = new WeakMap();
+  const lastWrittenText = new WeakMap();
+
+  function translateAttrIfNeeded(el, attrName) {
+    if (!el || !el.hasAttribute || !el.hasAttribute(attrName)) return;
+    const original = el.getAttribute(attrName);
+    if (!original) return;
+    let rec = translatedAttrs.get(el);
+    if (rec && rec[attrName] === original) return;
+    const translated = translateString(original);
+    if (original !== translated) {
+      el.setAttribute(attrName, translated);
+    }
+    if (!rec) {
+      rec = {};
+      translatedAttrs.set(el, rec);
+    }
+    rec[attrName] = translated;
+  }
 
   function translateNode(node) {
     if (!node) return;
@@ -6609,16 +5984,7 @@
     if (node.nodeType === Node.ELEMENT_NODE) {
       if (isExcludedHost(node)) return;
       for (let i = 0; i < UI_ATTRS.length; i++) {
-        const attr = UI_ATTRS[i];
-        if (node.hasAttribute && node.hasAttribute(attr)) {
-          const original = node.getAttribute(attr);
-          if (original) {
-            const translated = translateString(original);
-            if (original !== translated) {
-              node.setAttribute(attr, translated);
-            }
-          }
-        }
+        translateAttrIfNeeded(node, UI_ATTRS[i]);
       }
     }
 
@@ -6630,6 +5996,7 @@
       if (!original || !original.trim()) return;
       const translated = translateString(original);
       if (original !== translated) {
+        lastWrittenText.set(node, translated);
         node.nodeValue = translated;
         translatedNodes.add(node);
       } else if (!/[a-zA-Z]/.test(original)) {
@@ -6697,12 +6064,10 @@
   }
 
   const scheduleBatchFrame = (fn) => {
-    if (typeof queueMicrotask === 'function') {
-      queueMicrotask(fn);
-    } else if (typeof requestAnimationFrame === 'function') {
+    if (typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
       requestAnimationFrame(fn);
     } else {
-      trackTimeout(fn, 0);
+      trackTimeout(fn, 16);
     }
   };
 
@@ -6727,13 +6092,7 @@
               continue;
             }
             if (attrName === 'placeholder' || attrName === 'title' || attrName === 'aria-label' || !shouldSkipNode(target)) {
-              const original = target.getAttribute(attrName);
-              if (original) {
-                const translated = translateString(original);
-                if (original !== translated) {
-                  target.setAttribute(attrName, translated);
-                }
-              }
+              translateAttrIfNeeded(target, attrName);
             }
           }
         }
@@ -6749,6 +6108,7 @@
             if (original && original.trim()) {
               const translated = translateString(original);
               if (original !== translated) {
+                lastWrittenText.set(node, translated);
                 node.nodeValue = translated;
                 translatedNodes.add(node);
               } else if (!/[a-zA-Z]/.test(original)) {
@@ -6819,6 +6179,9 @@
             needsSchedule = true;
           }
         } else if (mutation.type === 'characterData') {
+          if (lastWrittenText.get(mutation.target) === mutation.target.nodeValue) {
+            continue;
+          }
           translatedNodes.delete(mutation.target);
           pendingTextNodes.add(mutation.target);
           needsSchedule = true;
@@ -6841,7 +6204,7 @@
     });
 
     observer.observe(root, observerConfig);
-    activeObservers.push(typeof WeakRef === 'function' ? new WeakRef(observer) : observer);
+    activeObservers.push(observer);
   }
 
   // Save pristine native prototypes once so hot-reloads never nest wrappers.

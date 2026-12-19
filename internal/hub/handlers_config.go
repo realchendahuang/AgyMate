@@ -3,12 +3,12 @@ package hub
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"github.com/realchendahuang/AgyMate/internal/config"
 	"github.com/realchendahuang/AgyMate/internal/doctor"
 	"github.com/realchendahuang/AgyMate/internal/instances"
 	"github.com/realchendahuang/AgyMate/internal/version"
+	"html"
 	"io"
 	"net/http"
 	"strings"
@@ -99,16 +99,24 @@ func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
-	var upd config.ConfigUpdate
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&upd); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "配置文件 JSON 解析失败: "+err.Error())
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxOptionalJSONBytes+1))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "配置文件读取失败: "+err.Error())
+		return
+	}
+	if len(raw) > maxOptionalJSONBytes {
+		writeJSONError(w, http.StatusBadRequest, "配置文件 JSON 体积超出限制")
 		return
 	}
 
-	s.cfgMu.Lock()
-	cur := s.cfg
+	s.cfgSaveMu.Lock()
+	cur := s.Config()
 	next := cur
-	next.ApplyUpdate(upd)
+	if err := next.ApplyJSONUpdate(raw); err != nil {
+		s.cfgSaveMu.Unlock()
+		writeJSONError(w, http.StatusBadRequest, "配置文件 JSON 解析失败: "+err.Error())
+		return
+	}
 
 	if next.ListenAddr == "" {
 		next.ListenAddr = cur.ListenAddr
@@ -116,6 +124,8 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	next.Language = config.NormalizeLanguage(next.Language)
 	if next.PollIntervalSec < 5 {
 		next.PollIntervalSec = 5
+	} else if next.PollIntervalSec > 120 {
+		next.PollIntervalSec = 120
 	}
 	if next.ContextWarnPct <= 0 || next.ContextWarnPct > 100 {
 		next.ContextWarnPct = 80
@@ -143,47 +153,41 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	if next.Paths.ProfilesDir == "" {
 		next.Paths.ProfilesDir = cur.Paths.ProfilesDir
 	}
-	if !next.Colab.Enabled && next.Colab.CLIPath == "" && next.Colab.PollIntervalSec == 0 {
-		next.Colab = cur.Colab
-	} else {
-		next.Colab.CLIPath = strings.TrimSpace(next.Colab.CLIPath)
-		if next.Colab.PollIntervalSec < 15 {
-			next.Colab.PollIntervalSec = 60
-		}
-		if next.Colab.MonthlyAllowance <= 0 {
-			next.Colab.MonthlyAllowance = 2000
-		}
-		if next.Colab.WarnActiveMinutes <= 0 {
-			next.Colab.WarnActiveMinutes = 30
-		}
-		if next.Colab.LowBalanceCCU < 0 {
-			next.Colab.LowBalanceCCU = 0
-		}
+	next.Colab.CLIPath = strings.TrimSpace(next.Colab.CLIPath)
+	if next.Colab.PollIntervalSec < 15 {
+		next.Colab.PollIntervalSec = 60
 	}
-	if strings.Contains(next.Telegram.BotToken, "...") {
+	if next.Colab.MonthlyAllowance <= 0 {
+		next.Colab.MonthlyAllowance = 2000
+	}
+	if next.Colab.WarnActiveMinutes <= 0 {
+		next.Colab.WarnActiveMinutes = 30
+	}
+	if next.Colab.LowBalanceCCU < 0 {
+		next.Colab.LowBalanceCCU = 0
+	}
+	if cur.Telegram.BotToken != "" && next.Telegram.BotToken == config.MaskSecret(cur.Telegram.BotToken) {
 		next.Telegram.BotToken = cur.Telegram.BotToken
 	}
-	if strings.Contains(next.Webhook.Secret, "...") {
+	if cur.Webhook.Secret != "" && next.Webhook.Secret == config.MaskSecret(cur.Webhook.Secret) {
 		next.Webhook.Secret = cur.Webhook.Secret
 	}
-	if upd.Dock == nil {
-		next.Dock = cur.Dock
-	} else {
-		next.Dock.StateDir = strings.TrimSpace(next.Dock.StateDir)
-		if next.Dock.MaxIdlePerMount < 1 {
-			next.Dock.MaxIdlePerMount = 3
-		}
-		if next.Dock.DefaultTimeoutMin <= 0 {
-			next.Dock.DefaultTimeoutMin = 15
-		}
+	next.Dock.StateDir = strings.TrimSpace(next.Dock.StateDir)
+	if next.Dock.MaxIdlePerMount < 1 {
+		next.Dock.MaxIdlePerMount = 3
+	}
+	if next.Dock.DefaultTimeoutMin <= 0 {
+		next.Dock.DefaultTimeoutMin = 15
 	}
 	if err := config.Save(next); err != nil {
-		s.cfgMu.Unlock()
+		s.cfgSaveMu.Unlock()
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.cfgMu.Lock()
 	s.cfg = next
 	s.cfgMu.Unlock()
+	s.cfgSaveMu.Unlock()
 	if s.dockMgr != nil {
 		s.dockMgr.Configure(next.Dock.Enabled, dockEngineConfigFromApp(next, s.handleDockEvent))
 	}
@@ -191,7 +195,7 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	s.broadcast("dock")
 
 	cdpWasEnabled := cur.CDP.Enabled
-	go func() {
+	s.spawnBG(func() {
 		bgCtx := s.backgroundCtx()
 		if bgCtx.Err() != nil {
 			return
@@ -225,7 +229,7 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 			s.SyncCDPOnce(sctx, false)
 			scancel()
 		}
-	}()
+	})
 	writeJSON(w, http.StatusOK, next.MaskedCopy())
 }
 
@@ -238,7 +242,10 @@ func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 		WebhookFormat string `json:"webhookFormat"`
 		WebhookSecret string `json:"webhookSecret"`
 	}
-	_ = decodeOptionalJSON(r, &req)
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
 	cfg := s.Config()
 
 	channel := strings.ToLower(strings.TrimSpace(req.Channel))
@@ -250,11 +257,11 @@ func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 		whURL := firstNonEmpty(req.WebhookURL, cfg.Webhook.URL)
 		whFmt := firstNonEmpty(req.WebhookFormat, cfg.Webhook.Format)
 		whSec := req.WebhookSecret
-		if whSec == "" || strings.Contains(whSec, "...") {
+		if whSec == "" || (cfg.Webhook.Secret != "" && whSec == config.MaskSecret(cfg.Webhook.Secret)) {
 			whSec = cfg.Webhook.Secret
 		}
 		msg := fmt.Sprintf("🛸 <b>AgyMate · Webhook 通道验证成功</b>\n实例监听: <code>%s</code>\n时间: <code>%s</code>",
-			cfg.ListenAddr, time.Now().Format("2006-01-02 15:04:05"))
+			html.EscapeString(cfg.ListenAddr), time.Now().Format("2006-01-02 15:04:05"))
 		if err := s.notifier.SendWebhook(r.Context(), whURL, whFmt, whSec, "AgyMate Webhook Test", msg); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
@@ -264,7 +271,7 @@ func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 	}
 
 	tok := req.BotToken
-	if tok == "" || strings.Contains(tok, "...") {
+	if tok == "" || (cfg.Telegram.BotToken != "" && tok == config.MaskSecret(cfg.Telegram.BotToken)) {
 		tok = cfg.Telegram.BotToken
 	}
 	chatID := req.ChatID
@@ -272,7 +279,7 @@ func (s *Server) handleNotifyTest(w http.ResponseWriter, r *http.Request) {
 		chatID = cfg.Telegram.ChatID
 	}
 	msg := fmt.Sprintf("🛸 <b>AgyMate · Telegram 通道验证成功</b>\n实例监听: <code>%s</code>\n时间: <code>%s</code>",
-		cfg.ListenAddr, time.Now().Format("2006-01-02 15:04:05"))
+		html.EscapeString(cfg.ListenAddr), time.Now().Format("2006-01-02 15:04:05"))
 	if err := s.notifier.SendHTML(r.Context(), tok, chatID, msg); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return

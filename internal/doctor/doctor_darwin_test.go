@@ -43,6 +43,92 @@ attributes:
 	}
 }
 
+func TestBuildCLICodesignCheck(t *testing.T) {
+	if _, ok := buildCLICodesignCheck(filepath.Join(t.TempDir(), "missing")); ok {
+		t.Fatal("expected ok=false when binary does not exist")
+	}
+	binPath := filepath.Join(t.TempDir(), "my bin", "agymate")
+	if err := os.MkdirAll(filepath.Dir(binPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(binPath, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	origInspect := cliCodesignInspect
+	origVerify := cliCodesignVerify
+	t.Cleanup(func() {
+		cliCodesignInspect = origInspect
+		cliCodesignVerify = origVerify
+	})
+	cliCodesignVerify = func(string) error { return nil }
+
+	cliCodesignInspect = func(string) (string, error) {
+		return "code object is not signed at all", os.ErrInvalid
+	}
+	c, ok := buildCLICodesignCheck(binPath)
+	if !ok || c.Status != "warn" || !strings.Contains(c.Detail, "'"+binPath+"'") {
+		t.Fatalf("expected warn with shell-quoted path on inspect error, got ok=%v %+v", ok, c)
+	}
+
+	cliCodesignInspect = func(string) (string, error) {
+		return "Identifier=io.agymate.cli\nSignature=adhoc\nTeamIdentifier=not set\n", nil
+	}
+	cliCodesignVerify = func(string) error { return os.ErrPermission }
+	c, ok = buildCLICodesignCheck(binPath)
+	if !ok || c.Status != "warn" || !strings.Contains(c.Summary, "完整性") {
+		t.Fatalf("expected warn when codesign --verify fails, got ok=%v %+v", ok, c)
+	}
+	cliCodesignVerify = func(string) error { return nil }
+
+	cliCodesignInspect = func(string) (string, error) {
+		return "Signature=adhoc\nTeamIdentifier=not set\n", nil
+	}
+	c, ok = buildCLICodesignCheck(binPath)
+	if !ok || c.Status != "warn" || !strings.Contains(c.Summary, "Identifier") {
+		t.Fatalf("expected warn for empty identifier, got ok=%v %+v", ok, c)
+	}
+
+	cliCodesignInspect = func(string) (string, error) {
+		return "Identifier=.agymate.new.1140\nSignature=adhoc\nTeamIdentifier=not set\n", nil
+	}
+	c, ok = buildCLICodesignCheck(binPath)
+	if !ok || c.Status != "warn" || !strings.Contains(c.Summary, ".agymate.new.1140") {
+		t.Fatalf("expected warn for temp identifier, got ok=%v %+v", ok, c)
+	}
+
+	cliCodesignInspect = func(string) (string, error) {
+		return "Identifier=agymate-55554944abcd\nSignature=adhoc\nTeamIdentifier=not set\n", nil
+	}
+	c, ok = buildCLICodesignCheck(binPath)
+	if !ok || c.Status != "warn" || !strings.Contains(c.Summary, "非标准签名标识") {
+		t.Fatalf("expected warn for non-canonical identifier, got ok=%v %+v", ok, c)
+	}
+
+	cliCodesignInspect = func(string) (string, error) {
+		return "Identifier=io.agymate.cli\nSignature=adhoc\nTeamIdentifier=not set\n", nil
+	}
+	c, ok = buildCLICodesignCheck(binPath)
+	if !ok || c.Status != "ok" || !strings.Contains(c.Summary, "io.agymate.cli") {
+		t.Fatalf("expected ok for fixed ad-hoc identifier, got ok=%v %+v", ok, c)
+	}
+
+	cliCodesignInspect = func(string) (string, error) {
+		return "Identifier=io.agymate.cli\nSignature=size=4824\nTeamIdentifier=not set\n", nil
+	}
+	c, ok = buildCLICodesignCheck(binPath)
+	if !ok || c.Status != "ok" || !strings.Contains(c.Summary, "local-cert") {
+		t.Fatalf("expected ok with local-cert fallback, got ok=%v %+v", ok, c)
+	}
+
+	cliCodesignInspect = func(string) (string, error) {
+		return "Identifier=io.agymate.cli\nSignature=size=4824\nTeamIdentifier=ABCDE12345\n", nil
+	}
+	c, ok = buildCLICodesignCheck(binPath)
+	if !ok || c.Status != "ok" || !strings.Contains(c.Summary, "ABCDE12345") {
+		t.Fatalf("expected ok for signed cert identifier, got ok=%v %+v", ok, c)
+	}
+}
+
 func TestRunChecksDarwinFlagsHostKeychainLink(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.Paths.ProfilesDir = t.TempDir()

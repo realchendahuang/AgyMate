@@ -24,9 +24,17 @@ import (
 //go:embed ax_helper.swift
 var embeddedAXHelperSwift []byte
 
+type verifiedHelperCache struct {
+	path    string
+	sum     string
+	modTime time.Time
+	size    int64
+}
+
 var (
 	helperBuildMu     sync.Mutex
 	embeddedHelperSum string
+	helperCache       verifiedHelperCache
 )
 
 func init() {
@@ -42,9 +50,11 @@ func ProbePlatform(helperBinOverride string) PlatformInfo {
 		GOARCH:  runtime.GOARCH,
 		AppPath: defaultGeminiAppPath,
 	}
-	if out, err := exec.Command("/usr/bin/sw_vers", "-productVersion").Output(); err == nil {
+	swCtx, swCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	if out, err := exec.CommandContext(swCtx, "/usr/bin/sw_vers", "-productVersion").Output(); err == nil {
 		info.MacOSVersion = strings.TrimSpace(string(out))
 	}
+	swCancel()
 	major := parseMajorVersion(info.MacOSVersion)
 	switch {
 	case runtime.GOARCH != "arm64":
@@ -74,12 +84,25 @@ func ProbePlatform(helperBinOverride string) PlatformInfo {
 		info.SwiftcPath = swiftc
 	}
 	hp := strings.TrimSpace(helperBinOverride)
-	if hp == "" {
-		hp = DefaultHelperCachePath()
+	isExplicit := hp != ""
+	if !isExplicit {
+		if env := strings.TrimSpace(os.Getenv("AGYMATE_DOCK_HELPER_BIN")); env != "" {
+			hp = env
+			isExplicit = true
+		} else if env := strings.TrimSpace(os.Getenv("GEMINI_APP_RUN_HELPER_BIN")); env != "" {
+			hp = env
+			isExplicit = true
+		} else {
+			hp = DefaultHelperCachePath()
+		}
 	}
 	info.HelperPath = hp
 	if st, err := os.Stat(hp); err == nil && !st.IsDir() && st.Mode().Perm()&0o111 != 0 {
-		info.HelperBuilt = true
+		if isExplicit {
+			info.HelperBuilt = true
+		} else if curSum, rerr := os.ReadFile(hp + ".sha256"); rerr == nil && strings.TrimSpace(string(curSum)) == embeddedHelperSum {
+			info.HelperBuilt = true
+		}
 	}
 	return info
 }
@@ -205,8 +228,14 @@ func (e *Engine) EnsureHelperBinary() (string, error) {
 	defer helperBuildMu.Unlock()
 
 	needBuild := false
-	if st, err := os.Stat(helperPath); err != nil || st.IsDir() {
+	st, serr := os.Stat(helperPath)
+	if serr != nil || st.IsDir() {
 		needBuild = true
+	} else if helperCache.path == helperPath &&
+		helperCache.sum == embeddedHelperSum &&
+		helperCache.modTime.Equal(st.ModTime()) &&
+		helperCache.size == st.Size() {
+		return helperPath, nil
 	} else {
 		curSum, rerr := os.ReadFile(shaPath)
 		if rerr != nil || strings.TrimSpace(string(curSum)) != embeddedHelperSum {
@@ -215,6 +244,13 @@ func (e *Engine) EnsureHelperBinary() (string, error) {
 			needBuild = true
 		} else if helperIsQuarantined(helperPath) {
 			needBuild = true
+		} else {
+			helperCache = verifiedHelperCache{
+				path:    helperPath,
+				sum:     embeddedHelperSum,
+				modTime: st.ModTime(),
+				size:    st.Size(),
+			}
 		}
 	}
 	if !needBuild {
@@ -227,7 +263,7 @@ func (e *Engine) EnsureHelperBinary() (string, error) {
 	}
 
 	dir := filepath.Dir(helperPath)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", fmt.Errorf("创建辅助程序缓存目录失败：%w", err)
 	}
 
@@ -269,16 +305,34 @@ func (e *Engine) EnsureHelperBinary() (string, error) {
 		return "", err
 	}
 	// Best-effort clear quarantine & ad-hoc sign for smooth TCC authorization.
-	if xattr, err := exec.LookPath("xattr"); err == nil {
-		_ = exec.Command(xattr, "-d", "com.apple.quarantine", tmpBinPath).Run()
+	if xattr, err := exec.LookPath("xattr"); err == nil && helperIsQuarantined(tmpBinPath) {
+		xctx, xcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if out, xerr := exec.CommandContext(xctx, xattr, "-d", "com.apple.quarantine", tmpBinPath).CombinedOutput(); xerr != nil {
+			e.logf("警告：清除 gemini-ax-helper quarantine 失败：%v (%s)", xerr, strings.TrimSpace(string(out)))
+		}
+		xcancel()
 	}
 	if codesign, err := exec.LookPath("codesign"); err == nil {
-		_ = exec.Command(codesign, "--force", "--sign", "-", tmpBinPath).Run()
+		cctx, ccancel := context.WithTimeout(context.Background(), 5*time.Second)
+		if out, cerr := exec.CommandContext(cctx, codesign, "--force", "--sign", "-", tmpBinPath).CombinedOutput(); cerr != nil {
+			e.logf("警告：对 gemini-ax-helper 执行 ad-hoc 签名失败：%v (%s)", cerr, strings.TrimSpace(string(out)))
+		}
+		ccancel()
 	}
 	if err := os.Rename(tmpBinPath, helperPath); err != nil {
 		return "", fmt.Errorf("原子替换 gemini-ax-helper 失败：%w", err)
 	}
-	_ = AtomicWriteFile(shaPath, []byte(embeddedHelperSum+"\n"), 0o644)
+	if err := AtomicWriteFile(shaPath, []byte(embeddedHelperSum+"\n"), 0o600); err != nil {
+		e.logf("警告：写入 gemini-ax-helper 校验文件失败：%v", err)
+	}
+	if st, serr := os.Stat(helperPath); serr == nil {
+		helperCache = verifiedHelperCache{
+			path:    helperPath,
+			sum:     embeddedHelperSum,
+			modTime: st.ModTime(),
+			size:    st.Size(),
+		}
+	}
 	return helperPath, nil
 }
 

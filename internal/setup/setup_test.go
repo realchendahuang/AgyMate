@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -93,12 +94,12 @@ func TestSetupInstallMigrateAndCleanUninstall(t *testing.T) {
 		t.Fatalf("expected ListenAddr=127.0.0.1:4778, got %q", rep.ListenAddr)
 	}
 
-	// Verify smooth migration preserved currency while upgrading hudPosition
+	// Verify migration preserves user's explicit bottom-right HUD position and currency.
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatalf("config.Load: %v", err)
 	}
-	if cfg.CDP.HUDPosition != "top-right" || cfg.Pricing.Currency != "CNY" {
+	if cfg.CDP.HUDPosition != "bottom-right" || cfg.Pricing.Currency != "CNY" {
 		t.Fatalf("unexpected migrated config: cdp=%+v pricing=%+v", cfg.CDP, cfg.Pricing)
 	}
 
@@ -197,5 +198,110 @@ func TestResolveHomeSandboxAndTestIsolation(t *testing.T) {
 	gotIso, err := resolveHome("")
 	if err != nil || gotIso != isoHome {
 		t.Fatalf("resolveHome(\"\") in isolated test = (%q, %v), want (%q, nil)", gotIso, err, isoHome)
+	}
+}
+
+func TestCollectPurgeTargetsProtectsSharedParentDir(t *testing.T) {
+	shared := t.TempDir()
+	cfgPath := filepath.Join(shared, "custom-config.json")
+	tokPath := filepath.Join(shared, "custom.token")
+	stateDir := filepath.Join(shared, "agymate")
+	statePath := filepath.Join(stateDir, "state.json")
+
+	targets := collectPurgeTargets(filepath.Join(shared, "home"), cfgPath, tokPath, statePath)
+	for _, tgt := range targets {
+		if tgt == shared {
+			t.Fatalf("purge targets must not include shared parent dir %q: %v", shared, targets)
+		}
+	}
+	if len(targets) != 3 {
+		t.Fatalf("expected [cfgFile, tokFile, agymateDir], got %v", targets)
+	}
+}
+
+func TestStepConfigMigrateRejectsCorruptJSON(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.json")
+	tokPath := filepath.Join(dir, "hub.token")
+	if err := os.WriteFile(cfgPath, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	step, _ := stepConfigMigrate(cfgPath, tokPath, false)
+	if step.Status != "error" {
+		t.Fatalf("expected error on corrupt config.json, got %+v", step)
+	}
+	raw, _ := os.ReadFile(cfgPath)
+	if string(raw) != "{corrupt" {
+		t.Fatalf("corrupt config.json must not be overwritten, got %q", string(raw))
+	}
+}
+
+func TestUninstallSkipsHostServiceAndMagpieWhenIsolated(t *testing.T) {
+	// Case 1: HOME overridden to a temp dir (without setting opts.HomeDir or --no-service).
+	tmpHome := t.TempDir()
+	sharedDir := t.TempDir()
+	cfgPath := filepath.Join(sharedDir, "a.json")
+	keepPath := filepath.Join(sharedDir, "keep.txt")
+	if err := os.WriteFile(cfgPath, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keepPath, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", tmpHome)
+	t.Setenv("AGYMATE_CONFIG", cfgPath)
+	t.Setenv("AGYMATE_STATE", filepath.Join(t.TempDir(), "state.json"))
+	t.Setenv("AGYMATE_HUB_TOKEN", filepath.Join(t.TempDir(), "hub.token"))
+
+	rep := Uninstall(context.Background(), UninstallOptions{PurgeData: true})
+	if !rep.OK {
+		t.Fatalf("expected isolated uninstall OK, got %+v", rep)
+	}
+	for _, st := range rep.Steps {
+		if st.ID == "service" && st.Status != "skipped" {
+			t.Fatalf("expected service step skipped under isolated HOME, got %+v", st)
+		}
+		if st.ID == "magpie" && strings.Contains(st.Summary, "plugin rm") {
+			t.Fatalf("expected host magpie plugin rm skipped under isolated HOME, got %+v", st)
+		}
+	}
+	if _, err := os.Stat(cfgPath); !os.IsNotExist(err) {
+		t.Fatalf("expected isolated cfgPath deleted, stat err=%v", err)
+	}
+	if _, err := os.Stat(keepPath); err != nil {
+		t.Fatalf("expected sibling keep.txt preserved, stat err=%v", err)
+	}
+
+	// Case 2: Only AGYMATE_CONFIG overridden (even if HOME matches real user home).
+	realHome := realUserHome()
+	if realHome != "" {
+		t.Setenv("HOME", realHome)
+		cfgPath2 := filepath.Join(sharedDir, "b.json")
+		if err := os.WriteFile(cfgPath2, []byte(`{}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("AGYMATE_CONFIG", cfgPath2)
+		iso := detectEnvIsolation(realHome, "")
+		if !iso.dataEnvIsolated || iso.homeIsolated {
+			t.Fatalf("expected dataEnvIsolated=true homeIsolated=false, got %+v", iso)
+		}
+		rep2 := Uninstall(context.Background(), UninstallOptions{PurgeData: true})
+		if !rep2.OK {
+			t.Fatalf("expected data-isolated uninstall OK, got %+v", rep2)
+		}
+		for _, id := range []string{"service", "hooks", "sidecar", "plugin", "magpie"} {
+			found := false
+			for _, st := range rep2.Steps {
+				if st.ID == id {
+					found = true
+					if st.Status != "skipped" {
+						t.Fatalf("expected step %q skipped when only AGYMATE_CONFIG is isolated, got %+v", id, st)
+					}
+				}
+			}
+			if !found {
+				t.Fatalf("expected step %q present in report", id)
+			}
+		}
 	}
 }

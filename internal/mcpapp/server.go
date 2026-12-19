@@ -84,7 +84,8 @@ func (s *Server) ServeStdio(ctx context.Context) error {
 
 // ServeStream serves MCP JSON-RPC 2.0 over arbitrary reader/writer streams (used by tests and stdio).
 func (s *Server) ServeStream(ctx context.Context, r io.Reader, w io.Writer) error {
-	reader := bufio.NewReaderSize(r, 1024*1024)
+	const maxLineBytes = 4 << 20 // 4 MiB cap prevents unbounded stdin allocation
+	reader := bufio.NewReaderSize(r, 64*1024)
 	var writeMu sync.Mutex
 
 	writeResp := func(resp rpcResponse) error {
@@ -101,11 +102,28 @@ func (s *Server) ServeStream(ctx context.Context, r io.Reader, w io.Writer) erro
 		return err
 	}
 
+	readBoundedLine := func() ([]byte, error) {
+		var buf []byte
+		for {
+			frag, isPrefix, err := reader.ReadLine()
+			if len(buf)+len(frag) > maxLineBytes {
+				for isPrefix && err == nil {
+					_, isPrefix, err = reader.ReadLine()
+				}
+				return nil, errors.New("JSON-RPC message exceeds maximum line size")
+			}
+			buf = append(buf, frag...)
+			if !isPrefix || err != nil {
+				return buf, err
+			}
+		}
+	}
+
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
-		line, err := reader.ReadBytes('\n')
+		line, err := readBoundedLine()
 		if len(bytes.TrimSpace(line)) > 0 {
 			trimmed := bytes.TrimSpace(line)
 			// Skip HTTP-style headers if a host ever emits Content-Length framing, though stdio uses NDJSON.
@@ -127,6 +145,14 @@ func (s *Server) ServeStream(ctx context.Context, r io.Reader, w io.Writer) erro
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
+			}
+			if strings.Contains(err.Error(), "exceeds maximum line size") {
+				_ = writeResp(rpcResponse{
+					JSONRPC: "2.0",
+					ID:      json.RawMessage("null"),
+					Error:   &rpcError{Code: -32600, Message: err.Error()},
+				})
+				continue
 			}
 			return err
 		}

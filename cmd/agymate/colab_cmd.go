@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -196,19 +198,23 @@ func cmdColab() *cobra.Command {
 					Error   string               `json:"error"`
 					Session colab.ManagedSession `json:"session"`
 				}
-				if json.NewDecoder(resp.Body).Decode(&res) == nil && (res.OK || res.Error != "") {
-					if upJSON {
-						printJSON(res)
-					} else if res.OK {
-						fmt.Printf("✅ VM %s 已就绪: %s (%.1f GiB · 尝试 %d 次 · 截止 %s)\n",
-							res.Session.Name, res.Session.ActualGPU, res.Session.VRAMGiB, res.Session.Attempts,
-							time.Unix(res.Session.DeadlineEpoch, 0).Format("15:04:05"))
-					}
-					if !res.OK {
-						return errors.New(res.Error)
-					}
-					return nil
+				if derr := json.NewDecoder(resp.Body).Decode(&res); derr != nil {
+					return fmt.Errorf("Hub 返回异常响应 (HTTP %d): %w", resp.StatusCode, derr)
 				}
+				if upJSON {
+					printJSON(res)
+				} else if resp.StatusCode < 400 && res.OK {
+					fmt.Printf("✅ VM %s 已就绪: %s (%.1f GiB · 尝试 %d 次 · 截止 %s)\n",
+						res.Session.Name, res.Session.ActualGPU, res.Session.VRAMGiB, res.Session.Attempts,
+						time.Unix(res.Session.DeadlineEpoch, 0).Format("15:04:05"))
+				}
+				if resp.StatusCode >= 400 || !res.OK {
+					if res.Error == "" {
+						return fmt.Errorf("Hub 启动会话失败 (HTTP %d)", resp.StatusCode)
+					}
+					return errors.New(res.Error)
+				}
+				return nil
 			}
 			wb := colab.NewWorkbench(newConfiguredColabCollector(), "", nil)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -246,22 +252,29 @@ func cmdColab() *cobra.Command {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			name := strings.TrimSpace(args[0])
+			if math.IsNaN(extHours) || math.IsInf(extHours, 0) || extHours <= 0 || extHours > 24 {
+				return fmt.Errorf("--hours 必须在 (0, 24] 范围内")
+			}
 			cfg := loadCfg()
 			body, _ := json.Marshal(map[string]any{"addHours": extHours})
-			if resp, err := hubRequest(http.MethodPost, "http://"+cfg.ListenAddr+"/api/colab/sessions/"+name+"/extend", body, 35*time.Second); err == nil {
+			if resp, err := hubRequest(http.MethodPost, "http://"+cfg.ListenAddr+"/api/colab/sessions/"+url.PathEscape(name)+"/extend", body, 35*time.Second); err == nil {
 				defer resp.Body.Close()
 				var res struct {
 					OK      bool                 `json:"ok"`
 					Error   string               `json:"error"`
 					Session colab.ManagedSession `json:"session"`
 				}
-				if json.NewDecoder(resp.Body).Decode(&res) == nil && (res.OK || res.Error != "") {
-					if !res.OK {
-						return errors.New(res.Error)
-					}
-					fmt.Printf("✅ 已为 %s 续时 %.1fh，新截止时间：%s\n", name, extHours, time.Unix(res.Session.DeadlineEpoch, 0).Format("2006-01-02 15:04:05"))
-					return nil
+				if derr := json.NewDecoder(resp.Body).Decode(&res); derr != nil {
+					return fmt.Errorf("Hub 返回异常响应 (HTTP %d): %w", resp.StatusCode, derr)
 				}
+				if resp.StatusCode >= 400 || !res.OK {
+					if res.Error == "" {
+						return fmt.Errorf("Hub 续时失败 (HTTP %d)", resp.StatusCode)
+					}
+					return errors.New(res.Error)
+				}
+				fmt.Printf("✅ 已为 %s 续时 %.1fh，新截止时间：%s\n", name, extHours, time.Unix(res.Session.DeadlineEpoch, 0).Format("2006-01-02 15:04:05"))
+				return nil
 			}
 			wb := colab.NewWorkbench(nil, "", nil)
 			ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
@@ -283,19 +296,23 @@ func cmdColab() *cobra.Command {
 		RunE: func(_ *cobra.Command, args []string) error {
 			name := strings.TrimSpace(args[0])
 			cfg := loadCfg()
-			if resp, err := hubRequest(http.MethodPost, "http://"+cfg.ListenAddr+"/api/colab/sessions/"+name+"/stop", []byte("{}"), 50*time.Second); err == nil {
+			if resp, err := hubRequest(http.MethodPost, "http://"+cfg.ListenAddr+"/api/colab/sessions/"+url.PathEscape(name)+"/stop", []byte("{}"), 50*time.Second); err == nil {
 				defer resp.Body.Close()
 				var res struct {
 					OK    bool   `json:"ok"`
 					Error string `json:"error"`
 				}
-				if json.NewDecoder(resp.Body).Decode(&res) == nil && (res.OK || res.Error != "") {
-					if !res.OK {
-						return errors.New(res.Error)
-					}
-					fmt.Printf("✅ 已关闭隧道并释放 Colab VM: %s\n", name)
-					return nil
+				if derr := json.NewDecoder(resp.Body).Decode(&res); derr != nil {
+					return fmt.Errorf("Hub 返回异常响应 (HTTP %d): %w", resp.StatusCode, derr)
 				}
+				if resp.StatusCode >= 400 || !res.OK {
+					if res.Error == "" {
+						return fmt.Errorf("Hub 停止会话失败 (HTTP %d)", resp.StatusCode)
+					}
+					return errors.New(res.Error)
+				}
+				fmt.Printf("✅ 已关闭隧道并释放 Colab VM: %s\n", name)
+				return nil
 			}
 			wb := colab.NewWorkbench(nil, "", nil)
 			ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
@@ -327,14 +344,18 @@ func cmdColab() *cobra.Command {
 						Error  string           `json:"error"`
 						Tunnel colab.TunnelView `json:"tunnel"`
 					}
-					if json.NewDecoder(resp.Body).Decode(&res) == nil && (res.OK || res.Error != "") {
-						if !res.OK {
-							return errors.New(res.Error)
-						}
-						fmt.Printf("✅ 本地回环隧道已托管给 Hub: %s -> %s:%d (id=%s · state=%s)\n",
-							res.Tunnel.LocalURL, res.Tunnel.Session, res.Tunnel.RemotePort, res.Tunnel.ID, res.Tunnel.State)
-						return nil
+					if derr := json.NewDecoder(resp.Body).Decode(&res); derr != nil {
+						return fmt.Errorf("Hub 返回异常响应 (HTTP %d): %w", resp.StatusCode, derr)
 					}
+					if resp.StatusCode >= 400 || !res.OK {
+						if res.Error == "" {
+							return fmt.Errorf("Hub 创建隧道失败 (HTTP %d)", resp.StatusCode)
+						}
+						return errors.New(res.Error)
+					}
+					fmt.Printf("✅ 本地回环隧道已托管给 Hub: %s -> %s:%d (id=%s · state=%s)\n",
+						res.Tunnel.LocalURL, res.Tunnel.Session, res.Tunnel.RemotePort, res.Tunnel.ID, res.Tunnel.State)
+					return nil
 				}
 			}
 			wb := colab.NewWorkbench(nil, "", nil)
@@ -414,23 +435,28 @@ func cmdColab() *cobra.Command {
 		Use:     "deployments",
 		Aliases: []string{"ls", "workbench"},
 		Short:   "查看受管 Colab GPU 会话、模型部署进度与本地回环隧道",
-		Run: func(_ *cobra.Command, _ []string) {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			cfg := loadCfg()
 			var snap colab.WorkbenchSnapshot
 			if resp, err := hubRequest(http.MethodGet, "http://"+cfg.ListenAddr+"/api/colab/workbench", nil, 8*time.Second); err == nil {
 				defer resp.Body.Close()
-				_ = json.NewDecoder(resp.Body).Decode(&snap)
+				if resp.StatusCode >= 400 {
+					return fmt.Errorf("Hub 查询失败 (HTTP %d)", resp.StatusCode)
+				}
+				if derr := json.NewDecoder(resp.Body).Decode(&snap); derr != nil {
+					return fmt.Errorf("Hub 返回异常 JSON: %w", derr)
+				}
 			} else {
 				wb := colab.NewWorkbench(newConfiguredColabCollector(), "", nil)
 				snap = wb.Snapshot(context.Background(), false)
 			}
 			if listJSON {
 				printJSON(snap)
-				return
+				return nil
 			}
 			if len(snap.Deployments) == 0 && len(snap.Sessions) == 0 && len(snap.Tunnels) == 0 {
 				fmt.Println("当前没有受管 Colab GPU 会话或模型部署。")
-				return
+				return nil
 			}
 			if len(snap.Deployments) > 0 {
 				tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
@@ -459,6 +485,7 @@ func cmdColab() *cobra.Command {
 				}
 				_ = tw.Flush()
 			}
+			return nil
 		},
 	}
 	deploymentsCmd.Flags().BoolVar(&listJSON, "json", false, "以 JSON 格式输出")
@@ -533,12 +560,16 @@ func removeColabViaHubOrCLI(cfg config.Config, email string) (bool, colab.Snapsh
 			Error   string         `json:"error"`
 			Colab   colab.Snapshot `json:"colab"`
 		}
-		if json.NewDecoder(resp.Body).Decode(&out) == nil && (out.OK || out.Error != "") {
-			if out.Error != "" {
-				return out.Removed, out.Colab, errors.New(out.Error)
-			}
-			return out.Removed, out.Colab, nil
+		if derr := json.NewDecoder(resp.Body).Decode(&out); derr != nil {
+			return false, colab.Snapshot{}, fmt.Errorf("Hub 返回异常响应 (HTTP %d): %w", resp.StatusCode, derr)
 		}
+		if resp.StatusCode >= 400 || !out.OK {
+			if out.Error == "" {
+				return out.Removed, out.Colab, fmt.Errorf("Hub 解绑失败 (HTTP %d)", resp.StatusCode)
+			}
+			return out.Removed, out.Colab, errors.New(out.Error)
+		}
+		return out.Removed, out.Colab, nil
 	}
 	st := config.LoadState("")
 	c := colab.NewCollector()
@@ -564,12 +595,16 @@ func nukeColabViaHubOrCLI(cfg config.Config, account string) (colab.NukeResult, 
 			Nuke  colab.NukeResult `json:"nuke"`
 			Colab colab.Snapshot   `json:"colab"`
 		}
-		if json.NewDecoder(resp.Body).Decode(&payload) == nil && (payload.OK || payload.Error != "") {
-			if payload.Error != "" {
-				return payload.Nuke, payload.Colab, errors.New(payload.Error)
-			}
-			return payload.Nuke, payload.Colab, nil
+		if derr := json.NewDecoder(resp.Body).Decode(&payload); derr != nil {
+			return colab.NukeResult{}, colab.Snapshot{}, fmt.Errorf("Hub 返回异常响应 (HTTP %d): %w", resp.StatusCode, derr)
 		}
+		if resp.StatusCode >= 400 || !payload.OK {
+			if payload.Error == "" {
+				return payload.Nuke, payload.Colab, fmt.Errorf("Hub 清场失败 (HTTP %d)", resp.StatusCode)
+			}
+			return payload.Nuke, payload.Colab, errors.New(payload.Error)
+		}
+		return payload.Nuke, payload.Colab, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 	defer cancel()

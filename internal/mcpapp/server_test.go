@@ -25,7 +25,7 @@ func isolateMCPEnv(t *testing.T) config.Config {
 	mockHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/overview" {
-			_, _ = w.Write([]byte(`{"version":"0.7.2","accounts":[],"instances":[],"todaySummary":{},"burnRate15m":{},"monthRoi":{}}`))
+			_, _ = w.Write([]byte(`{"version":"0.8.0","accounts":[],"instances":[],"todaySummary":{},"burnRate15m":{},"monthRoi":{}}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"ok":true}`))

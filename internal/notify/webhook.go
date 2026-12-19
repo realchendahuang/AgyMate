@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -28,6 +29,10 @@ func PlainTextFromHTML(messageHTML string) string {
 	return strings.TrimSpace(html.UnescapeString(stripped))
 }
 
+func hostMatchesDomain(host, domain string) bool {
+	return host == domain || strings.HasSuffix(host, "."+domain)
+}
+
 // DetectWebhookFormat resolves "auto" into a concrete provider format based on webhook URL host.
 func DetectWebhookFormat(rawURL, configured string) string {
 	fmtName := config.NormalizeWebhookFormat(configured)
@@ -38,23 +43,109 @@ func DetectWebhookFormat(rawURL, configured string) string {
 	if err != nil {
 		return "generic"
 	}
-	host := strings.ToLower(u.Hostname())
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
 	switch {
-	case strings.Contains(host, "discord.com") || strings.Contains(host, "discordapp.com"):
+	case hostMatchesDomain(host, "discord.com") || hostMatchesDomain(host, "discordapp.com"):
 		return "discord"
-	case strings.Contains(host, "hooks.slack.com"):
+	case hostMatchesDomain(host, "hooks.slack.com"):
 		return "slack"
-	case strings.Contains(host, "feishu.cn") || strings.Contains(host, "larksuite.com"):
+	case hostMatchesDomain(host, "feishu.cn") || hostMatchesDomain(host, "larksuite.com"):
 		return "feishu"
-	case strings.Contains(host, "oapi.dingtalk.com"):
+	case hostMatchesDomain(host, "oapi.dingtalk.com"):
 		return "dingtalk"
-	case strings.Contains(host, "qyapi.weixin.qq.com"):
+	case hostMatchesDomain(host, "qyapi.weixin.qq.com"):
 		return "wecom"
-	case strings.Contains(host, "api.day.app"):
+	case hostMatchesDomain(host, "api.day.app"):
 		return "bark"
 	default:
 		return "generic"
 	}
+}
+
+func isBlockedWebhookIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if v4 := ip.To4(); v4 != nil {
+		ip = v4
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
+func validateWebhookURL(ctx context.Context, rawURL string, allowLoopback bool) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("Webhook URL 格式无效（仅支持 http:// 或 https://）")
+	}
+	if allowLoopback {
+		return u, nil
+	}
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(u.Hostname()), "."))
+	if host == "" {
+		return nil, fmt.Errorf("Webhook URL 缺少主机名")
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "metadata.google.internal" {
+		return nil, fmt.Errorf("Webhook URL 不允许指向本机或内网元数据地址: %s", host)
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedWebhookIP(ip) {
+			return nil, fmt.Errorf("Webhook URL 不允许指向回环、私网或链路本地地址: %s", host)
+		}
+		return u, nil
+	}
+	// Resolve DNS best-effort to block domains pointing at loopback/private/metadata IPs.
+	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if ips, err := net.DefaultResolver.LookupIPAddr(lookupCtx, host); err == nil {
+		for _, addr := range ips {
+			if isBlockedWebhookIP(addr.IP) {
+				return nil, fmt.Errorf("Webhook URL 解析到受限地址 (%s)", addr.IP.String())
+			}
+		}
+	}
+	return u, nil
+}
+
+func (c *Client) webhookHTTPClient() *http.Client {
+	base := c.client()
+	clone := *base
+	clone.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &clone
+}
+
+func checkProviderWebhookError(provider string, body []byte) error {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	switch provider {
+	case "feishu":
+		var resp struct {
+			Code          int    `json:"code"`
+			Msg           string `json:"msg"`
+			StatusCode    int    `json:"StatusCode"`
+			StatusMessage string `json:"StatusMessage"`
+		}
+		if json.Unmarshal(trimmed, &resp) == nil {
+			if resp.Code != 0 {
+				return fmt.Errorf("Webhook (feishu) 返回错误 code=%d: %s", resp.Code, resp.Msg)
+			}
+			if resp.StatusCode != 0 {
+				return fmt.Errorf("Webhook (feishu) 返回错误 StatusCode=%d: %s", resp.StatusCode, resp.StatusMessage)
+			}
+		}
+	case "dingtalk", "wecom":
+		var resp struct {
+			ErrCode int    `json:"errcode"`
+			ErrMsg  string `json:"errmsg"`
+		}
+		if json.Unmarshal(trimmed, &resp) == nil && resp.ErrCode != 0 {
+			return fmt.Errorf("Webhook (%s) 返回错误 errcode=%d: %s", provider, resp.ErrCode, resp.ErrMsg)
+		}
+	}
+	return nil
 }
 
 // SendWebhook posts a notification payload formatted for generic or mainstream webhook providers.
@@ -63,9 +154,8 @@ func (c *Client) SendWebhook(ctx context.Context, webhookURL, format, secret, ti
 	if webhookURL == "" {
 		return fmt.Errorf("请先配置 Webhook URL")
 	}
-	u, err := url.Parse(webhookURL)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return fmt.Errorf("Webhook URL 格式无效（仅支持 http:// 或 https://）")
+	if _, err := validateWebhookURL(ctx, webhookURL, c.allowLoopback); err != nil {
+		return err
 	}
 
 	plain := PlainTextFromHTML(messageHTML)
@@ -127,7 +217,7 @@ func (c *Client) SendWebhook(ctx context.Context, webhookURL, format, secret, ti
 		req.Header.Set("X-AgyMate-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	}
 
-	resp, err := c.client().Do(req)
+	resp, err := c.webhookHTTPClient().Do(req)
 	if err != nil {
 		return err
 	}
@@ -136,6 +226,9 @@ func (c *Client) SendWebhook(ctx context.Context, webhookURL, format, secret, ti
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("Webhook (%s) 返回 HTTP %d: %s", provider, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	if err := checkProviderWebhookError(provider, body); err != nil {
+		return err
 	}
 	return nil
 }

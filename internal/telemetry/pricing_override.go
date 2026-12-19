@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -28,15 +29,18 @@ type PricingOverrides struct {
 }
 
 type pricingCacheState struct {
-	mu      sync.RWMutex
-	path    string
-	exists  bool
-	mtime   int64
-	size    int64
-	gen     uint64
-	enums   map[uint64]string
-	rules   []compiledPricingRule
-	checked bool
+	mu           sync.RWMutex
+	path         string
+	exists       bool
+	mtime        int64
+	size         int64
+	gen          uint64
+	enums        map[uint64]string
+	rules        []compiledPricingRule
+	checked      bool
+	lastErrMtime int64
+	lastErrSize  int64
+	lastErrPath  string
 }
 
 type compiledPricingRule struct {
@@ -126,9 +130,15 @@ func loadActivePricingOverridesWithGen() (map[uint64]string, []compiledPricingRu
 	}
 	var doc PricingOverrides
 	if jerr := json.Unmarshal(raw, &doc); jerr != nil {
-		pricingCache.mu.RLock()
+		pricingCache.mu.Lock()
+		if pricingCache.lastErrPath != p || pricingCache.lastErrMtime != mt || pricingCache.lastErrSize != sz {
+			pricingCache.lastErrPath = p
+			pricingCache.lastErrMtime = mt
+			pricingCache.lastErrSize = sz
+			fmt.Fprintf(os.Stderr, "[agymate] warning: failed to parse pricing override %s: %v\n", p, jerr)
+		}
 		enums, rules, gen := pricingCache.enums, pricingCache.rules, pricingCache.gen
-		pricingCache.mu.RUnlock()
+		pricingCache.mu.Unlock()
 		return enums, rules, gen
 	}
 
@@ -190,18 +200,4 @@ func matchPricingOverride(low string, rules []compiledPricingRule) (ModelPricing
 		}
 	}
 	return ModelPricing{}, false
-}
-
-func lookupPricingOverride(low string) (ModelPricing, bool) {
-	_, rules := loadActivePricingOverrides()
-	return matchPricingOverride(low, rules)
-}
-
-func lookupEnumOverride(me uint64) (string, bool) {
-	enums, _ := loadActivePricingOverrides()
-	if len(enums) == 0 {
-		return "", false
-	}
-	name, ok := enums[me]
-	return name, ok
 }

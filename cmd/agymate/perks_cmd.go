@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -80,46 +81,61 @@ func cmdPerks() *cobra.Command {
 	claimCmd.Flags().StringVar(&claimTier, "tier", "", "套餐档位 (auto | ultra_20x | ultra_5x | pro)")
 
 	var verifyKey string
+	var verifyKeyStdin bool
 	var saveKey bool
 	var keyJSON bool
 	verifyCmd := &cobra.Command{
 		Use:   "verify-key",
-		Short: "本地直连验证 GEMINI_API_KEY 可用模型与延迟（支持 --save 安全落盘至 0600 文件）",
+		Short: "本地直连验证 GEMINI_API_KEY 可用模型与延迟（支持 --key-stdin 与 --save 安全落盘至 0600 文件）",
 		RunE: func(_ *cobra.Command, _ []string) error {
 			cfg := loadCfg()
 			mgr := perks.NewManager()
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 
+			inputKey := strings.TrimSpace(verifyKey)
+			if verifyKeyStdin {
+				raw, rerr := io.ReadAll(io.LimitReader(os.Stdin, 4096))
+				if rerr != nil {
+					return fmt.Errorf("从 stdin 读取 API Key 失败: %w", rerr)
+				}
+				inputKey = strings.TrimSpace(string(raw))
+			} else if inputKey != "" && !keyJSON {
+				fmt.Fprintln(os.Stderr, "提示：建议改用 --key-stdin 或 GEMINI_API_KEY 环境变量，避免密钥进入命令行参数或 shell 历史。")
+			}
+
 			var st perks.APIKeyStatus
 			if saveKey {
-				if strings.TrimSpace(verifyKey) == "" {
-					return errors.New("使用 --save 时请通过 --key 传入 API Key")
+				if inputKey == "" {
+					return errors.New("使用 --save 时请通过 --key-stdin（推荐）或 --key 传入 API Key")
 				}
 				var err error
-				st, err = mgr.SaveAndVerifyKey(ctx, verifyKey, true)
+				st, err = mgr.SaveAndVerifyKey(ctx, inputKey, true)
 				if err != nil {
 					return err
 				}
 				// Notify running Hub so UI refreshes immediately.
 				_, _ = hubRequest(http.MethodPost, "http://"+cfg.ListenAddr+"/api/perks/probe", []byte("{}"), 5*time.Second)
 			} else {
-				st = mgr.VerifyCurrentKey(ctx, verifyKey)
+				st = mgr.VerifyCurrentKey(ctx, inputKey)
 			}
 			if keyJSON {
 				printJSON(st)
+				if !st.Verified {
+					return errors.New(emptyFallback(st.Error, "GEMINI_API_KEY 验活未通过"))
+				}
 				return nil
 			}
 			if st.Verified {
 				fmt.Printf("✅ GEMINI_API_KEY 验活通过 (%s · 来源=%s · %dms)\n", st.Masked, st.Source, st.LatencyMs)
 				fmt.Printf("   可见模型数: %d | 代表模型: %s\n", st.ModelCount, strings.Join(st.SampleModels, ", "))
-			} else {
-				fmt.Printf("❌ GEMINI_API_KEY 验活未通过 (%s): %s\n", st.Masked, st.Error)
+				return nil
 			}
-			return nil
+			return fmt.Errorf("GEMINI_API_KEY 验活未通过 (%s): %s", st.Masked, st.Error)
 		},
 	}
 	verifyCmd.Flags().StringVar(&verifyKey, "key", "", "待测试/保存的 GEMINI_API_KEY（留空则读取环境变量或本地 0600 文件）")
+	verifyCmd.Flags().BoolVar(&verifyKeyStdin, "key-stdin", false, "从 stdin 读取 API Key（避免进入 ps 与 shell 历史）")
 	verifyCmd.Flags().BoolVar(&saveKey, "save", false, "保存到 ~/.config/agymate/gemini_api_key (0600)")
 	verifyCmd.Flags().BoolVar(&keyJSON, "json", false, "以 JSON 格式输出")
 
@@ -132,26 +148,51 @@ func cmdPerks() *cobra.Command {
 		Short: "输出或直接执行防反薅 GCP 预算告警创建命令（默认月赠金的 95%）",
 		RunE: func(_ *cobra.Command, _ []string) error {
 			cfg := loadCfg()
-			snap := fetchPerksViaHubOrLocal(cfg, true)
-			amt := budgetAmount
-			if amt <= 0 {
-				amt = snap.Plan.RecommendedGuardUSD
-			}
 			acct := strings.TrimSpace(budgetBilling)
-			if acct == "" {
-				acct = snap.GCloud.ProjectBillingAccount
-				if acct == "" {
-					acct = snap.GCloud.PrimaryBillingID
-				}
-			}
 			proj := strings.TrimSpace(budgetProject)
-			if proj == "" {
-				proj = snap.GCloud.ActiveProject
+			amt := budgetAmount
+			// Avoid an unnecessary 20s probe when caller supplied billing account and amount explicitly.
+			if acct == "" || amt <= 0 {
+				snap := fetchPerksViaHubOrLocal(cfg, true)
+				if amt <= 0 {
+					amt = snap.Plan.RecommendedGuardUSD
+				}
+				if acct == "" {
+					acct = snap.GCloud.ProjectBillingAccount
+					if acct == "" {
+						acct = snap.GCloud.PrimaryBillingID
+					}
+				}
+				if proj == "" {
+					proj = snap.GCloud.ActiveProject
+				}
 			}
 			if !budgetApply {
 				fmt.Println("# 防反薅 GCP 预算告警命令（触发 50%/80%/95%/100% 预警）：")
 				fmt.Println(perks.BuildBudgetCreateCommand(acct, proj, amt))
 				fmt.Println("\n提示：确认账号无误后可追加 `--apply` 直接执行，或在 GCP Console 手动配置。")
+				return nil
+			}
+			body, _ := json.Marshal(map[string]any{
+				"billingAccountId": acct,
+				"projectId":        proj,
+				"amountUsd":        amt,
+			})
+			if resp, err := hubRequest(http.MethodPost, "http://"+cfg.ListenAddr+"/api/perks/budget-create", body, 25*time.Second); err == nil {
+				defer resp.Body.Close()
+				var out struct {
+					OK     bool   `json:"ok"`
+					Output string `json:"output"`
+					Error  string `json:"error"`
+				}
+				if derr := json.NewDecoder(resp.Body).Decode(&out); derr != nil {
+					return fmt.Errorf("Hub 返回异常响应 (HTTP %d): %w", resp.StatusCode, derr)
+				}
+				if resp.StatusCode >= 400 || !out.OK {
+					return errors.New(emptyFallback(out.Error, fmt.Sprintf("Hub 创建预算失败 (HTTP %d)", resp.StatusCode)))
+				}
+				fmt.Println("✅ 预算告警已创建：")
+				fmt.Println(out.Output)
 				return nil
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -263,6 +304,13 @@ func printPerksSnapshot(snap perks.Snapshot) {
 func emptyDash(s string) string {
 	if strings.TrimSpace(s) == "" {
 		return "-"
+	}
+	return s
+}
+
+func emptyFallback(s, fallback string) string {
+	if strings.TrimSpace(s) == "" {
+		return fallback
 	}
 	return s
 }

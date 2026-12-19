@@ -13,7 +13,10 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/realchendahuang/AgyMate/internal/config"
 )
 
 const (
@@ -22,20 +25,35 @@ const (
 	gcpBudgetsURL      = "https://console.cloud.google.com/billing/budgets"
 	julesURL           = "https://jules.google.com/"
 	flowURL            = "https://labs.google/fx/tools/flow"
-	colabHomeURL       = "https://colab.research.google.com/"
 )
 
 var (
 	billingIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{3,40}$`)
 	projectIDRe = regexp.MustCompile(`^[a-z][a-z0-9-]{3,40}$`)
+	safeShellRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 )
+
+func hostHomeDir() string {
+	if h := strings.TrimSpace(config.HostHomeDir()); h != "" {
+		return h
+	}
+	h, _ := os.UserHomeDir()
+	return h
+}
+
+func posixQuoteIfNeeded(s string) string {
+	if safeShellRe.MatchString(s) {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
+}
 
 // FindGCloudBinary searches PATH and standard SDK locations for the `gcloud` binary.
 func FindGCloudBinary() string {
 	if p, err := exec.LookPath("gcloud"); err == nil && p != "" {
 		return p
 	}
-	home, _ := os.UserHomeDir()
+	home := hostHomeDir()
 	var candidates []string
 	if runtime.GOOS == "windows" {
 		if localApp := os.Getenv("LOCALAPPDATA"); localApp != "" {
@@ -84,20 +102,42 @@ func ProbeGCloud(ctx context.Context, recommendedBudgetUSD float64) GCloudAudit 
 	audit.Installed = true
 	audit.BinaryPath = bin
 
-	// 1. Active account
-	if out, err := runGCloud(ctx, bin, 6*time.Second, "auth", "list", "--filter=status:ACTIVE", "--format=json"); err == nil {
-		audit.ActiveAccount = parseActiveAccountJSON(out)
+	// 1-3. Run independent read-only gcloud checks concurrently to keep refresh snappy.
+	var (
+		wg         sync.WaitGroup
+		acctOut    string
+		acctErr    error
+		projOut    string
+		projErr    error
+		billingOut string
+		billingErr error
+	)
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		acctOut, acctErr = runGCloud(ctx, bin, 5*time.Second, "auth", "list", "--filter=status:ACTIVE", "--format=json")
+	}()
+	go func() {
+		defer wg.Done()
+		projOut, projErr = runGCloud(ctx, bin, 5*time.Second, "config", "get-value", "project")
+	}()
+	go func() {
+		defer wg.Done()
+		billingOut, billingErr = runGCloud(ctx, bin, 6*time.Second, "billing", "accounts", "list", "--format=json")
+	}()
+	wg.Wait()
+
+	if acctErr == nil {
+		audit.ActiveAccount = parseActiveAccountJSON(acctOut)
 	}
-	// 2. Active project
-	if out, err := runGCloud(ctx, bin, 5*time.Second, "config", "get-value", "project"); err == nil {
-		proj := strings.TrimSpace(out)
+	if projErr == nil {
+		proj := strings.TrimSpace(projOut)
 		if proj != "" && !strings.EqualFold(proj, "(unset)") {
 			audit.ActiveProject = proj
 		}
 	}
-	// 3. Billing accounts
-	if out, err := runGCloud(ctx, bin, 8*time.Second, "billing", "accounts", "list", "--format=json"); err == nil {
-		audit.BillingAccounts = parseBillingAccountsJSON(out)
+	if billingErr == nil {
+		audit.BillingAccounts = parseBillingAccountsJSON(billingOut)
 		for _, ba := range audit.BillingAccounts {
 			if ba.Open {
 				audit.PrimaryBillingID = ba.ID
@@ -110,12 +150,12 @@ func ProbeGCloud(ctx context.Context, recommendedBudgetUSD float64) GCloudAudit 
 	} else if audit.ActiveAccount == "" {
 		audit.Error = "gcloud 尚未登录，请先执行 `gcloud auth login`"
 	} else {
-		audit.Error = fmt.Sprintf("读取结算账号失败：%s", compactErr(err))
+		audit.Error = fmt.Sprintf("读取结算账号失败：%s", compactErr(billingErr))
 	}
 
 	// 4. Project billing link
 	if audit.ActiveProject != "" {
-		if out, err := runGCloud(ctx, bin, 8*time.Second, "billing", "projects", "describe", audit.ActiveProject, "--format=json"); err == nil {
+		if out, err := runGCloud(ctx, bin, 6*time.Second, "billing", "projects", "describe", audit.ActiveProject, "--format=json"); err == nil {
 			linked, acct := parseProjectBillingJSON(out)
 			audit.ProjectBillingLinked = linked
 			audit.ProjectBillingAccount = acct
@@ -131,10 +171,11 @@ func ProbeGCloud(ctx context.Context, recommendedBudgetUSD float64) GCloudAudit 
 		targetBilling = audit.PrimaryBillingID
 	}
 	if targetBilling != "" {
-		if out, err := runGCloud(ctx, bin, 8*time.Second, "billing", "budgets", "list", "--billing-account="+targetBilling, "--format=json"); err == nil {
+		if out, err := runGCloud(ctx, bin, 6*time.Second, "billing", "budgets", "list", "--billing-account="+targetBilling, "--format=json"); err == nil {
 			audit.Budgets = parseBillingBudgetsJSON(out)
 			for _, b := range audit.Budgets {
-				if b.AmountUSD > 0 && b.AmountUSD <= recommendedBudgetUSD*1.15 {
+				currOK := b.CurrencyCode == "" || strings.EqualFold(b.CurrencyCode, "USD")
+				if currOK && b.AmountUSD > 0 && b.AmountUSD <= recommendedBudgetUSD*1.15 {
 					audit.HasBudgetGuard = true
 					break
 				}
@@ -157,13 +198,16 @@ func BuildBudgetCreateCommand(billingAcctID, projectID string, amountUSD float64
 		amountUSD = 95
 	}
 	acct := strings.TrimSpace(billingAcctID)
-	if acct == "" {
-		acct = "<BILLING_ACCOUNT_ID>"
+	acctArg := acct
+	if acct == "" || acct == "<BILLING_ACCOUNT_ID>" {
+		acctArg = "<BILLING_ACCOUNT_ID>"
+	} else {
+		acctArg = posixQuoteIfNeeded(acct)
 	}
 	amtStr := fmt.Sprintf("%.0fUSD", amountUSD)
 	parts := []string{
 		"gcloud billing budgets create",
-		"--billing-account=" + acct,
+		"--billing-account=" + acctArg,
 		fmt.Sprintf("--display-name=\"AgyMate-Monthly-Credit-Guard-$%.0f\"", amountUSD),
 		"--budget-amount=" + amtStr,
 		"--credit-types-treatment=include-all-credits",
@@ -173,7 +217,7 @@ func BuildBudgetCreateCommand(billingAcctID, projectID string, amountUSD float64
 		"--threshold-rule=percent=1.0",
 	}
 	if proj := strings.TrimSpace(projectID); proj != "" && projectIDRe.MatchString(proj) {
-		parts = append(parts, "--filter-projects=projects/"+proj)
+		parts = append(parts, "--filter-projects=projects/"+posixQuoteIfNeeded(proj))
 	}
 	return strings.Join(parts, " \\\n  ")
 }
@@ -220,7 +264,19 @@ func runGCloud(ctx context.Context, bin string, timeout time.Duration, args ...s
 	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(tctx, bin, args...)
-	cmd.Env = append(os.Environ(), "CLOUDSDK_CORE_DISABLE_PROMPTS=1")
+	env := make([]string, 0, len(os.Environ())+2)
+	home := hostHomeDir()
+	for _, kv := range os.Environ() {
+		if home != "" && strings.HasPrefix(kv, "HOME=") {
+			continue
+		}
+		env = append(env, kv)
+	}
+	if home != "" {
+		env = append(env, "HOME="+home)
+	}
+	env = append(env, "CLOUDSDK_CORE_DISABLE_PROMPTS=1")
+	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

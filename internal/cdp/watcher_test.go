@@ -545,7 +545,7 @@ const sr = host.shadowRoot;
 assert.strictEqual(sr.getElementById('tb-badge').textContent, 'P4');
 assert.strictEqual(sr.getElementById('tb-c-val').textContent, '35%');
 assert.strictEqual(sr.getElementById('tb-q-val').textContent, '74%');
-assert.strictEqual(sr.getElementById('tb-tps').textContent, '64.5 tok/s');
+assert.strictEqual(sr.getElementById('tb-tps').textContent, '64.5 t/s');
 
 // Composer ring mounted inside footerLeft beside Turbo
 const composerHosts = document.querySelectorAll('[data-agymate-composer-host]');

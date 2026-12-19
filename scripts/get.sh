@@ -10,13 +10,43 @@ REPO="${AGYMATE_REPO:-realchendahuang/AgyMate}"
 VERSION="${AGYMATE_VERSION:-latest}"
 PREFIX_BIN="${AGYMATE_PREFIX_BIN:-${HOME}/.local/bin}"
 SKIP_SETUP=0
-SETUP_ARGS=""
-
-for arg in "$@"; do
+orig_count=$#
+i=0
+expect_val=0
+while [ "$i" -lt "$orig_count" ]; do
+  arg="$1"
+  shift
+  if [ "$expect_val" -eq 1 ]; then
+    set -- "$@" "$arg"
+    expect_val=0
+    i=$((i + 1))
+    continue
+  fi
   case "$arg" in
-    --no-setup) SKIP_SETUP=1 ;;
-    *) SETUP_ARGS="${SETUP_ARGS} ${arg}" ;;
+    --no-setup)
+      SKIP_SETUP=1
+      ;;
+    --dry-run|--minimal|--no-service|--no-hooks|--no-sidecar|--no-plugin|--with-magpie|--no-magpie|--no-wait|--json)
+      set -- "$@" "$arg"
+      ;;
+    --bin|--magpie-dev-dir)
+      if [ $((i + 1)) -ge "$orig_count" ]; then
+        echo "error: flag '${arg}' requires a value" >&2
+        exit 1
+      fi
+      set -- "$@" "$arg"
+      expect_val=1
+      ;;
+    --bin=*|--magpie-dev-dir=*)
+      set -- "$@" "$arg"
+      ;;
+    *)
+      echo "error: unsupported installer argument '${arg}'" >&2
+      echo "supported flags: --no-setup --dry-run --minimal --no-service --no-hooks --no-sidecar --no-plugin --with-magpie --no-magpie --no-wait --json --bin <path> --magpie-dev-dir <path>" >&2
+      exit 1
+      ;;
   esac
+  i=$((i + 1))
 done
 
 need_cmd() {
@@ -51,7 +81,19 @@ esac
 
 if [ "$VERSION" = "latest" ]; then
   API_URL="https://api.github.com/repos/${REPO}/releases/latest"
-  VERSION="$(curl -fsSL "$API_URL" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
+  GH_AUTH_TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+  if [ -n "$GH_AUTH_TOKEN" ]; then
+    API_RESP="$(curl -fsSL -H "Authorization: Bearer ${GH_AUTH_TOKEN}" "$API_URL" 2>&1)" || {
+      echo "error: failed to query ${API_URL}: ${API_RESP}" >&2
+      exit 1
+    }
+  else
+    API_RESP="$(curl -fsSL "$API_URL" 2>&1)" || {
+      echo "error: failed to query ${API_URL} (GitHub API rate limit or network error). Retry with AGYMATE_VERSION=vX.Y.Z or GITHUB_TOKEN=<token>." >&2
+      exit 1
+    }
+  fi
+  VERSION="$(printf '%s\n' "$API_RESP" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)"
   if [ -z "$VERSION" ]; then
     echo "error: failed to resolve latest release tag from ${API_URL}" >&2
     exit 1
@@ -63,14 +105,21 @@ ARCHIVE="agymate_${VER_NUM}_${OS}_${ARCH}.tar.gz"
 BASE_URL="https://github.com/${REPO}/releases/download/${VERSION}"
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+TMP_BIN=""
+cleanup() {
+  rm -rf "$TMP_DIR"
+  if [ -n "$TMP_BIN" ]; then
+    rm -f "$TMP_BIN"
+  fi
+}
+trap cleanup EXIT
 
 echo "==> Downloading AgyMate ${VERSION} (${OS}/${ARCH})..."
 curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${TMP_DIR}/${ARCHIVE}"
 curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMP_DIR}/checksums.txt"
 
 echo "==> Verifying SHA256 checksum..."
-EXPECTED_SHA="$(awk -v f="$ARCHIVE" '$2 == f {print $1}' "${TMP_DIR}/checksums.txt")"
+EXPECTED_SHA="$(awk -v f="$ARCHIVE" '{ sub(/\r$/, ""); sub(/^\*/, "", $2); if ($2 == f) { print $1; exit } }' "${TMP_DIR}/checksums.txt")"
 if [ -z "$EXPECTED_SHA" ]; then
   echo "error: archive '${ARCHIVE}' not found in checksums.txt" >&2
   exit 1
@@ -94,9 +143,15 @@ TMP_BIN="${PREFIX_BIN}/.agymate.new.$$"
 cp "${TMP_DIR}/agymate" "${TMP_BIN}"
 chmod 755 "${TMP_BIN}"
 if [ "$OS" = "darwin" ] && command -v codesign >/dev/null 2>&1; then
-  codesign --force --sign - "${TMP_BIN}" >/dev/null 2>&1 || true
+  SIGN_ID="${AGYMATE_CODESIGN_IDENTITY:--}"
+  if [ "$SIGN_ID" = "-" ]; then
+    codesign --force --identifier io.agymate.cli --sign - "${TMP_BIN}" >/dev/null 2>&1 || echo "warn: ad-hoc codesign failed for ${TMP_BIN}" >&2
+  else
+    codesign --force --options runtime --timestamp --identifier io.agymate.cli --sign "$SIGN_ID" "${TMP_BIN}"
+  fi
 fi
 mv -f "${TMP_BIN}" "${PREFIX_BIN}/agymate"
+TMP_BIN=""
 echo "    Installed: ${PREFIX_BIN}/agymate"
 
 case ":${PATH}:" in
@@ -110,8 +165,7 @@ case ":${PATH}:" in
 esac
 
 if [ "$SKIP_SETUP" -eq 0 ]; then
-  # shellcheck disable=SC2086
-  "${PREFIX_BIN}/agymate" setup --bin "${PREFIX_BIN}/agymate" ${SETUP_ARGS}
+  "${PREFIX_BIN}/agymate" setup --bin "${PREFIX_BIN}/agymate" "$@"
 else
   echo "Skipped setup (--no-setup). Run '${PREFIX_BIN}/agymate setup' whenever you are ready."
 fi

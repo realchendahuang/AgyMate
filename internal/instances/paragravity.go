@@ -1,12 +1,14 @@
 package instances
 
 import (
+	"context"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -27,7 +30,24 @@ var (
 	ErrReadOnlyLifecycle = errors.New("默认客户端 (main) 与 IDE 客户端受保护，禁止执行启停、修复或删除操作")
 	validProfileNameRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	secretKeyRe          = regexp.MustCompile(`(?i)key|token|secret|password|credential|auth|signature|private`)
+	secretArgFlagRe      = regexp.MustCompile(`(?i)(--?(?:api[-_]?key|token|secret|password|auth(?:[-_]?token)?)=)([^\s]+)`)
+	secretURLParamRe     = regexp.MustCompile(`(?i)([?&](?:api[-_]?key|key|token|access_token|secret|password|auth)=)([^&\s]+)`)
+
+	profileLocksMu sync.Mutex
+	profileLocks   = make(map[string]*sync.Mutex)
 )
+
+func lockProfile(name string) func() {
+	profileLocksMu.Lock()
+	mu, ok := profileLocks[name]
+	if !ok {
+		mu = &sync.Mutex{}
+		profileLocks[name] = mu
+	}
+	profileLocksMu.Unlock()
+	mu.Lock()
+	return mu.Unlock
+}
 
 // ProfileMeta mirrors ~/.antigravity-profiles/<name>/profile.json.
 type ProfileMeta struct {
@@ -300,8 +320,16 @@ func extractEmailFromUserDataDir(userDataDir string) string {
 	if !fileExists(vscdbPath) {
 		return ""
 	}
-	dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(500)", vscdbPath)
-	con, err := sql.Open("sqlite", dsn)
+	uriPath := filepath.ToSlash(vscdbPath)
+	if len(uriPath) >= 2 && uriPath[1] == ':' {
+		uriPath = "/" + uriPath
+	}
+	u := url.URL{
+		Scheme:   "file",
+		Path:     uriPath,
+		RawQuery: "mode=ro&_pragma=query_only(1)&_pragma=busy_timeout(500)",
+	}
+	con, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return ""
 	}
@@ -391,12 +419,7 @@ func writeProfileMeta(profileDir string, meta ProfileMeta) error {
 		return err
 	}
 	raw = append(raw, '\n')
-	p := filepath.Join(profileDir, "profile.json")
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, p)
+	return writeFileAtomic(filepath.Join(profileDir, "profile.json"), raw, 0o600)
 }
 
 // ReadAppBundleVersion reads CFBundleShortVersionString from an app's Info.plist via PlistBuddy on macOS.
@@ -408,7 +431,9 @@ func ReadAppBundleVersion(appPath string) string {
 	if !fileExists(plist) {
 		return ""
 	}
-	out, err := exec.Command("/usr/libexec/PlistBuddy", "-c", "Print :CFBundleShortVersionString", plist).Output()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/usr/libexec/PlistBuddy", "-c", "Print :CFBundleShortVersionString", plist).Output()
 	if err != nil {
 		return ""
 	}
@@ -664,6 +689,12 @@ func HealProfileWithOptions(cfg config.Config, name string, opts HealOptions) (H
 	if err := ValidateProfileName(name); err != nil {
 		return HealReport{}, err
 	}
+	unlock := lockProfile(name)
+	defer unlock()
+	return healProfileUnlocked(cfg, name, opts, processLister())
+}
+
+func healProfileUnlocked(cfg config.Config, name string, opts HealOptions, procs []procEntry) (HealReport, error) {
 	profileDir := filepath.Join(config.ExpandPath(cfg.Paths.ProfilesDir), name)
 	if !dirExists(profileDir) {
 		return HealReport{}, fmt.Errorf("未找到隔离实例 %q (%s)", name, profileDir)
@@ -675,7 +706,6 @@ func HealProfileWithOptions(cfg config.Config, name string, opts HealOptions) (H
 	report := HealReport{Profile: name}
 	homeDir := filepath.Join(profileDir, "home")
 	dataDir := filepath.Join(profileDir, "data")
-	procs := processLister()
 	running := findProfilePID(profileDir, dataDir, procs) > 0
 
 	// Always safe to repair/upgrade home symlinks and sync shared .gemini/config assets
@@ -1118,44 +1148,45 @@ func createLink(src, dst string) bool {
 	}
 	if runtime.GOOS == "windows" {
 		if info, err := os.Stat(src); err == nil && info.IsDir() {
-			return exec.Command("cmd", "/c", "mklink", "/J", dst, src).Run() == nil
+			return createWindowsJunction(src, dst)
 		}
 	}
 	return false
 }
 
-func suppressSandboxAutoupdate(dataDir string) bool {
-	modified := false
-	appStoragePath := filepath.Join(dataDir, "app_storage.json")
-	appData := make(map[string]any)
-	if raw, err := os.ReadFile(appStoragePath); err == nil {
-		_ = json.Unmarshal(raw, &appData)
-	}
-	if appData["autoCheckForUpdates"] != "false" {
-		appData["autoCheckForUpdates"] = "false"
-		_ = os.MkdirAll(dataDir, 0o700)
-		if b, err := json.MarshalIndent(appData, "", "  "); err == nil {
-			b = append(b, '\n')
-			if os.WriteFile(appStoragePath, b, 0o600) == nil {
-				modified = true
+func updateJSONFlagAtomic(path, key, val string) bool {
+	data := make(map[string]any)
+	if raw, err := os.ReadFile(path); err == nil && len(bytesTrimSpace(raw)) > 0 {
+		cleaned := stripJSONC(raw)
+		if len(cleaned) > 0 {
+			if err := json.Unmarshal(cleaned, &data); err != nil {
+				// Never wipe an existing user config file when it cannot be parsed cleanly.
+				return false
 			}
 		}
+	} else if err != nil && !os.IsNotExist(err) {
+		return false
 	}
+	if data[key] == val {
+		return false
+	}
+	data[key] = val
+	b, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		return false
+	}
+	b = append(b, '\n')
+	return writeFileAtomic(path, b, 0o600) == nil
+}
 
-	userSettingsPath := filepath.Join(dataDir, "User", "settings.json")
-	sData := make(map[string]any)
-	if raw, err := os.ReadFile(userSettingsPath); err == nil {
-		_ = json.Unmarshal(raw, &sData)
-	}
-	if sData["update.mode"] != "none" {
-		sData["update.mode"] = "none"
-		_ = os.MkdirAll(filepath.Dir(userSettingsPath), 0o700)
-		if b, err := json.MarshalIndent(sData, "", "  "); err == nil {
-			b = append(b, '\n')
-			if os.WriteFile(userSettingsPath, b, 0o600) == nil {
-				modified = true
-			}
-		}
+func bytesTrimSpace(b []byte) []byte {
+	return []byte(strings.TrimSpace(string(b)))
+}
+
+func suppressSandboxAutoupdate(dataDir string) bool {
+	modified := updateJSONFlagAtomic(filepath.Join(dataDir, "app_storage.json"), "autoCheckForUpdates", "false")
+	if updateJSONFlagAtomic(filepath.Join(dataDir, "User", "settings.json"), "update.mode", "none") {
+		modified = true
 	}
 	return modified
 }
@@ -1181,6 +1212,9 @@ func LaunchProfile(cfg config.Config, name, workspace string, forceHeal bool) (i
 	if err := ValidateProfileName(name); err != nil {
 		return 0, err
 	}
+	unlock := lockProfile(name)
+	defer unlock()
+
 	profileDir := filepath.Join(config.ExpandPath(cfg.Paths.ProfilesDir), name)
 	if !dirExists(profileDir) {
 		return 0, fmt.Errorf("隔离实例 %q 不存在", name)
@@ -1188,12 +1222,12 @@ func LaunchProfile(cfg config.Config, name, workspace string, forceHeal bool) (i
 	dataDir := filepath.Join(profileDir, "data")
 	homeDir := filepath.Join(profileDir, "home")
 
-	procs := listProcesses()
+	procs := processLister()
 	if existing := findProfilePID(profileDir, dataDir, procs); existing > 0 {
 		return existing, nil
 	}
 
-	if _, err := HealProfile(cfg, name, forceHeal); err != nil {
+	if _, err := healProfileUnlocked(cfg, name, HealOptions{Force: forceHeal}, procs); err != nil {
 		return 0, err
 	}
 
@@ -1217,29 +1251,25 @@ func LaunchProfile(cfg config.Config, name, workspace string, forceHeal bool) (i
 	}
 
 	logDir := filepath.Join(profileDir, "logs")
-	_ = os.MkdirAll(logDir, 0o700)
-	logPath := filepath.Join(logDir, fmt.Sprintf("launch-%s-%d.log", time.Now().Format("20060102-150405"), os.Getpid()))
-	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return 0, err
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		return 0, fmt.Errorf("创建日志目录失败: %w", err)
 	}
-	defer logFile.Close()
+	logPath := filepath.Join(logDir, fmt.Sprintf("launch-%s-%d.log", time.Now().Format("20060102-150405"), os.Getpid()))
 
 	realHome := ResolveHostHome()
 	appVer := ReadAppBundleVersion(config.ExpandPath(cfg.Paths.MainAppPath))
+	fullEnv := buildProfileEnv(resolvedHome, realHome, appVer)
+	envOverrides := collectProfileEnvOverrides(fullEnv)
 
-	cmd := exec.Command(appBin, args...)
-	cmd.Env = buildProfileEnv(resolvedHome, realHome, appVer)
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	configureDetachedProcess(cmd)
-
-	if err := cmd.Start(); err != nil {
+	pid, err := launchAppPlatform(appBin, true, args, fullEnv, envOverrides, logPath, func() int {
+		return findProfilePID(profileDir, dataDir, processLister())
+	})
+	if err != nil {
 		return 0, err
 	}
-	pid := cmd.Process.Pid
-	_ = os.WriteFile(filepath.Join(profileDir, "run.pid"), []byte(strconv.Itoa(pid)), 0o600)
-	_ = cmd.Process.Release()
+	if pid > 0 {
+		_ = writeFileAtomic(filepath.Join(profileDir, "run.pid"), []byte(strconv.Itoa(pid)), 0o600)
+	}
 	pruneLaunchLogs(logDir, 10)
 	return pid, nil
 }
@@ -1348,26 +1378,44 @@ func buildProfileEnvForOS(resolvedHome, realHome, appVersion, goos string, baseE
 
 func pruneLaunchLogs(logDir string, keep int) {
 	matches, err := filepath.Glob(filepath.Join(logDir, "launch-*.log"))
-	if err != nil || len(matches) <= keep {
+	if err != nil || len(matches) == 0 {
 		return
 	}
-	type item struct {
-		path string
-		mt   time.Time
+	type pair struct {
+		stem  string
+		mt    time.Time
+		files []string
 	}
-	items := make([]item, 0, len(matches))
+	byStem := make(map[string]*pair, len(matches))
 	for _, m := range matches {
 		info, err := os.Stat(m)
 		if err != nil {
 			continue
 		}
-		items = append(items, item{path: m, mt: info.ModTime()})
+		stem := strings.TrimSuffix(strings.TrimSuffix(m, ".err.log"), ".log")
+		p, ok := byStem[stem]
+		if !ok {
+			p = &pair{stem: stem, mt: info.ModTime()}
+			byStem[stem] = p
+		} else if info.ModTime().After(p.mt) {
+			p.mt = info.ModTime()
+		}
+		p.files = append(p.files, m)
+	}
+	if len(byStem) <= keep {
+		return
+	}
+	items := make([]*pair, 0, len(byStem))
+	for _, p := range byStem {
+		items = append(items, p)
 	}
 	sort.Slice(items, func(i, j int) bool {
 		return items[i].mt.After(items[j].mt)
 	})
 	for i := keep; i < len(items); i++ {
-		_ = os.Remove(items[i].path)
+		for _, f := range items[i].files {
+			_ = os.Remove(f)
+		}
 	}
 }
 
@@ -1376,12 +1424,18 @@ func StopProfile(cfg config.Config, name string, force bool) error {
 	if err := ValidateProfileName(name); err != nil {
 		return err
 	}
+	unlock := lockProfile(name)
+	defer unlock()
+	return stopProfileUnlocked(cfg, name, force)
+}
+
+func stopProfileUnlocked(cfg config.Config, name string, force bool) error {
 	profileDir := filepath.Join(config.ExpandPath(cfg.Paths.ProfilesDir), name)
 	if !dirExists(profileDir) {
 		return fmt.Errorf("隔离实例 %q 不存在", name)
 	}
 	dataDir := filepath.Join(profileDir, "data")
-	procs := listProcesses()
+	procs := processLister()
 	pid := findProfilePID(profileDir, dataDir, procs)
 	if pid == 0 {
 		_ = os.Remove(filepath.Join(profileDir, "run.pid"))
@@ -1401,6 +1455,9 @@ func DeleteProfile(cfg config.Config, name string, forceStop bool) error {
 	if err := ValidateProfileName(name); err != nil {
 		return err
 	}
+	unlock := lockProfile(name)
+	defer unlock()
+
 	profilesDir := filepath.Clean(config.ExpandPath(cfg.Paths.ProfilesDir))
 	profileDir := filepath.Join(profilesDir, name)
 	if filepath.Dir(profileDir) != profilesDir {
@@ -1410,12 +1467,12 @@ func DeleteProfile(cfg config.Config, name string, forceStop bool) error {
 		return fmt.Errorf("隔离实例 %q 不存在", name)
 	}
 
-	procs := listProcesses()
+	procs := processLister()
 	if pid := findProfilePID(profileDir, filepath.Join(profileDir, "data"), procs); pid > 0 {
 		if !forceStop {
 			return fmt.Errorf("实例 %q 正在运行 (PID %d)，请先停止后再删除", name, pid)
 		}
-		if err := StopProfile(cfg, name, true); err != nil {
+		if err := stopProfileUnlocked(cfg, name, true); err != nil {
 			return err
 		}
 	}
@@ -1505,7 +1562,7 @@ func inheritSanitizedHostConfig(realHome, tgtHome, tgtData string, inheritMCP bo
 		}
 	}
 
-	// Sanitize ~/.gemini/settings.json & ~/.gemini/config/config.json & mcp_config.json (never copy tokens/secrets)
+	// Sanitize ~/.gemini/config/config.json & mcp_config.json (never copy tokens/secrets)
 	srcGemini := filepath.Join(realHome, ".gemini")
 	tgtGemini := filepath.Join(tgtHome, ".gemini")
 	tgtCfgDir := filepath.Join(tgtGemini, "config")
@@ -1515,7 +1572,7 @@ func inheritSanitizedHostConfig(realHome, tgtHome, tgtData string, inheritMCP bo
 			if us, ok := raw["userSettings"].(map[string]any); ok {
 				delete(us, "remoteControlHostname")
 				if out, err := json.MarshalIndent(map[string]any{"userSettings": us}, "", "  "); err == nil {
-					_ = os.WriteFile(filepath.Join(tgtCfgDir, "config.json"), out, 0o600)
+					_ = writeFileAtomic(filepath.Join(tgtCfgDir, "config.json"), out, 0o600)
 				}
 			}
 		}
@@ -1536,22 +1593,24 @@ func inheritSanitizedHostConfig(realHome, tgtHome, tgtData string, inheritMCP bo
 									}
 								}
 							}
+							if u, ok := m["url"].(string); ok && u != "" {
+								m["url"] = secretURLParamRe.ReplaceAllString(u, "${1}")
+							}
+							if args, ok := m["args"].([]any); ok {
+								for i, a := range args {
+									if s, ok := a.(string); ok {
+										s = secretArgFlagRe.ReplaceAllString(s, "${1}")
+										s = secretURLParamRe.ReplaceAllString(s, "${1}")
+										args[i] = s
+									}
+								}
+							}
 						}
 					}
 					if out, err := json.MarshalIndent(raw, "", "  "); err == nil {
-						_ = os.WriteFile(filepath.Join(tgtCfgDir, "mcp_config.json"), out, 0o600)
+						_ = writeFileAtomic(filepath.Join(tgtCfgDir, "mcp_config.json"), out, 0o600)
 					}
 				}
-			}
-		}
-	}
-	// Symlink shared skills & GEMINI.md if present
-	for _, item := range []string{"skills", "GEMINI.md", "AGENTS.md"} {
-		src := filepath.Join(srcGemini, "config", item)
-		dst := filepath.Join(tgtCfgDir, item)
-		if _, err := os.Stat(src); err == nil {
-			if _, err := os.Lstat(dst); os.IsNotExist(err) {
-				_ = os.Symlink(src, dst)
 			}
 		}
 	}
@@ -1586,6 +1645,69 @@ func shellSingleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
 }
 
+func writeMacOSLauncherBundle(appPath, bundleID, bundleName, iconSrc, execScript string) error {
+	if err := os.RemoveAll(appPath); err != nil {
+		return err
+	}
+	contentsDir := filepath.Join(appPath, "Contents")
+	macosDir := filepath.Join(contentsDir, "MacOS")
+	resDir := filepath.Join(contentsDir, "Resources")
+	if err := os.MkdirAll(macosDir, 0o755); err != nil {
+		return err
+	}
+
+	iconBlock := ""
+	if iconSrc != "" {
+		if rawIcon, rerr := os.ReadFile(iconSrc); rerr == nil && len(rawIcon) > 0 {
+			if os.MkdirAll(resDir, 0o755) == nil && os.WriteFile(filepath.Join(resDir, "icon.icns"), rawIcon, 0o644) == nil {
+				iconBlock = "\t<key>CFBundleIconFile</key>\n\t<string>icon</string>\n"
+			}
+		}
+	}
+
+	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>launcher</string>
+%s	<key>CFBundleIdentifier</key>
+	<string>%s</string>
+	<key>CFBundleName</key>
+	<string>%s</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>LSUIElement</key>
+	<true/>
+</dict>
+</plist>
+`, iconBlock, bundleID, bundleName)
+	if err := os.WriteFile(filepath.Join(contentsDir, "Info.plist"), []byte(plist), 0o644); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(macosDir, "launcher"), []byte(execScript), 0o755); err != nil {
+		return err
+	}
+	return nil
+}
+
+func resolveAntigravityIcon(mainAppDir, realHome string) string {
+	candidates := []string{}
+	if strings.TrimSpace(mainAppDir) != "" {
+		candidates = append(candidates, filepath.Join(mainAppDir, "Contents", "Resources", "icon.icns"))
+	}
+	candidates = append(candidates, "/Applications/Antigravity.app/Contents/Resources/icon.icns")
+	if realHome != "" {
+		candidates = append(candidates, filepath.Join(realHome, "Applications", "Antigravity.app", "Contents", "Resources", "icon.icns"))
+	}
+	for _, c := range candidates {
+		if fileExists(c) {
+			return c
+		}
+	}
+	return ""
+}
+
 func createMacOSLauncherStub(name string) error {
 	if runtime.GOOS != "darwin" {
 		return nil
@@ -1602,56 +1724,21 @@ func createMacOSLauncherStub(name string) error {
 	if filepath.Dir(appPath) != appsDir {
 		return fmt.Errorf("unsafe launcher bundle path for %q", name)
 	}
-	if err := os.RemoveAll(appPath); err != nil {
-		return err
-	}
-
-	contentsDir := filepath.Join(appPath, "Contents")
-	macosDir := filepath.Join(contentsDir, "MacOS")
-	resDir := filepath.Join(contentsDir, "Resources")
-	if err := os.MkdirAll(macosDir, 0o755); err != nil {
-		return err
-	}
-
-	iconBlock := ""
-	srcIcon := "/Applications/Antigravity.app/Contents/Resources/icon.icns"
-	if rawIcon, rerr := os.ReadFile(srcIcon); rerr == nil && len(rawIcon) > 0 {
-		if os.MkdirAll(resDir, 0o755) == nil && os.WriteFile(filepath.Join(resDir, "icon.icns"), rawIcon, 0o644) == nil {
-			iconBlock = "\t<key>CFBundleIconFile</key>\n\t<string>icon</string>\n"
-		}
-	}
-
 	cliBin := resolveCLIBin(realHome)
 	slug := strings.Trim(nonIDCharsRe.ReplaceAllString(strings.ToLower(name), "-"), "-.")
 	if slug == "" {
 		slug = "profile"
 	}
-	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>CFBundleExecutable</key>
-	<string>launcher</string>
-%s	<key>CFBundleIdentifier</key>
-	<string>io.agymate.profile.%s</string>
-	<key>CFBundleName</key>
-	<string>Antigravity (%s)</string>
-	<key>CFBundlePackageType</key>
-	<string>APPL</string>
-	<key>LSUIElement</key>
-	<true/>
-</dict>
-</plist>
-`, iconBlock, slug, name)
-	if err := os.WriteFile(filepath.Join(contentsDir, "Info.plist"), []byte(plist), 0o644); err != nil {
-		return err
-	}
-
-	script := fmt.Sprintf("#!/bin/sh\nexec %s profile launch %s >/dev/null 2>&1 &\n", shellSingleQuote(cliBin), shellSingleQuote(name))
-	if err := os.WriteFile(filepath.Join(macosDir, "launcher"), []byte(script), 0o755); err != nil {
-		return err
-	}
-	return nil
+	logFile := filepath.Join(realHome, "Library", "Logs", "AgyMate-launcher.log")
+	script := fmt.Sprintf("#!/bin/sh\nmkdir -p %s\nexec %s profile launch %s >>%s 2>&1 &\n",
+		shellSingleQuote(filepath.Dir(logFile)), shellSingleQuote(cliBin), shellSingleQuote(name), shellSingleQuote(logFile))
+	return writeMacOSLauncherBundle(
+		appPath,
+		"io.agymate.profile."+slug,
+		fmt.Sprintf("Antigravity (%s)", name),
+		resolveAntigravityIcon("", realHome),
+		script,
+	)
 }
 
 func resolveAppBinary(cfg config.Config) string {
@@ -1743,8 +1830,10 @@ func LaunchMainApp(cfg config.Config, useIDE bool, workspace string, enableCDP b
 	if enableCDP {
 		args = append(args, "--remote-debugging-port=0")
 	}
+	var absWS string
 	if strings.TrimSpace(workspace) != "" {
-		absWS, aerr := filepath.Abs(config.ExpandPath(workspace))
+		var aerr error
+		absWS, aerr = filepath.Abs(config.ExpandPath(workspace))
 		if aerr != nil || !dirExists(absWS) {
 			return 0, false, fmt.Errorf("工作区目录不存在: %s", workspace)
 		}
@@ -1762,27 +1851,32 @@ func LaunchMainApp(cfg config.Config, useIDE bool, workspace string, enableCDP b
 				targetLabel, inst.MainPID,
 			)
 		}
-		if strings.TrimSpace(workspace) == "" {
+		if absWS == "" {
 			_ = FocusWindow(inst)
 			return inst.MainPID, inst.CDPPort > 0, nil
 		}
-		// Existing CDP-enabled instance can open an additional workspace window directly.
-		cmd := exec.Command(appBin, args...)
-		configureDetachedProcess(cmd)
-		if serr := cmd.Start(); serr != nil {
+		// Existing CDP-enabled instance can open an additional workspace window via positional path arg.
+		if _, serr := launchAppPlatform(appBin, false, []string{absWS}, nil, nil, "", nil); serr != nil {
 			return inst.MainPID, inst.CDPPort > 0, serr
 		}
-		_ = cmd.Process.Release()
 		return inst.MainPID, inst.CDPPort > 0, nil
 	}
 
-	cmd := exec.Command(appBin, args...)
-	configureDetachedProcess(cmd)
-	if serr := cmd.Start(); serr != nil {
+	mainAppPath := config.ExpandPath(cfg.Paths.MainAppPath)
+	ideAppPath := config.ExpandPath(cfg.Paths.IDEAppPath)
+	realHome := ResolveHostHome()
+	mainDataDir, ideDataDir := defaultUserDataDirs(realHome)
+
+	launchedPID, serr := launchAppPlatform(appBin, true, args, nil, nil, "", func() int {
+		procs := processLister()
+		if useIDE {
+			return findIDEAppPID(procs, ideAppPath, ideDataDir)
+		}
+		return findMainAppPID(procs, mainAppPath, mainDataDir)
+	})
+	if serr != nil {
 		return 0, false, serr
 	}
-	launchedPID := cmd.Process.Pid
-	_ = cmd.Process.Release()
 	return launchedPID, enableCDP, nil
 }
 
@@ -1853,51 +1947,17 @@ func EnsureMainAppLauncherStub(cfg config.Config) (string, error) {
 		return "", err
 	}
 	appPath := filepath.Join(appsDir, "Antigravity (AgyMate).app")
-	if err := os.RemoveAll(appPath); err != nil {
-		return "", err
-	}
-	contentsDir := filepath.Join(appPath, "Contents")
-	macosDir := filepath.Join(contentsDir, "MacOS")
-	resDir := filepath.Join(contentsDir, "Resources")
-	if err := os.MkdirAll(macosDir, 0o755); err != nil {
-		return "", err
-	}
-
-	iconBlock := ""
-	mainAppDir := config.ExpandPath(cfg.Paths.MainAppPath)
-	if mainAppDir == "" {
-		mainAppDir = "/Applications/Antigravity.app"
-	}
-	srcIcon := filepath.Join(mainAppDir, "Contents", "Resources", "icon.icns")
-	if rawIcon, rerr := os.ReadFile(srcIcon); rerr == nil && len(rawIcon) > 0 {
-		if os.MkdirAll(resDir, 0o755) == nil && os.WriteFile(filepath.Join(resDir, "icon.icns"), rawIcon, 0o644) == nil {
-			iconBlock = "\t<key>CFBundleIconFile</key>\n\t<string>icon</string>\n"
-		}
-	}
-
 	cliBin := resolveCLIBin(realHome)
-	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<key>CFBundleExecutable</key>
-	<string>launcher</string>
-%s	<key>CFBundleIdentifier</key>
-	<string>io.agymate.launcher.main</string>
-	<key>CFBundleName</key>
-	<string>Antigravity (AgyMate)</string>
-	<key>CFBundlePackageType</key>
-	<string>APPL</string>
-	<key>LSUIElement</key>
-	<true/>
-</dict>
-</plist>
-`, iconBlock)
-	if err := os.WriteFile(filepath.Join(contentsDir, "Info.plist"), []byte(plist), 0o644); err != nil {
-		return "", err
-	}
-	script := fmt.Sprintf("#!/bin/sh\nexec %s launch >/dev/null 2>&1 &\n", shellSingleQuote(cliBin))
-	if err := os.WriteFile(filepath.Join(macosDir, "launcher"), []byte(script), 0o755); err != nil {
+	logFile := filepath.Join(realHome, "Library", "Logs", "AgyMate-launcher.log")
+	script := fmt.Sprintf("#!/bin/sh\nmkdir -p %s\nexec %s launch >>%s 2>&1 &\n",
+		shellSingleQuote(filepath.Dir(logFile)), shellSingleQuote(cliBin), shellSingleQuote(logFile))
+	if err := writeMacOSLauncherBundle(
+		appPath,
+		"io.agymate.launcher.main",
+		"Antigravity (AgyMate)",
+		resolveAntigravityIcon(config.ExpandPath(cfg.Paths.MainAppPath), realHome),
+		script,
+	); err != nil {
 		return "", err
 	}
 	return appPath, nil

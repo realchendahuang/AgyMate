@@ -71,11 +71,12 @@ type TunnelView struct {
 }
 
 type managedTunnel struct {
-	mu     sync.RWMutex
-	view   TunnelView
-	spec   TunnelSpec
-	cancel context.CancelFunc
-	done   chan struct{}
+	mu      sync.RWMutex
+	view    TunnelView
+	spec    TunnelSpec
+	cancel  context.CancelFunc
+	done    chan struct{}
+	stateCh chan struct{}
 }
 
 // TunnelManager supervises strictly-loopback (127.0.0.1) SSH port forwards wrapped with proxy_guard.py.
@@ -159,9 +160,10 @@ func (tm *TunnelManager) Start(parentCtx context.Context, spec TunnelSpec) (Tunn
 	tctx, cancel := context.WithCancel(parentCtx)
 	id := randomShortID("tun")
 	mt := &managedTunnel{
-		spec:   spec,
-		cancel: cancel,
-		done:   make(chan struct{}),
+		spec:    spec,
+		cancel:  cancel,
+		done:    make(chan struct{}),
+		stateCh: make(chan struct{}, 1),
 		view: TunnelView{
 			ID:           id,
 			Session:      spec.Session,
@@ -186,9 +188,14 @@ func (tm *TunnelManager) Start(parentCtx context.Context, spec TunnelSpec) (Tunn
 	// Wait briefly (up to 4s) for initial open or fast refusal so CLI/API callers get crisp feedback.
 	deadline := time.NewTimer(4 * time.Second)
 	defer deadline.Stop()
-	tick := time.NewTicker(150 * time.Millisecond)
-	defer tick.Stop()
 	for {
+		v := mt.snapshot()
+		if v.State == "open" {
+			return v, nil
+		}
+		if v.State == "failed" {
+			return v, errors.New(v.LastError)
+		}
 		select {
 		case <-deadline.C:
 			return mt.snapshot(), nil
@@ -198,14 +205,7 @@ func (tm *TunnelManager) Start(parentCtx context.Context, spec TunnelSpec) (Tunn
 				return v, errors.New(v.LastError)
 			}
 			return v, nil
-		case <-tick.C:
-			v := mt.snapshot()
-			if v.State == "open" {
-				return v, nil
-			}
-			if v.State == "failed" {
-				return v, errors.New(v.LastError)
-			}
+		case <-mt.stateCh:
 		}
 	}
 }
@@ -222,14 +222,25 @@ func (tm *TunnelManager) supervise(ctx context.Context, mt *managedTunnel, sshBi
 			return
 		}
 
-		// Before spawning ssh, verify the session still exists in the state file if present.
-		if mt.spec.StateFile != "" {
+		// Before spawning ssh, verify the session still exists in the state file.
+		// On reconnect attempts, also fail cleanly if the state file vanished or is empty.
+		if mt.spec.StateFile == "" {
+			if mt.snapshot().Reconnects > 0 {
+				mt.setState("failed", false, "缺少 state 文件，proxy_guard 拒绝自动重连建机")
+				tm.notify()
+				return
+			}
+		} else {
 			if _, statErr := os.Stat(mt.spec.StateFile); statErr == nil {
 				if _, ok := ReadStateFileSession(mt.spec.StateFile, mt.spec.Session); !ok {
 					mt.setState("failed", false, "会话已不在 state 文件中，proxy_guard 阻止新建计费 VM")
 					tm.notify()
 					return
 				}
+			} else if mt.snapshot().Reconnects > 0 {
+				mt.setState("failed", false, "state 文件已丢失，proxy_guard 拒绝自动重连建机")
+				tm.notify()
+				return
 			}
 		}
 
@@ -251,6 +262,7 @@ func (tm *TunnelManager) supervise(ctx context.Context, mt *managedTunnel, sshBi
 		}
 
 		cmd := exec.CommandContext(ctx, sshBin, args...)
+		configureTunnelProc(cmd)
 		stderrPipe, err := cmd.StderrPipe()
 		if err != nil {
 			mt.setState("failed", false, err.Error())
@@ -353,46 +365,59 @@ func (tm *TunnelManager) supervise(ctx context.Context, mt *managedTunnel, sshBi
 func (tm *TunnelManager) pollLocalPort(ctx context.Context, mt *managedTunnel) {
 	hc := &http.Client{Timeout: 2 * time.Second}
 	addr := fmt.Sprintf("127.0.0.1:%d", mt.spec.LocalPort)
-	ticker := time.NewTicker(1 * time.Second)
-	defer ticker.Stop()
+	interval := 1 * time.Second
 
 	for {
+		timer := time.NewTimer(interval)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
-			conn, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
-			if err != nil {
-				continue
-			}
-			_ = conn.Close()
+		case <-timer.C:
+		}
 
-			healthy := true
-			if mt.spec.HealthPath != "" {
-				req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+mt.spec.HealthPath, nil)
-				if reqErr == nil {
-					resp, hErr := hc.Do(req)
-					if hErr != nil {
-						healthy = false
-					} else {
-						_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-						resp.Body.Close()
-						healthy = resp.StatusCode >= 200 && resp.StatusCode < 500
-					}
+		conn, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
+		if err != nil {
+			interval = 1 * time.Second
+			continue
+		}
+		_ = conn.Close()
+
+		healthy := true
+		if mt.spec.HealthPath != "" {
+			req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+mt.spec.HealthPath, nil)
+			if reqErr == nil {
+				resp, hErr := hc.Do(req)
+				if hErr != nil {
+					healthy = false
+				} else {
+					_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+					resp.Body.Close()
+					healthy = resp.StatusCode >= 200 && resp.StatusCode < 500
 				}
 			}
+		}
 
-			mt.mu.Lock()
-			changed := mt.view.State != "open" || mt.view.Healthy != healthy
-			mt.view.State = "open"
-			mt.view.Healthy = healthy
-			if healthy {
-				mt.view.LastError = ""
+		mt.mu.Lock()
+		changed := mt.view.State != "open" || mt.view.Healthy != healthy
+		mt.view.State = "open"
+		mt.view.Healthy = healthy
+		if healthy {
+			mt.view.LastError = ""
+		}
+		mt.mu.Unlock()
+		if changed {
+			mt.signalState()
+			tm.notify()
+		}
+		if healthy {
+			if mt.spec.HealthPath == "" {
+				// Without an HTTP health path, ssh exit already triggers reconnect in supervise().
+				return
 			}
-			mt.mu.Unlock()
-			if changed {
-				tm.notify()
-			}
+			interval = 10 * time.Second
+		} else {
+			interval = 2 * time.Second
 		}
 	}
 }
@@ -482,6 +507,17 @@ func (mt *managedTunnel) setState(state string, healthy bool, errText string) {
 	mt.view.Healthy = healthy
 	mt.view.LastError = errText
 	mt.mu.Unlock()
+	mt.signalState()
+}
+
+func (mt *managedTunnel) signalState() {
+	if mt.stateCh == nil {
+		return
+	}
+	select {
+	case mt.stateCh <- struct{}{}:
+	default:
+	}
 }
 
 func (tm *TunnelManager) notify() {

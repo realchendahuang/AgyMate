@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -36,9 +38,11 @@ import (
 
 func main() {
 	root := &cobra.Command{
-		Use:     "agymate",
-		Short:   "AgyMate — Antigravity 实例配额、Token 账单、上下文水位与多开管理",
-		Version: version.Full(),
+		Use:           "agymate",
+		Short:         "AgyMate — Antigravity 实例配额、Token 账单、上下文水位与多开管理",
+		Version:       version.Full(),
+		SilenceUsage:  true,
+		SilenceErrors: true,
 	}
 
 	root.AddCommand(
@@ -73,9 +77,29 @@ func main() {
 	}
 }
 
+var sharedHubHTTPClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:               nil, // loopback Hub requests must bypass system HTTP_PROXY
+		MaxIdleConns:        8,
+		MaxIdleConnsPerHost: 8,
+		IdleConnTimeout:     30 * time.Second,
+	},
+}
+
 func loadCfg() config.Config {
-	cfg, _ := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "警告: 解析配置文件 %s 失败（已回退默认配置）: %v\n", config.ConfigPath(), err)
+	}
 	return cfg
+}
+
+func loadCfgStrict() (config.Config, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return cfg, fmt.Errorf("解析配置文件 %s 失败（已中止写入以保护原数据）: %w", config.ConfigPath(), err)
+	}
+	return cfg, nil
 }
 
 func printJSON(v any) {
@@ -99,8 +123,45 @@ func hubRequest(method, rawURL string, body []byte, timeout time.Duration) (*htt
 	if tok := config.LoadHubToken(); tok != "" {
 		req.Header.Set("X-AgyMate-Token", tok)
 	}
-	hc := &http.Client{Timeout: timeout}
-	return hc.Do(req)
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	req = req.WithContext(ctx)
+	resp, err := sharedHubHTTPClient.Do(req)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: cancel}
+	return resp, nil
+}
+
+type cancelOnCloseBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnCloseBody) Close() error {
+	err := c.ReadCloser.Close()
+	c.cancel()
+	return err
+}
+
+func fetchOverviewViaHub(cfg config.Config) (hub.OverviewPayload, bool) {
+	resp, err := hubRequest(http.MethodGet, "http://"+cfg.ListenAddr+"/api/overview", nil, 2*time.Second)
+	if err != nil {
+		return hub.OverviewPayload{}, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return hub.OverviewPayload{}, false
+	}
+	var ov hub.OverviewPayload
+	if json.NewDecoder(resp.Body).Decode(&ov) != nil {
+		return hub.OverviewPayload{}, false
+	}
+	return ov, true
 }
 
 func cmdServe() *cobra.Command {
@@ -109,7 +170,10 @@ func cmdServe() *cobra.Command {
 		Use:   "serve",
 		Short: "启动本地 Loopback HTTP Hub 与后台遥测/CDP守护",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg := loadCfg()
+			cfg, err := loadCfgStrict()
+			if err != nil {
+				return err
+			}
 			if strings.TrimSpace(addr) != "" {
 				cfg.ListenAddr = strings.TrimSpace(addr)
 			}
@@ -134,12 +198,28 @@ func cmdServe() *cobra.Command {
 				close(errCh)
 			}()
 
+			waitBG := func() {
+				done := make(chan struct{})
+				go func() {
+					srv.Wait()
+					close(done)
+				}()
+				select {
+				case <-done:
+				case <-time.After(5 * time.Second):
+				}
+			}
+
 			select {
 			case <-ctx.Done():
 				shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
-				return httpSrv.Shutdown(shutCtx)
+				serr := httpSrv.Shutdown(shutCtx)
+				waitBG()
+				return serr
 			case err := <-errCh:
+				stop()
+				waitBG()
 				return err
 			}
 		},
@@ -155,11 +235,14 @@ func cmdStatus() *cobra.Command {
 		Short: "显示所有账号与客户端状态、配额、上下文与今日账单",
 		Run: func(_ *cobra.Command, _ []string) {
 			cfg := loadCfg()
-			srv := hub.NewServer(cfg, nil)
-			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
-			defer cancel()
-			srv.PollOnce(ctx)
-			ov := srv.BuildOverview()
+			ov, ok := fetchOverviewViaHub(cfg)
+			if !ok {
+				srv := hub.NewServer(cfg, nil)
+				ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+				defer cancel()
+				srv.PollOnce(ctx)
+				ov = srv.BuildOverview()
+			}
 			if asJSON {
 				printJSON(ov)
 				return
@@ -305,17 +388,64 @@ func errString(err error) string {
 
 func cmdQuota() *cobra.Command {
 	var asJSON bool
+	var best bool
+	var pool string
 	cmd := &cobra.Command{
 		Use:   "quota",
-		Short: "查询各在线实例的分桶配额、重置倒计时与速率耗尽预警",
-		Run: func(_ *cobra.Command, _ []string) {
+		Short: "查询各在线实例的分桶配额、重置倒计时与速率耗尽预警（支持 --best 只读推荐）",
+		RunE: func(_ *cobra.Command, _ []string) error {
 			cfg := loadCfg()
-			state := config.LoadState("")
-			rpcCli := rpc.NewClient()
-			instList := instances.DiscoverAll(cfg)
-			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
-			defer cancel()
-
+			if best {
+				normPool, err := hub.NormalizeRecommendPool(pool)
+				if err != nil {
+					return err
+				}
+				var rec hub.QuotaRecommendation
+				if r, ok, rerr := fetchRecommendViaHub(cfg, normPool); rerr != nil {
+					return rerr
+				} else if ok {
+					rec = r
+				} else {
+					state := config.LoadState("")
+					rpcCli := rpc.NewClient()
+					instList := instances.DiscoverAll(cfg)
+					ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+					defer cancel()
+					views := make([]hub.InstanceView, 0, len(instList))
+					for _, inst := range instList {
+						iv := hub.InstanceView{Instance: inst}
+						if inst.Hub != nil {
+							expectedSandbox := ""
+							if inst.Kind == instances.KindProfile {
+								expectedSandbox = inst.SandboxAccount
+							}
+							snap := rpcCli.FetchInstanceForSandbox(ctx, inst.ID, inst.Hub, state, expectedSandbox)
+							iv.Snapshot = &snap
+							if inst.Kind == instances.KindProfile && inst.SandboxAccount != "" &&
+								strings.TrimSpace(snap.Email) != "" && !strings.EqualFold(strings.TrimSpace(snap.Email), inst.SandboxAccount) {
+								iv.AccountMismatch = strings.TrimSpace(snap.Email)
+							}
+						}
+						views = append(views, iv)
+					}
+					_ = state.SaveIfDirty()
+					rec = hub.RecommendBestInstance(hub.OverviewPayload{Instances: views}, normPool)
+				}
+				if asJSON {
+					printJSON(rec)
+					return nil
+				}
+				if !rec.OK {
+					return errors.New(rec.Reason)
+				}
+				fmt.Printf("推荐实例: %s (%s) | 目标池: %s | 窗口: %s | 剩余: %.1f%%",
+					rec.InstanceID, rec.Email, rec.Pool, rec.WindowName, rec.RemainingPct)
+				if rec.ResetIn != "" {
+					fmt.Printf(" | 重置: %s", rec.ResetIn)
+				}
+				fmt.Printf("\n原因: %s\n", rec.Reason)
+				return nil
+			}
 			type quotaEntry struct {
 				Instance string            `json:"instance"`
 				Account  string            `json:"account"`
@@ -324,31 +454,60 @@ func cmdQuota() *cobra.Command {
 				Models   []rpc.ModelQuota  `json:"models"`
 			}
 			var out []quotaEntry
-			for _, inst := range instList {
-				if inst.Hub == nil {
-					continue
+			// Prefer live Hub snapshot so CLI never races with the daemon writing state.json.
+			if ov, ok := fetchOverviewViaHub(cfg); ok {
+				for _, iv := range ov.Instances {
+					if iv.Snapshot == nil {
+						continue
+					}
+					acc := iv.Account
+					if acc == "" {
+						acc = iv.Snapshot.Email
+					}
+					out = append(out, quotaEntry{
+						Instance: iv.ID,
+						Account:  acc,
+						Plan:     iv.Snapshot.PlanName,
+						Buckets:  iv.Snapshot.Buckets,
+						Models:   iv.Snapshot.Models,
+					})
 				}
-				snap := rpcCli.FetchInstance(ctx, inst.ID, inst.Hub, state)
-				acc := inst.Account
-				if acc == "" {
-					acc = snap.Email
+			} else {
+				state := config.LoadState("")
+				rpcCli := rpc.NewClient()
+				instList := instances.DiscoverAll(cfg)
+				ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+				defer cancel()
+				for _, inst := range instList {
+					if inst.Hub == nil {
+						continue
+					}
+					expectedSandbox := ""
+					if inst.Kind == instances.KindProfile {
+						expectedSandbox = inst.SandboxAccount
+					}
+					snap := rpcCli.FetchInstanceForSandbox(ctx, inst.ID, inst.Hub, state, expectedSandbox)
+					acc := inst.Account
+					if acc == "" {
+						acc = snap.Email
+					}
+					out = append(out, quotaEntry{
+						Instance: inst.ID,
+						Account:  acc,
+						Plan:     snap.PlanName,
+						Buckets:  snap.Buckets,
+						Models:   snap.Models,
+					})
 				}
-				out = append(out, quotaEntry{
-					Instance: inst.ID,
-					Account:  acc,
-					Plan:     snap.PlanName,
-					Buckets:  snap.Buckets,
-					Models:   snap.Models,
-				})
+				_ = state.SaveIfDirty()
 			}
-			_ = state.Save()
 			if asJSON {
 				printJSON(out)
-				return
+				return nil
 			}
 			if len(out) == 0 {
 				fmt.Println("当前没有正在运行且暴露 daemon/hub 的 Antigravity 实例。")
-				return
+				return nil
 			}
 			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(tw, "实例\t套餐\t配额项\t剩余\t重置倒计时\t预计耗尽")
@@ -374,19 +533,51 @@ func cmdQuota() *cobra.Command {
 				}
 			}
 			_ = tw.Flush()
+			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&best, "best", false, "合规只读推荐当前健康且目标池余量最高的在线实例")
+	cmd.Flags().StringVar(&pool, "pool", "auto", "推荐目标池: auto|gemini|claude")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
 	return cmd
 }
 
+func fetchRecommendViaHub(cfg config.Config, pool string) (hub.QuotaRecommendation, bool, error) {
+	u := "http://" + cfg.ListenAddr + "/api/quota/recommend?pool=" + pool
+	resp, err := hubRequest(http.MethodGet, u, nil, 1500*time.Millisecond)
+	if err != nil {
+		return hub.QuotaRecommendation{}, false, nil
+	}
+	defer resp.Body.Close()
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if rerr != nil {
+		return hub.QuotaRecommendation{}, true, fmt.Errorf("读取 Hub 推荐响应失败: %w", rerr)
+	}
+	if resp.StatusCode >= 400 {
+		return hub.QuotaRecommendation{}, true, fmt.Errorf("Hub 返回 HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+	var rec hub.QuotaRecommendation
+	if jerr := json.Unmarshal(body, &rec); jerr != nil {
+		return hub.QuotaRecommendation{}, true, fmt.Errorf("解析 Hub 推荐响应失败: %w", jerr)
+	}
+	return rec, true, nil
+}
+
 func cmdTokens() *cobra.Command {
-	var preset, mode, instFilter string
+	var preset, mode, instFilter, sourceFilter string
 	var asCSV, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "tokens",
-		Short: "从本地 SQLite WAL 只读统计 Token 消耗、缓存节省与等值 API 账单",
-		Run: func(_ *cobra.Command, _ []string) {
+		Short: "从本地 SQLite WAL 与 Gemini CLI 日志只读统计 Token 消耗、缓存节省与等值 API 账单",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			srcTrim := strings.ToLower(strings.TrimSpace(sourceFilter))
+			normSource := ""
+			if srcTrim != "" && srcTrim != "all" {
+				normSource = telemetry.NormalizeSource(srcTrim)
+				if normSource == "" {
+					return fmt.Errorf("无效的 --source 值 %q（可选: all|antigravity|gemini-cli）", sourceFilter)
+				}
+			}
 			cfg := loadCfg()
 			if mode == "" {
 				mode = cfg.Pricing.Mode
@@ -396,27 +587,43 @@ func cmdTokens() *cobra.Command {
 			instList := instances.DiscoverAll(cfg)
 			subUSD := cfg.Pricing.UltraMonthlyUSD
 			if subUSD <= 0 {
+				byAcct := make(map[string]float64)
 				st := config.LoadState("")
-				for _, snap := range st.AllAccountSnapshots(time.Now()) {
+				for k, snap := range st.AllAccountSnapshots(time.Now()) {
 					low := strings.ToLower(snap.PlanName + " " + snap.TierID)
+					acctKey := strings.ToLower(strings.TrimSpace(snap.Email))
+					if acctKey == "" {
+						acctKey = strings.ToLower(strings.TrimSpace(k))
+					}
+					var usd float64
 					if strings.Contains(low, "ultra") {
-						subUSD += 200
+						usd = 200
 					} else if strings.Contains(low, "pro") {
-						subUSD += 20
+						usd = 20
+					}
+					if usd > byAcct[acctKey] {
+						byAcct[acctKey] = usd
 					}
 				}
+				for _, u := range byAcct {
+					subUSD += u
+				}
 			}
-			rep := store.QueryTelemetry(instList, preset, mode, instFilter, subUSD)
+			rep := store.QueryTelemetryBySource(instList, preset, mode, instFilter, "all", normSource, subUSD)
 			if asCSV {
 				os.Stdout.Write(store.ExportCSV(rep))
-				return
+				return nil
 			}
 			if asJSON {
 				printJSON(rep)
-				return
+				return nil
 			}
-			fmt.Printf("区间: %s | 计价口径: %s | 调用次数: %d | 扫描耗时: %.1fms\n",
-				rep.PresetLabel, cliPricingMode(rep.Mode), rep.Summary.Calls, rep.ScanMs)
+			srcLabel := rep.Source
+			if srcLabel == "" {
+				srcLabel = "all"
+			}
+			fmt.Printf("区间: %s | 数据源: %s | 计价口径: %s | 调用次数: %d | 扫描耗时: %.1fms\n",
+				rep.PresetLabel, srcLabel, cliPricingMode(rep.Mode), rep.Summary.Calls, rep.ScanMs)
 			fmt.Printf("Token 总计: %d（输入: %d | 缓存读取: %d [命中率 %.1f%%] | 输出: %d）\n",
 				rep.Summary.TotalTokens, rep.Summary.InputTokens, rep.Summary.CacheTokens,
 				rep.Summary.CacheHitRate, rep.Summary.OutputTokens)
@@ -436,11 +643,13 @@ func cmdTokens() *cobra.Command {
 					m.ModelName, m.Calls, m.Input, m.Cache, m.Output, cliMoney(m.TotalUSD, cfg.Pricing))
 			}
 			_ = tw.Flush()
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&preset, "preset", "today", "today|yesterday|last_5h|last_24h|since_monday|last_7d|last_30d|this_month|all")
 	cmd.Flags().StringVar(&mode, "mode", "", "std|promo|nc_std|nc_promo")
 	cmd.Flags().StringVar(&instFilter, "instance", "all", "all|main|ide|<profile>")
+	cmd.Flags().StringVar(&sourceFilter, "source", "all", "all|antigravity|gemini-cli")
 	cmd.Flags().BoolVar(&asCSV, "csv", false, "输出 CSV")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "输出 JSON")
 	return cmd
@@ -556,20 +765,39 @@ func cmdExport() *cobra.Command {
 	return cmd
 }
 
+func sanitizeInstancesForJSON(src []instances.Instance) []instances.Instance {
+	out := make([]instances.Instance, len(src))
+	copy(out, src)
+	for i := range out {
+		if out[i].Hub != nil {
+			h := *out[i].Hub
+			h.CSRFToken = ""
+			out[i].Hub = &h
+		}
+	}
+	return out
+}
+
 func cmdProfile() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "profile",
 		Short: "隔离实例沙盒生命周期管理 (拒绝操作 main 与 ide)",
 	}
 
-	root.AddCommand(&cobra.Command{
+	var listJSON bool
+	listCmd := &cobra.Command{
 		Use:   "list",
 		Short: "列出全部实例与沙盒状态",
 		Run: func(_ *cobra.Command, _ []string) {
 			cfg := loadCfg()
+			instList := instances.DiscoverAll(cfg)
+			if listJSON {
+				printJSON(sanitizeInstancesForJSON(instList))
+				return
+			}
 			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
 			fmt.Fprintln(tw, "实例ID\t类型\t运行状态\tPID\t绑定账号\t凭证状态\t损坏链接\t隔离状态\t环境同步\t客户端版本")
-			for _, inst := range instances.DiscoverAll(cfg) {
+			for _, inst := range instList {
 				runTxt := "已停止"
 				if inst.Running {
 					runTxt = "运行中"
@@ -593,7 +821,9 @@ func cmdProfile() *cobra.Command {
 			}
 			_ = tw.Flush()
 		},
-	})
+	}
+	listCmd.Flags().BoolVar(&listJSON, "json", false, "以 JSON 格式输出")
+	root.AddCommand(listCmd)
 
 	var syncRestart, syncJSON bool
 	syncCmd := &cobra.Command{
@@ -769,8 +999,155 @@ func cmdProfile() *cobra.Command {
 	}
 	deleteCmd.Flags().BoolVar(&forceDelete, "force", false, "若实例仍在运行先停止再删除")
 
-	root.AddCommand(launchCmd, stopCmd, healCmd, syncCmd, createCmd, deleteCmd)
+	bindCmd := &cobra.Command{
+		Use:   "bind <path> <instance>",
+		Short: "将工作区目录绑定到指定实例（`agymate launch <ws>` 自动路由）",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(_ *cobra.Command, args []string) error {
+			cfg, err := loadCfgStrict()
+			if err != nil {
+				return err
+			}
+			key, err := normalizeWorkspaceBindingKey(args[0])
+			if err != nil {
+				return err
+			}
+			instID := strings.TrimSpace(args[1])
+			if instID == "" {
+				return errors.New("实例 ID 不能为空")
+			}
+			valid := instID == instances.KindMain || instID == instances.KindIDE
+			if !valid {
+				for _, it := range instances.DiscoverAll(cfg) {
+					if it.ID == instID {
+						valid = true
+						break
+					}
+				}
+			}
+			if !valid {
+				return fmt.Errorf("未找到实例 %q（可选: main|ide|已创建的 profile ID）", instID)
+			}
+			if cfg.WorkspaceBindings == nil {
+				cfg.WorkspaceBindings = make(map[string]string)
+			}
+			cfg.WorkspaceBindings[key] = instID
+			if err := config.Save(cfg); err != nil {
+				return err
+			}
+			hubSynced := notifyWorkspaceBindingPatch(cfg, key, instID)
+			suffix := ""
+			if hubSynced {
+				suffix = "（已同步运行中 Hub）"
+			}
+			fmt.Printf("已绑定工作区: %s -> %s%s\n", key, instID, suffix)
+			return nil
+		},
+	}
+
+	unbindCmd := &cobra.Command{
+		Use:   "unbind <path>",
+		Short: "解除指定工作区目录的实例绑定",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			cfg, err := loadCfgStrict()
+			if err != nil {
+				return err
+			}
+			key, err := normalizeWorkspaceBindingKey(args[0])
+			if err != nil {
+				return err
+			}
+			removedKey := ""
+			if cfg.WorkspaceBindings != nil {
+				if _, ok := cfg.WorkspaceBindings[key]; ok {
+					removedKey = key
+				} else {
+					rawClean := filepath.Clean(strings.TrimSpace(args[0]))
+					if _, ok := cfg.WorkspaceBindings[rawClean]; ok {
+						removedKey = rawClean
+					}
+				}
+			}
+			if removedKey == "" {
+				return fmt.Errorf("未找到工作区绑定: %s", key)
+			}
+			delete(cfg.WorkspaceBindings, removedKey)
+			if err := config.Save(cfg); err != nil {
+				return err
+			}
+			hubSynced := notifyWorkspaceBindingPatch(cfg, removedKey, nil)
+			suffix := ""
+			if hubSynced {
+				suffix = "（已同步运行中 Hub）"
+			}
+			fmt.Printf("已解除工作区绑定: %s%s\n", removedKey, suffix)
+			return nil
+		},
+	}
+
+	var bindingsJSON bool
+	bindingsCmd := &cobra.Command{
+		Use:   "bindings",
+		Short: "列出全部工作区与实例绑定规则",
+		Run: func(_ *cobra.Command, _ []string) {
+			cfg := loadCfg()
+			bindings := cfg.WorkspaceBindings
+			if bindings == nil {
+				bindings = map[string]string{}
+			}
+			if bindingsJSON {
+				printJSON(bindings)
+				return
+			}
+			if len(bindings) == 0 {
+				fmt.Println("暂无工作区绑定（使用 `agymate profile bind <path> <instance>` 添加）。")
+				return
+			}
+			keys := make([]string, 0, len(bindings))
+			for k := range bindings {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+			fmt.Fprintln(tw, "工作区路径\t绑定实例")
+			for _, k := range keys {
+				fmt.Fprintf(tw, "%s\t%s\n", k, bindings[k])
+			}
+			_ = tw.Flush()
+		},
+	}
+	bindingsCmd.Flags().BoolVar(&bindingsJSON, "json", false, "以 JSON 格式输出")
+
+	root.AddCommand(launchCmd, stopCmd, healCmd, syncCmd, createCmd, deleteCmd, bindCmd, unbindCmd, bindingsCmd)
 	return root
+}
+
+func normalizeWorkspaceBindingKey(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", errors.New("工作区路径不能为空")
+	}
+	expanded := config.ExpandPath(s)
+	if abs, err := filepath.Abs(expanded); err == nil {
+		expanded = abs
+	}
+	return filepath.Clean(expanded), nil
+}
+
+func notifyWorkspaceBindingPatch(cfg config.Config, key string, val any) bool {
+	body, err := json.Marshal(map[string]any{
+		"workspaceBindings": map[string]any{key: val},
+	})
+	if err != nil {
+		return false
+	}
+	resp, rerr := hubRequest(http.MethodPut, "http://"+cfg.ListenAddr+"/api/config", body, 1500*time.Millisecond)
+	if rerr != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode == http.StatusOK
 }
 
 func cmdDoctor() *cobra.Command {
@@ -778,23 +1155,26 @@ func cmdDoctor() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "执行健康体检 (客户端版本/URL Scheme/Keychain只读元数据/断链与隔离/开发环境同步/OAuth/Hooks+Sidecar)",
-		Run: func(_ *cobra.Command, _ []string) {
+		RunE: func(_ *cobra.Command, _ []string) error {
 			cfg := loadCfg()
 			instList := instances.DiscoverAll(cfg)
 			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
-			targets := cdp.NewWatcher().ProbeTargetStatus(ctx, instList)
 
 			if fix {
 				frep := doctor.FixSafe(cfg, setup.ResolveCLIBin(""))
 				instList = instances.DiscoverAll(cfg)
+				targets := cdp.NewWatcher().ProbeTargetStatus(ctx, instList)
 				rep := doctor.RunChecks(cfg, instList, targets)
 				if redact {
 					rep = redactDoctorReport(rep)
 				}
 				if asJSON {
 					printJSON(map[string]any{"fix": frep, "doctor": rep})
-					return
+					if len(frep.Errors) > 0 {
+						return fmt.Errorf("部分修复失败 (%d)", len(frep.Errors))
+					}
+					return nil
 				}
 				if len(frep.Fixed) > 0 {
 					fmt.Printf("安全修复完成: %s\n", strings.Join(frep.Fixed, "; "))
@@ -805,26 +1185,28 @@ func cmdDoctor() *cobra.Command {
 					fmt.Printf("已安全跳过: %s\n", strings.Join(frep.Skipped, ", "))
 				}
 				fmt.Println()
-				if len(frep.Errors) > 0 {
-					fmt.Fprintf(os.Stderr, "警告: %s\n", strings.Join(frep.Errors, "; "))
-				}
 				printDoctorReport(rep)
-				return
+				if len(frep.Errors) > 0 {
+					return fmt.Errorf("部分修复失败: %s", strings.Join(frep.Errors, "; "))
+				}
+				return nil
 			}
+			targets := cdp.NewWatcher().ProbeTargetStatus(ctx, instList)
 			rep := doctor.RunChecks(cfg, instList, targets)
 			if redact {
 				if asJSON {
 					printJSON(doctorDiagnosticBundle(rep))
-					return
+					return nil
 				}
 				printDoctorReport(redactDoctorReport(rep))
-				return
+				return nil
 			}
 			if asJSON {
 				printJSON(rep)
-				return
+				return nil
 			}
 			printDoctorReport(rep)
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&fix, "fix", false, "执行一键安全修复")
@@ -940,11 +1322,8 @@ func cmdZh() *cobra.Command {
 		Run: func(_ *cobra.Command, _ []string) {
 			cfg := loadCfg()
 			// If local Hub is running, ask Hub to execute SyncCDP so HUD carries fresh telemetry.
-			for _, ep := range []string{"/api/cdp/sync", "/api/cdp/inject-now"} {
-				resp, err := hubRequest(http.MethodPost, "http://"+cfg.ListenAddr+ep, []byte("{}"), 4*time.Second)
-				if err != nil {
-					break
-				}
+			resp, err := hubRequest(http.MethodPost, "http://"+cfg.ListenAddr+"/api/cdp/sync", []byte("{}"), 4*time.Second)
+			if err == nil {
 				var res map[string]any
 				ok := resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&res) == nil
 				resp.Body.Close()
@@ -978,8 +1357,18 @@ func cmdCache() *cobra.Command {
 		Short: "只读统计可回收的旧对话目录",
 		Run: func(_ *cobra.Command, _ []string) {
 			cfg := loadCfg()
-			store := telemetry.NewStore(nil)
-			sum := store.ScanCache(instances.DiscoverAll(cfg), keep, nil)
+			var sum telemetry.CacheSummary
+			if resp, err := hubRequest(http.MethodGet, fmt.Sprintf("http://%s/api/cache?keep=%d", cfg.ListenAddr, keep), nil, 8*time.Second); err == nil {
+				ok := resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&sum) == nil
+				resp.Body.Close()
+				if !ok {
+					store := telemetry.NewStore(nil)
+					sum = store.ScanCache(instances.DiscoverAll(cfg), keep, nil)
+				}
+			} else {
+				store := telemetry.NewStore(nil)
+				sum = store.ScanCache(instances.DiscoverAll(cfg), keep, nil)
+			}
 			if asJSON {
 				printJSON(sum)
 				return
@@ -994,18 +1383,92 @@ func cmdCache() *cobra.Command {
 
 	var cleanKeep int
 	var cleanInst string
+	var cleanDryRun, cleanYes, cleanJSON bool
 	cleanCmd := &cobra.Command{
 		Use:   "clean",
-		Short: "清理非活跃且超出保留数的 UUID 会话目录",
-		Run: func(_ *cobra.Command, _ []string) {
+		Short: "清理非活跃且超出保留数的 UUID 会话目录（默认保护活跃会话，需 --yes 或 --dry-run）",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			if cleanKeep < 1 {
+				return fmt.Errorf("--keep 必须为 >= 1 的整数")
+			}
 			cfg := loadCfg()
-			store := telemetry.NewStore(nil)
-			res := store.CleanCache(instances.DiscoverAll(cfg), cleanKeep, cleanInst, nil)
+			if cleanDryRun {
+				var sum telemetry.CacheSummary
+				if resp, err := hubRequest(http.MethodGet, fmt.Sprintf("http://%s/api/cache?keep=%d", cfg.ListenAddr, cleanKeep), nil, 8*time.Second); err == nil {
+					ok := resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&sum) == nil
+					resp.Body.Close()
+					if !ok {
+						sum = telemetry.NewStore(nil).ScanCache(instances.DiscoverAll(cfg), cleanKeep, nil)
+					}
+				} else {
+					sum = telemetry.NewStore(nil).ScanCache(instances.DiscoverAll(cfg), cleanKeep, nil)
+				}
+				if cleanJSON {
+					printJSON(sum)
+					return nil
+				}
+				fmt.Printf("[预览] 总占用: %.1f MB | 可回收 (保留最近 %d 条): %.1f MB | 确认清理请加 --yes\n",
+					float64(sum.TotalBytes)/(1024*1024), sum.KeepCount, float64(sum.Reclaimable)/(1024*1024))
+				return nil
+			}
+			if !cleanYes {
+				return fmt.Errorf("此操作将永久删除旧对话记录（影响对应历史遥测），请先用 --dry-run 预览，确认后附加 --yes 执行")
+			}
+
+			var res telemetry.CleanResult
+			usedHub := false
+			body, _ := json.Marshal(map[string]any{"keepCount": cleanKeep, "instance": cleanInst})
+			if resp, err := hubRequest(http.MethodPost, "http://"+cfg.ListenAddr+"/api/cache/clean", body, 15*time.Second); err == nil {
+				defer resp.Body.Close()
+				var out struct {
+					Cleaned telemetry.CleanResult `json:"cleaned"`
+					Error   string                `json:"error"`
+				}
+				if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+					return fmt.Errorf("Hub 返回异常响应 (HTTP %d): %w", resp.StatusCode, err)
+				}
+				if resp.StatusCode >= 400 {
+					return fmt.Errorf("Hub 清理失败 (HTTP %d): %s", resp.StatusCode, out.Error)
+				}
+				res = out.Cleaned
+				usedHub = true
+			}
+			if !usedHub {
+				// Fallback when Hub is offline: collect active cascade IDs from RPC to avoid deleting live conversations.
+				activeIDs := make(map[string]bool)
+				instList := instances.DiscoverAll(cfg)
+				rpcCli := rpc.NewClient()
+				rctx, rcancel := context.WithTimeout(context.Background(), 4*time.Second)
+				for _, inst := range instList {
+					if inst.Hub == nil {
+						continue
+					}
+					snap := rpcCli.FetchInstance(rctx, inst.ID, inst.Hub, nil)
+					for _, tr := range snap.Trajectories {
+						if tr.Running {
+							activeIDs[tr.CascadeID] = true
+						}
+					}
+					if snap.Context != nil && snap.Context.CascadeID != "" {
+						activeIDs[snap.Context.CascadeID] = true
+					}
+				}
+				rcancel()
+				res = telemetry.NewStore(nil).CleanCache(instList, cleanKeep, cleanInst, activeIDs)
+			}
+			if cleanJSON {
+				printJSON(res)
+				return nil
+			}
 			fmt.Printf("已清理 %d 个过期会话，释放 %.2f MB\n", res.DeletedCount, float64(res.FreedBytes)/(1024*1024))
+			return nil
 		},
 	}
 	cleanCmd.Flags().IntVar(&cleanKeep, "keep", 20, "每个实例保留最近多少条会话")
 	cleanCmd.Flags().StringVar(&cleanInst, "instance", "all", "目标实例过滤")
+	cleanCmd.Flags().BoolVar(&cleanDryRun, "dry-run", false, "仅预览可回收体积，不执行删除")
+	cleanCmd.Flags().BoolVar(&cleanYes, "yes", false, "确认永久删除超出保留数的历史会话")
+	cleanCmd.Flags().BoolVar(&cleanJSON, "json", false, "JSON 输出")
 
 	root.AddCommand(scanCmd, cleanCmd)
 	return root
@@ -1048,8 +1511,7 @@ func cmdHook() *cobra.Command {
 		Run: func(_ *cobra.Command, _ []string) {
 			cfg := loadCfg()
 			out := hooks.IngestFromStdin(cfg.ListenAddr, event)
-			os.Stdout.Write(out)
-			os.Stdout.Write([]byte("\n"))
+			_, _ = os.Stdout.Write(out)
 		},
 	}
 	cmd.Flags().StringVar(&event, "event", "", "Hook event override")
@@ -1085,13 +1547,25 @@ func cmdMCP() *cobra.Command {
 }
 
 func cmdVersion() *cobra.Command {
-	return &cobra.Command{
+	var asJSON bool
+	cmd := &cobra.Command{
 		Use:   "version",
 		Short: "输出 AgyMate 版本号",
 		Run: func(_ *cobra.Command, _ []string) {
+			if asJSON {
+				printJSON(map[string]any{
+					"version":     version.Version,
+					"fullVersion": version.Full(),
+					"commit":      version.EffectiveCommit(),
+					"buildTime":   version.BuildTime,
+				})
+				return
+			}
 			fmt.Printf("agymate %s\n", version.Full())
 		},
 	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
+	return cmd
 }
 
 func cmdService() *cobra.Command {

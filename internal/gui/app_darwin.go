@@ -42,19 +42,21 @@ const (
 )
 
 type desktopHost struct {
-	app        *application.App
-	mainWin    *application.WebviewWindow
-	panelWin   *application.WebviewWindow
-	tray       *application.SystemTray
-	trayMenu   *application.Menu
-	statusItem *application.MenuItem
-	backend    *hubBackend
+	app              *application.App
+	mainWin          *application.WebviewWindow
+	panelWin         *application.WebviewWindow
+	tray             *application.SystemTray
+	trayMenu         *application.Menu
+	statusItem       *application.MenuItem
+	menuBarLabelItem *application.MenuItem
+	backend          *hubBackend
 
-	quitting  atomic.Bool
-	ready     chan struct{}
-	readyMu   sync.Once
-	refreshCh chan struct{}
-	wg        sync.WaitGroup
+	showMenuBarQuota atomic.Bool
+	quitting         atomic.Bool
+	ready            chan struct{}
+	readyMu          sync.Once
+	refreshCh        chan struct{}
+	wg               sync.WaitGroup
 }
 
 // Run starts the AgyMate macOS desktop companion and blocks until the user quits.
@@ -81,6 +83,7 @@ func Run(opts Options) error {
 		ready:     make(chan struct{}),
 		refreshCh: make(chan struct{}, 1),
 	}
+	h.showMenuBarQuota.Store(true)
 
 	assetHandler := newDesktopAssetHandler(backend, desktopActions{
 		openMain: func(view string) {
@@ -233,15 +236,15 @@ func Run(opts Options) error {
 	h.trayMenu.Add("快速状态面板").OnClick(func(*application.Context) {
 		h.togglePanel()
 	})
-	h.trayMenu.Add("子代理中枢 (Dock)").OnClick(func(*application.Context) {
+	h.trayMenu.Add("子代理").OnClick(func(*application.Context) {
 		h.hidePanel()
 		h.showMain("dock")
 	})
-	h.trayMenu.Add("云算力工作台 (Colab)").OnClick(func(*application.Context) {
+	h.trayMenu.Add("云算力").OnClick(func(*application.Context) {
 		h.hidePanel()
 		h.showMain("colab")
 	})
-	h.trayMenu.Add("Ultra 权益宝库 (Perks)").OnClick(func(*application.Context) {
+	h.trayMenu.Add("权益").OnClick(func(*application.Context) {
 		h.hidePanel()
 		h.showMain("perks")
 	})
@@ -249,7 +252,7 @@ func Run(opts Options) error {
 		h.hidePanel()
 		h.showMain("overview")
 		if h.mainWin != nil {
-			h.mainWin.ExecJS(`document.querySelector('[data-open-create="1"]')?.click()`)
+			h.mainWin.ExecJS(`(function run(){var btn=document.querySelector('[data-open-create="1"]');if(btn){btn.click();return;}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',function(){document.querySelector('[data-open-create="1"]')?.click();},{once:true});}})()`)
 		}
 	})
 	h.trayMenu.Add("同步客户端浮窗").OnClick(func(*application.Context) {
@@ -258,6 +261,19 @@ func Run(opts Options) error {
 			defer h.wg.Done()
 			h.triggerCDPSync(ctx)
 		}()
+	})
+	h.menuBarLabelItem = h.trayMenu.AddCheckbox("菜单栏显示余量", true)
+	h.menuBarLabelItem.OnClick(func(*application.Context) {
+		enabled := h.menuBarLabelItem.Checked()
+		h.showMenuBarQuota.Store(enabled)
+		if !enabled && h.tray != nil {
+			application.InvokeAsync(func() {
+				if !h.quitting.Load() && h.tray != nil {
+					h.tray.SetLabel("")
+				}
+			})
+		}
+		h.requestTrayRefresh()
 	})
 	h.trayMenu.AddSeparator()
 	h.trayMenu.Add("在浏览器中打开").OnClick(func(*application.Context) {
@@ -432,14 +448,19 @@ func (h *desktopHost) watchTrayStatus(ctx context.Context) {
 
 	var lastSummary string
 	var lastTip string
+	var lastMenuLabel string
 	var consecutiveFailures int
 
-	applyTrayLabels := func(summary, tip string) {
-		if summary == lastSummary && tip == lastTip {
+	applyTrayLabels := func(summary, tip, menuLabel string) {
+		if summary == lastSummary && tip == lastTip && menuLabel == lastMenuLabel {
 			return
 		}
+		summaryChanged := summary != lastSummary
+		tipChanged := tip != lastTip
+		menuLabelChanged := menuLabel != lastMenuLabel
 		lastSummary = summary
 		lastTip = tip
+		lastMenuLabel = menuLabel
 		if h.quitting.Load() {
 			return
 		}
@@ -447,12 +468,15 @@ func (h *desktopHost) watchTrayStatus(ctx context.Context) {
 			if h.quitting.Load() {
 				return
 			}
-			if h.statusItem != nil && h.trayMenu != nil {
+			if summaryChanged && h.statusItem != nil && h.trayMenu != nil {
 				h.statusItem.SetLabel(summary)
 				h.trayMenu.Update()
 			}
-			if h.tray != nil {
+			if tipChanged && h.tray != nil {
 				h.tray.SetTooltip(tip)
+			}
+			if menuLabelChanged && h.tray != nil {
+				h.tray.SetLabel(menuLabel)
 			}
 		})
 	}
@@ -466,7 +490,7 @@ func (h *desktopHost) watchTrayStatus(ctx context.Context) {
 			consecutiveFailures++
 			if consecutiveFailures >= trayOfflineThreshold {
 				h.backend.markTokenStale()
-				applyTrayLabels(trayOfflineStatusSummary, trayOfflineTooltip)
+				applyTrayLabels(trayOfflineStatusSummary, trayOfflineTooltip, "")
 			}
 			return
 		}
@@ -476,7 +500,11 @@ func (h *desktopHost) watchTrayStatus(ctx context.Context) {
 			consecutiveFailures = 0
 		}
 		summary, tip := formatTraySummary(ov)
-		applyTrayLabels(summary, tip)
+		menuLabel := ""
+		if h.showMenuBarQuota.Load() {
+			menuLabel = FormatMenuBarQuotaLabel(ov)
+		}
+		applyTrayLabels(summary, tip, menuLabel)
 	}
 
 	// Quick initial fetch once the app finishes booting.
@@ -531,11 +559,7 @@ func (h *desktopHost) fetchOverview(ctx context.Context) (hub.OverviewPayload, b
 	var ov hub.OverviewPayload
 	rctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(rctx, http.MethodGet, h.backend.baseURL+"/api/overview", nil)
-	if err != nil {
-		return ov, false
-	}
-	resp, err := h.backend.client().Do(req)
+	resp, err := h.backend.doAuthenticatedRequest(rctx, http.MethodGet, "/api/overview", nil)
 	if err != nil {
 		return ov, false
 	}

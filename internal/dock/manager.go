@@ -152,9 +152,6 @@ func (m *Manager) Snapshot(ctx context.Context, probeHelper bool) Snapshot {
 				if st.Error == "" {
 					st.Error = "轮询进程已异常退出"
 				}
-				if st.StateFile != "" {
-					saveTaskState(st.StateFile, &st)
-				}
 				snap.RecentTasks = append(snap.RecentTasks, st)
 			} else {
 				active = append(active, st)
@@ -220,6 +217,7 @@ func (m *Manager) StartAsyncTask(parentCtx context.Context, opts RunOptions) (st
 
 	var trackedTaskID string
 	var trackMu sync.Mutex
+	tidCh := make(chan string, 1)
 	origOnEvent := eng.cfg.OnEvent
 	subCfg := eng.cfg
 	subCfg.OnEvent = func(ev Event) {
@@ -233,6 +231,10 @@ func (m *Manager) StartAsyncTask(parentCtx context.Context, opts RunOptions) (st
 					m.runningSteerMap[ev.TaskID] = filepath.Join(filepath.Dir(ev.ResultPath), ".steer")
 				}
 				m.mu.Unlock()
+				select {
+				case tidCh <- ev.TaskID:
+				default:
+				}
 			}
 			trackMu.Unlock()
 		}
@@ -242,7 +244,9 @@ func (m *Manager) StartAsyncTask(parentCtx context.Context, opts RunOptions) (st
 	}
 	subEng := NewEngine(subCfg)
 
+	doneCh := make(chan struct{})
 	go func() {
+		defer close(doneCh)
 		defer func() {
 			cancel()
 			trackMu.Lock()
@@ -260,17 +264,24 @@ func (m *Manager) StartAsyncTask(parentCtx context.Context, opts RunOptions) (st
 	}()
 
 	// Wait briefly (up to 1.5s) for task_id to be created so the UI can highlight it immediately.
-	deadline := time.Now().Add(1500 * time.Millisecond)
-	for time.Now().Before(deadline) {
+	timer := time.NewTimer(1500 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case tid := <-tidCh:
+		return tid, nil
+	case <-doneCh:
 		trackMu.Lock()
 		tid := trackedTaskID
 		trackMu.Unlock()
 		if tid != "" {
 			return tid, nil
 		}
-		time.Sleep(40 * time.Millisecond)
+		return launchKey, nil
+	case <-parentCtx.Done():
+		return launchKey, parentCtx.Err()
+	case <-timer.C:
+		return launchKey, nil
 	}
-	return launchKey, nil
 }
 
 // StopTask cancels a Hub-managed task or directly stops the Gemini.app conversation for an external task.
@@ -328,7 +339,7 @@ func (m *Manager) SteerTask(ctx context.Context, taskID, convID, message string)
 		steerFile = targetTask.SteerFile
 	}
 	if steerFile != "" {
-		if err := AtomicWriteFile(steerFile, []byte(message+"\n"), 0o644); err == nil {
+		if err := AtomicWriteFile(steerFile, []byte(message+"\n"), 0o600); err == nil {
 			return nil
 		}
 	}

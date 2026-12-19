@@ -1,7 +1,8 @@
 (async () => {
   const DEFAULT_PORT = 3778;
   const PROBE_TIMEOUT_MS = 1500;
-  const POLL_INTERVAL_MS = 2500;
+  const POLL_BASE_MS = 2500;
+  const POLL_MAX_MS = 20000;
   const SILENT_GRACE_MS = 140;
   const RECOVERY_CMD = "agymate service install && agymate service restart";
 
@@ -14,6 +15,7 @@
   let entered = false;
   let pollTimer = null;
   let attempts = 0;
+  let backoffMs = POLL_BASE_MS;
 
   const body = document.body;
   const root = document.documentElement;
@@ -175,13 +177,6 @@
     });
   }
 
-  let cspBlockedConnect = false;
-  window.addEventListener("securitypolicyviolation", (e) => {
-    if (e.effectiveDirective === "connect-src" || e.violatedDirective === "connect-src") {
-      cspBlockedConnect = true;
-    }
-  });
-
   async function checkHubAlive() {
     try {
       const healthRes = await fetchWithTimeout(buildEndpointUrl("api/health"), PROBE_TIMEOUT_MS);
@@ -208,10 +203,14 @@
           return false;
         }
       }
-      // On desktop `wails://` without an HTTP service proxy, `connect-src 'none'` prevents
-      // pre-flight probing; proceed to direct Hub navigation instead of looping offline forever.
-      await new Promise((r) => setTimeout(r, 20));
-      return cspBlockedConnect;
+      // On desktop `wails://` without an HTTP service proxy, `connect-src 'none'` blocks fetch().
+      // Do NOT blindly navigate to ERR_CONNECTION_REFUSED — probe via loopback `<img>` (allowed by img-src
+      // when permitted) or fall back to the graceful offline retry card so the user can launch Hub first.
+      const fallbackImg = buildEndpointUrl("logo.svg", { _probe: String(Date.now()) });
+      if (await probeImageWithTimeout(fallbackImg, PROBE_TIMEOUT_MS)) {
+        return true;
+      }
+      return false;
     }
   }
 
@@ -241,16 +240,20 @@
   function scheduleNextPoll() {
     if (entered) return;
     if (pollTimer) clearTimeout(pollTimer);
+    const delay = backoffMs;
+    backoffMs = Math.min(POLL_MAX_MS, Math.round(backoffMs * 1.5));
     pollTimer = setTimeout(() => {
       if (document.visibilityState === "hidden" || window.magpie?.visible === false) {
         scheduleNextPoll();
         return;
       }
       void attemptConnect(false);
-    }, POLL_INTERVAL_MS);
+    }, delay);
   }
 
   async function attemptConnect(isManual) {
+    if (entered || inFlight) return;
+    if (isManual) backoffMs = POLL_BASE_MS;
     if (entered || inFlight) return;
     inFlight = true;
     attempts += 1;
@@ -384,6 +387,7 @@
 
   const onWake = (visible) => {
     if (visible !== false && !entered && !inFlight) {
+      backoffMs = POLL_BASE_MS;
       void attemptConnect(false);
     }
   };

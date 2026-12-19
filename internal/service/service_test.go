@@ -3,6 +3,7 @@ package service
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -40,6 +41,7 @@ func TestRenderSystemdUnitAndPaths(t *testing.T) {
 
 	unit := RenderSystemdUnit("/home/tester/.local/bin/agymate")
 	for _, want := range []string{
+		`Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"`,
 		`ExecStart="/home/tester/.local/bin/agymate" serve`,
 		"Restart=on-failure",
 		"WantedBy=default.target",
@@ -47,6 +49,12 @@ func TestRenderSystemdUnitAndPaths(t *testing.T) {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("systemd unit missing %q:\n%s", want, unit)
 		}
+	}
+
+	special := RenderSystemdUnit(`/opt/100% "odd"\$bin/agymate`)
+	wantEsc := `ExecStart="/opt/100%% \"odd\"\\$$bin/agymate" serve`
+	if !strings.Contains(special, wantEsc) {
+		t.Fatalf("systemd unit failed escaping:\nwant: %s\ngot:\n%s", wantEsc, special)
 	}
 }
 
@@ -94,5 +102,25 @@ func TestResolveHostHomeSandboxAndTestIsolation(t *testing.T) {
 	}
 	if gotIso != isoHome {
 		t.Fatalf("resolveHostHome() in isolated test = %q, want %q", gotIso, isoHome)
+	}
+}
+
+func TestLaunchdRefusesIsolatedHome(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("launchd guard is darwin-specific")
+	}
+	t.Setenv("HOME", t.TempDir())
+	if _, err := Uninstall(); err == nil || !strings.Contains(err.Error(), "隔离环境") {
+		t.Fatalf("expected Uninstall to refuse isolated HOME, got err=%v", err)
+	}
+	if _, err := Install("/nonexistent/agymate"); err == nil || !strings.Contains(err.Error(), "隔离环境") {
+		t.Fatalf("expected Install to refuse isolated HOME, got err=%v", err)
+	}
+	if _, err := Restart(); err == nil || !strings.Contains(err.Error(), "隔离环境") {
+		t.Fatalf("expected Restart to refuse isolated HOME, got err=%v", err)
+	}
+	st, err := Status()
+	if err != nil || st.Running || !strings.Contains(st.Detail, "隔离环境") {
+		t.Fatalf("expected Status to skip host launchd probe under isolated HOME, got st=%+v err=%v", st, err)
 	}
 }

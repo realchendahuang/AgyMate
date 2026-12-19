@@ -110,24 +110,36 @@ type InstanceSnapshot struct {
 	CollectedAt        int64                     `json:"collectedAt"`
 }
 
+const maxCtxCacheEntries = 256
+
 // Client caches Connect-RPC metadata and dynamic model labels.
 type Client struct {
 	httpClient  *http.Client
 	mu          sync.RWMutex
 	modelLabels map[string]string
 	ctxCache    map[string]cachedContext
+	ctxCacheSeq int64
 }
 
 type cachedContext struct {
 	cascadeID string
 	stepCount int
 	window    ContextWindow
+	usedAt    int64
 }
 
 // NewClient creates a local Connect-RPC client with a 3-second request timeout.
 func NewClient() *Client {
 	return &Client{
-		httpClient: &http.Client{Timeout: 3 * time.Second},
+		httpClient: &http.Client{
+			Timeout: 3 * time.Second,
+			Transport: &http.Transport{
+				Proxy:               nil, // loopback Connect-RPC must never traverse system HTTP proxy
+				MaxIdleConns:        16,
+				MaxIdleConnsPerHost: 8,
+				IdleConnTimeout:     30 * time.Second,
+			},
+		},
 		modelLabels: map[string]string{
 			"MODEL_PLACEHOLDER_M532":           "Gemini 4 Neon (High)",
 			"MODEL_PLACEHOLDER_M533":           "Gemini 4 Neon (Medium)",
@@ -191,6 +203,13 @@ func (c *Client) registerModel(alias, modelID, label string) {
 // FetchInstance queries GetUserStatus, RetrieveUserQuotaSummary, and active ContextWindow
 // from an alive Language Server hub.
 func (c *Client) FetchInstance(ctx context.Context, instID string, hub *instances.HubInfo, state *config.PersistentState) InstanceSnapshot {
+	return c.FetchInstanceForSandbox(ctx, instID, hub, state, "")
+}
+
+// FetchInstanceForSandbox behaves like FetchInstance, except when expectedSandboxAccount
+// is non-empty and differs from the live RPC email, it skips recording quota history or
+// computing runway against state so leaked host-account data never pollutes the sandbox.
+func (c *Client) FetchInstanceForSandbox(ctx context.Context, instID string, hub *instances.HubInfo, state *config.PersistentState, expectedSandboxAccount string) InstanceSnapshot {
 	snap := InstanceSnapshot{CollectedAt: time.Now().Unix()}
 	if hub == nil || hub.HTTPPort <= 0 {
 		return snap
@@ -208,6 +227,10 @@ func (c *Client) FetchInstance(ctx context.Context, instID string, hub *instance
 	us := usResp.UserStatus
 	snap.Email = us.Email
 	snap.UserName = us.Name
+	expectedAcct := strings.TrimSpace(expectedSandboxAccount)
+	liveEmail := strings.TrimSpace(snap.Email)
+	sandboxMismatch := expectedAcct != "" && liveEmail != "" && !strings.EqualFold(liveEmail, expectedAcct)
+
 	if us.UserTier.Name != "" {
 		snap.PlanName = us.UserTier.Name
 		snap.TierID = us.UserTier.ID
@@ -228,8 +251,11 @@ func (c *Client) FetchInstance(ctx context.Context, instID string, hub *instance
 		})
 	}
 
+	var subErrs []string
 	var qsResp retrieveQuotaSummaryResp
-	if _, err := c.call(ctx, hub, "RetrieveUserQuotaSummary", nil, &qsResp); err == nil {
+	if _, err := c.call(ctx, hub, "RetrieveUserQuotaSummary", nil, &qsResp); err != nil {
+		subErrs = append(subErrs, err.Error())
+	} else {
 		now := time.Now()
 		for _, grp := range qsResp.Response.Groups {
 			grpBuckets := make([]QuotaBucket, 0, len(grp.Buckets))
@@ -237,7 +263,7 @@ func (c *Client) FetchInstance(ctx context.Context, instID string, hub *instance
 				resetUnix := parseISOUnix(b.ResetTime)
 				bucketKey := instID + ":" + b.BucketID
 				runway := config.RunwayEstimate{HoursUntilEmpty: -1}
-				if state != nil && !b.Disabled {
+				if state != nil && !b.Disabled && !sandboxMismatch {
 					state.RecordQuota(bucketKey, b.RemainingFraction, resetUnix, now)
 					runway = state.EstimateRunway(bucketKey, b.RemainingFraction, resetUnix, now)
 				}
@@ -265,7 +291,9 @@ func (c *Client) FetchInstance(ctx context.Context, instID string, hub *instance
 	}
 
 	var trResp getAllTrajectoriesResp
-	if _, err := c.call(ctx, hub, "GetAllCascadeTrajectories", nil, &trResp); err == nil {
+	if _, err := c.call(ctx, hub, "GetAllCascadeTrajectories", nil, &trResp); err != nil {
+		subErrs = append(subErrs, err.Error())
+	} else {
 		var list []TrajectoryInfo
 		for cid, s := range trResp.TrajectorySummaries {
 			if s.TrajectoryType != "" && s.TrajectoryType != "CORTEX_TRAJECTORY_TYPE_CASCADE" {
@@ -309,6 +337,9 @@ func (c *Client) FetchInstance(ctx context.Context, instID string, hub *instance
 			}
 			trajCtxs := make(map[string]*ContextWindow, limit)
 			for i := 0; i < limit; i++ {
+				if ctx.Err() != nil {
+					break
+				}
 				if cw := c.fetchContextWindow(ctx, instID, hub, list[i]); cw != nil {
 					trajCtxs[list[i].CascadeID] = cw
 					if snap.Context == nil {
@@ -322,6 +353,9 @@ func (c *Client) FetchInstance(ctx context.Context, instID string, hub *instance
 		}
 	}
 
+	if len(subErrs) > 0 {
+		snap.Error = strings.Join(subErrs, "; ")
+	}
 	return snap
 }
 
@@ -335,17 +369,20 @@ func (c *Client) FetchConversationContext(ctx context.Context, instID string, hu
 
 func (c *Client) fetchContextWindow(ctx context.Context, instID string, hub *instances.HubInfo, tr TrajectoryInfo) *ContextWindow {
 	cacheKey := instID + ":" + tr.CascadeID
-	c.mu.RLock()
-	cached, ok := c.ctxCache[cacheKey]
-	c.mu.RUnlock()
-	if ok && cached.cascadeID == tr.CascadeID && cached.stepCount == tr.StepCount {
-		w := cached.window
-		w.Running = tr.Running
-		w.Status = tr.Status
-		w.Title = tr.Title
-		w.Workspace = tr.Workspace
-		w.LastModifiedTime = tr.LastModifiedTime
-		return &w
+	useCache := tr.StepCount > 0
+	if useCache {
+		c.mu.RLock()
+		cached, ok := c.ctxCache[cacheKey]
+		c.mu.RUnlock()
+		if ok && cached.cascadeID == tr.CascadeID && cached.stepCount == tr.StepCount {
+			w := cached.window
+			w.Running = tr.Running
+			w.Status = tr.Status
+			w.Title = tr.Title
+			w.Workspace = tr.Workspace
+			w.LastModifiedTime = tr.LastModifiedTime
+			return &w
+		}
 	}
 
 	var gmResp getGenMetaResp
@@ -361,13 +398,32 @@ func (c *Client) fetchContextWindow(ctx context.Context, instID string, hub *ins
 		return nil
 	}
 
-	c.mu.Lock()
-	c.ctxCache[cacheKey] = cachedContext{
-		cascadeID: tr.CascadeID,
-		stepCount: tr.StepCount,
-		window:    *w,
+	if useCache {
+		c.mu.Lock()
+		c.ctxCacheSeq++
+		if _, exists := c.ctxCache[cacheKey]; !exists && len(c.ctxCache) >= maxCtxCacheEntries {
+			var oldestKey string
+			var oldestSeq int64
+			first := true
+			for k, v := range c.ctxCache {
+				if first || v.usedAt < oldestSeq {
+					oldestKey = k
+					oldestSeq = v.usedAt
+					first = false
+				}
+			}
+			if oldestKey != "" {
+				delete(c.ctxCache, oldestKey)
+			}
+		}
+		c.ctxCache[cacheKey] = cachedContext{
+			cascadeID: tr.CascadeID,
+			stepCount: tr.StepCount,
+			window:    *w,
+			usedAt:    c.ctxCacheSeq,
+		}
+		c.mu.Unlock()
 	}
-	c.mu.Unlock()
 	return w
 }
 
@@ -475,9 +531,13 @@ func (c *Client) call(ctx context.Context, hub *instances.HubInfo, method string
 	}
 	defer resp.Body.Close()
 
-	raw, err := io.ReadAll(resp.Body)
+	const maxRPCResponseBytes = 16 << 20
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxRPCResponseBytes+1))
 	if err != nil {
 		return resp.StatusCode, err
+	}
+	if len(raw) > maxRPCResponseBytes {
+		return resp.StatusCode, fmt.Errorf("rpc %s response exceeded %d bytes", method, maxRPCResponseBytes)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return resp.StatusCode, fmt.Errorf("rpc %s HTTP %d: %s", method, resp.StatusCode, strings.TrimSpace(string(raw)))

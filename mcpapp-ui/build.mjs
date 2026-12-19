@@ -437,12 +437,27 @@ function treeShakeToneCSS(rawTone, appCSS, mainJS) {
   return minifyCSS(out.join(""));
 }
 
+const pkgVer = (() => {
+  try {
+    const vgo = readFileSync(resolve(here, "../internal/version/version.go"), "utf-8");
+    const m = vgo.match(/Version\s*=\s*"([^"]+)"/);
+    if (m && m[1]) return m[1];
+  } catch {}
+  try {
+    return JSON.parse(readFileSync(resolve(here, "package.json"), "utf-8")).version || "0.0.0";
+  } catch {}
+  return "0.0.0";
+})();
+
 const result = await Bun.build({
   entrypoints: [entryJS],
   target: "browser",
   format: "iife",
   minify: true,
   bundle: true,
+  define: {
+    __AGYMATE_VERSION__: JSON.stringify(pkgVer),
+  },
 });
 
 if (!result.success) {

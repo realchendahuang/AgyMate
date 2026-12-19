@@ -199,3 +199,72 @@ func TestFetchInstanceDisabledBucketSkipsStateRecording(t *testing.T) {
 		t.Fatalf("active bucket should record history sample, got %+v", series)
 	}
 }
+
+func TestFetchInstanceForSandboxSkipsStateOnMismatch(t *testing.T) {
+	var genMetaCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case servicePrefix + "GetUserStatus":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"userStatus": map[string]any{"email": "host@example.com"},
+			})
+		case servicePrefix + "RetrieveUserQuotaSummary":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"response": map[string]any{
+					"groups": []any{
+						map[string]any{
+							"displayName": "Gemini Models",
+							"buckets": []any{
+								map[string]any{
+									"bucketId":          "gemini-5h",
+									"window":            "5h",
+									"remainingFraction": 0.25,
+									"resetTime":         "2026-12-20T08:00:00Z",
+								},
+							},
+						},
+					},
+				},
+			})
+		case servicePrefix + "GetCascadeTrajectoryGeneratorMetadata":
+			genMetaCalls++
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"generatorMetadata": []any{
+					map[string]any{
+						"chatModel": map[string]any{
+							"model": "MODEL_PLACEHOLDER_M532",
+							"usage": map[string]any{"inputTokens": "100", "cacheReadTokens": "200"},
+						},
+					},
+				},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{})
+		}
+	}))
+	defer srv.Close()
+
+	u, _ := url.Parse(srv.URL)
+	port, _ := strconv.Atoi(u.Port())
+
+	t.Setenv("AGYMATE_STATE", t.TempDir()+"/state.json")
+	st := config.LoadState("")
+	client := NewClient()
+	hubInfo := &instances.HubInfo{PID: 1, HTTPPort: port}
+
+	snap := client.FetchInstanceForSandbox(context.Background(), "p1", hubInfo, st, "sandbox@example.com")
+	if snap.Email != "host@example.com" {
+		t.Fatalf("expected leaked email returned for mismatch detection, got %q", snap.Email)
+	}
+	if series := st.QuotaSeries("p1:gemini-5h", 10); len(series["p1:gemini-5h"]) != 0 {
+		t.Fatalf("mismatched sandbox must NOT record host quota history, got %+v", series)
+	}
+
+	// Verify StepCount=0 fetch does not overwrite a cached StepCount=5 entry.
+	_ = client.FetchConversationContext(context.Background(), "p1", hubInfo, TrajectoryInfo{CascadeID: "cid-x", StepCount: 5})
+	_ = client.FetchConversationContext(context.Background(), "p1", hubInfo, TrajectoryInfo{CascadeID: "cid-x", StepCount: 0})
+	_ = client.FetchConversationContext(context.Background(), "p1", hubInfo, TrajectoryInfo{CascadeID: "cid-x", StepCount: 5})
+	if genMetaCalls != 2 {
+		t.Fatalf("expected StepCount=5 cache preserved across StepCount=0 call (2 RPCs total), got %d", genMetaCalls)
+	}
+}

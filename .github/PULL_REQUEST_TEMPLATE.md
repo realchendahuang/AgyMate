@@ -4,7 +4,9 @@
 
 ## Verification
 
+- [ ] `gofmt -l cmd internal` (clean)
+- [ ] `make version-check`
 - [ ] `go vet ./...`
-- [ ] `go test -race ./...`
+- [ ] `make test-race` (or `go test -race ./...`)
 - [ ] `make cross-check` (CGO_ENABLED=0 across macOS/Linux/Windows)
 - [ ] `make js-check` (if frontend/HUD/plugin JS changed)

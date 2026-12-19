@@ -87,7 +87,10 @@ func resolveCLIBinaryWith(
 		}
 	}
 	if strings.TrimSpace(homeDir) == "" {
-		homeDir, _ = os.UserHomeDir()
+		homeDir = HostHomeDir()
+		if homeDir == "" {
+			homeDir, _ = os.UserHomeDir()
+		}
 	}
 	name := "agymate"
 	if runtime.GOOS == "windows" {

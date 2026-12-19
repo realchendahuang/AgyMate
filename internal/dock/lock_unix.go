@@ -80,6 +80,9 @@ func (l *FairLockLease) Release() {
 	if holdSec < 0 {
 		holdSec = 0
 	}
+	if l.ticketPath != "" {
+		_ = os.Remove(l.ticketPath)
+	}
 	if l.file != nil {
 		_ = syscall.Flock(int(l.file.Fd()), syscall.LOCK_UN)
 		_ = l.file.Close()
@@ -87,15 +90,19 @@ func (l *FairLockLease) Release() {
 	if l.inProcMu != nil {
 		l.inProcMu.Unlock()
 	}
-	if l.ticketPath != "" {
-		_ = os.Remove(l.ticketPath)
-	}
 	recordLockHold(l.stateDir, l.action, l.priority, l.waitSec, holdSec)
 }
 
+var lockHoldLogMu sync.Mutex
+
+const (
+	lockHoldMaxBytes  = 256 << 10
+	lockHoldKeepLines = 500
+)
+
 func recordLockHold(stateDir, action string, priority int, waitSec, holdSec float64) {
 	path := filepath.Join(stateDir, "lock_hold.jsonl")
-	_ = os.MkdirAll(stateDir, 0o755)
+	_ = os.MkdirAll(stateDir, 0o700)
 	entry := LockHoldEntry{
 		TS:       float64(time.Now().UnixNano()) / 1e9,
 		PID:      os.Getpid(),
@@ -108,12 +115,18 @@ func recordLockHold(stateDir, action string, priority int, waitSec, holdSec floa
 	if err != nil {
 		return
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	lockHoldLogMu.Lock()
+	defer lockHoldLogMu.Unlock()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}
-	defer f.Close()
 	_, _ = f.Write(append(raw, '\n'))
+	st, serr := f.Stat()
+	_ = f.Close()
+	if serr == nil && st.Size() > lockHoldMaxBytes {
+		trimJSONLLines(path, lockHoldKeepLines)
+	}
 }
 
 func parseTicketPID(name string) int {
@@ -168,7 +181,7 @@ func AcquireFairLock(ctx context.Context, stateDir, action string, priority int,
 		ctx = context.Background()
 	}
 	queueDir := filepath.Join(stateDir, "lock_queue")
-	if err := os.MkdirAll(queueDir, 0o755); err != nil {
+	if err := os.MkdirAll(queueDir, 0o700); err != nil {
 		return nil, false, err
 	}
 	lockPath := filepath.Join(stateDir, "dispatch.lock")
@@ -208,11 +221,11 @@ func AcquireFairLock(ctx context.Context, stateDir, action string, priority int,
 
 	seq := ticketSeq.Add(1)
 	enqueueAt := time.Now()
-	ticketName := fmt.Sprintf("%d_%019d_%d_%06d.ticket", priority, enqueueAt.UnixNano(), os.Getpid(), seq)
+	ticketName := fmt.Sprintf("%02d_%019d_%d_%06d.ticket", priority, enqueueAt.UnixNano(), os.Getpid(), seq)
 	ticketPath := filepath.Join(queueDir, ticketName)
 	ticketBody := []byte(fmt.Sprintf("%d %s\n", os.Getpid(), action))
 	if err := AtomicWriteFile(ticketPath, ticketBody, 0o600); err != nil {
-		_ = os.WriteFile(ticketPath, ticketBody, 0o600)
+		return nil, false, fmt.Errorf("写入锁队列票据失败：%w", err)
 	}
 
 	var deadline time.Time
@@ -235,7 +248,7 @@ func AcquireFairLock(ctx context.Context, stateDir, action string, priority int,
 			return nil, false, ctx.Err()
 		}
 		live := listLiveTickets(queueDir, time.Now())
-		isHead := len(live) == 0 || live[0] == ticketName || !containsStr(live, ticketName)
+		isHead := len(live) == 0 || live[0] == ticketName
 		if isHead && mu.TryLock() {
 			if ferr := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); ferr == nil {
 				now := time.Now()
@@ -276,13 +289,4 @@ func AcquireFairLock(ctx context.Context, stateDir, action string, priority int,
 		case <-timer.C:
 		}
 	}
-}
-
-func containsStr(list []string, target string) bool {
-	for _, s := range list {
-		if s == target {
-			return true
-		}
-	}
-	return false
 }

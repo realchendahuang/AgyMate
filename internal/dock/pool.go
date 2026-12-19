@@ -50,7 +50,7 @@ func (e *Engine) SavePool(pool *PoolState) error {
 		pool.Conversations = map[string]*PoolEntry{}
 	}
 	PruneIdlePoolEntries(pool, e.maxIdlePerMount(), time.Now())
-	return WriteJSONAtomic(e.poolFilePath(), pool, 0o644)
+	return WriteJSONAtomic(e.poolFilePath(), pool, 0o600)
 }
 
 // ReapDeadPoolLeases reclaims busy slots whose owning PID has exited.

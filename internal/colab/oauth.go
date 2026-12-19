@@ -248,7 +248,10 @@ func (c *Collector) CompleteOAuthFlow(ctx context.Context, code, state string) (
 		return StoredAccount{}, fmt.Errorf("交换 OAuth Token 失败: %w", err)
 	}
 	defer resp.Body.Close()
-	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, maxHTTPRBodySz))
+	bodyBytes, rerr := io.ReadAll(io.LimitReader(resp.Body, maxHTTPRBodySz))
+	if rerr != nil {
+		return StoredAccount{}, fmt.Errorf("读取 OAuth Token 响应失败: %w", rerr)
+	}
 
 	var tokResp struct {
 		AccessToken      string `json:"access_token"`
@@ -405,11 +408,38 @@ func (c *Collector) saveAccountsLocked(accounts []StoredAccount) error {
 		return err
 	}
 	raw = append(raw, '\n')
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	dir := filepath.Dir(p)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(p)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, p); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func (c *Collector) updateStoredAccountTokens(acc StoredAccount) {
@@ -515,7 +545,10 @@ func (c *Collector) ensureValidAccessToken(ctx context.Context, acc StoredAccoun
 		return acc, err
 	}
 	defer resp.Body.Close()
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxHTTPRBodySz))
+	raw, rerr := io.ReadAll(io.LimitReader(resp.Body, maxHTTPRBodySz))
+	if rerr != nil {
+		return acc, fmt.Errorf("读取刷新 OAuth Token 响应失败: %w", rerr)
+	}
 
 	var tokResp struct {
 		AccessToken      string `json:"access_token"`
@@ -687,8 +720,18 @@ func (c *Collector) probeOAuthAccount(ctx context.Context, allowance float64, ac
 		}
 	}
 
-	sessions := c.fetchOAuthAssignments(ctx, validAcc)
-	snap.Sessions = sessions
+	sessions, aStatus, aErr := c.fetchOAuthAssignments(ctx, validAcc)
+	if aErr != nil && aStatus == http.StatusUnauthorized {
+		if refreshed, rerr := c.ensureValidAccessToken(ctx, validAcc, true); rerr == nil {
+			validAcc = refreshed
+			sessions, _, aErr = c.fetchOAuthAssignments(ctx, validAcc)
+		}
+	}
+	if aErr != nil {
+		snap.LastError = fmt.Sprintf("拉取运行中会话失败: %v", aErr)
+	} else {
+		snap.Sessions = sessions
+	}
 	snap.AssignmentsCount = maxInt(ccu.AssignmentsCount, len(sessions))
 	for _, sess := range sessions {
 		if sess.Orphan {
@@ -699,14 +742,20 @@ func (c *Collector) probeOAuthAccount(ctx context.Context, allowance float64, ac
 	return snap
 }
 
-func (c *Collector) fetchOAuthAssignments(ctx context.Context, acc StoredAccount) []SessionItem {
+func (c *Collector) fetchOAuthAssignments(ctx context.Context, acc StoredAccount) ([]SessionItem, int, error) {
 	status, body, err := c.doColabRequest(ctx, acc.AccessToken, http.MethodGet, "/tun/m/assignments", nil)
-	if err != nil || status >= 400 || body == "" {
-		return nil
+	if err != nil {
+		return nil, status, err
+	}
+	if status >= 400 {
+		return nil, status, fmt.Errorf("Colab assignments HTTP %d", status)
+	}
+	if strings.TrimSpace(body) == "" {
+		return nil, status, errors.New("Colab assignments 返回空响应")
 	}
 	var parsed colabAssignmentsPayload
-	if json.Unmarshal([]byte(body), &parsed) != nil {
-		return nil
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+		return nil, status, fmt.Errorf("解析 Colab assignments 失败: %w", err)
 	}
 	out := make([]SessionItem, 0, len(parsed.Assignments))
 	for _, a := range parsed.Assignments {
@@ -723,7 +772,7 @@ func (c *Collector) fetchOAuthAssignments(ctx context.Context, acc StoredAccount
 			Account:     acc.Email,
 		})
 	}
-	return out
+	return out, status, nil
 }
 
 func (c *Collector) nukeOAuthAccount(ctx context.Context, acc StoredAccount) (NukeResult, error) {
@@ -738,7 +787,20 @@ func (c *Collector) nukeOAuthAccount(ctx context.Context, acc StoredAccount) (Nu
 		return res, err
 	}
 
-	sessions := c.fetchOAuthAssignments(ctx, validAcc)
+	sessions, status, ferr := c.fetchOAuthAssignments(ctx, validAcc)
+	if ferr != nil && status == http.StatusUnauthorized {
+		if refreshed, rerr := c.ensureValidAccessToken(ctx, validAcc, true); rerr == nil {
+			validAcc = refreshed
+			sessions, _, ferr = c.fetchOAuthAssignments(ctx, validAcc)
+		} else {
+			ferr = rerr
+		}
+	}
+	if ferr != nil {
+		res.OK = false
+		res.Error = fmt.Sprintf("查询运行中会话失败: %v", ferr)
+		return res, errors.New(res.Error)
+	}
 	if len(sessions) == 0 {
 		res.OK = true
 		return res, nil
@@ -748,6 +810,12 @@ func (c *Collector) nukeOAuthAccount(ctx context.Context, acc StoredAccount) (Nu
 	for _, sess := range sessions {
 		epPath := "/tun/m/unassign/" + url.PathEscape(sess.Endpoint)
 		status, body, rerr := c.doColabRequest(ctx, validAcc.AccessToken, http.MethodGet, epPath, nil)
+		if rerr == nil && status == http.StatusUnauthorized {
+			if refreshed, refErr := c.ensureValidAccessToken(ctx, validAcc, true); refErr == nil {
+				validAcc = refreshed
+				status, body, rerr = c.doColabRequest(ctx, validAcc.AccessToken, http.MethodGet, epPath, nil)
+			}
+		}
 		if rerr != nil || status >= 400 {
 			res.FailedCount++
 			if rerr != nil {
@@ -781,7 +849,22 @@ func (c *Collector) nukeOAuthAccount(ctx context.Context, acc StoredAccount) (Nu
 		res.TerminatedCount++
 	}
 
-	remaining := c.fetchOAuthAssignments(ctx, validAcc)
+	remaining, rStatus, remErr := c.fetchOAuthAssignments(ctx, validAcc)
+	if remErr != nil && rStatus == http.StatusUnauthorized {
+		if refreshed, refErr := c.ensureValidAccessToken(ctx, validAcc, true); refErr == nil {
+			validAcc = refreshed
+			remaining, _, remErr = c.fetchOAuthAssignments(ctx, validAcc)
+		}
+	}
+	if remErr != nil {
+		res.OK = false
+		msg := fmt.Sprintf("清场后复核会话列表失败: %v", remErr)
+		if len(errMsgs) > 0 {
+			msg = strings.Join(append(errMsgs, msg), "; ")
+		}
+		res.Error = msg
+		return res, errors.New(msg)
+	}
 	res.RemainingCount = len(remaining)
 	if res.RemainingCount == 0 && res.FailedCount == 0 {
 		res.OK = true

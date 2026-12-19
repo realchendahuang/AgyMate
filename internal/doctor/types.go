@@ -83,7 +83,7 @@ func describeMissingCDP(cfg config.Config, instList []instances.Instance, cdpTar
 		var hints []string
 		if len(mainMissing) > 0 {
 			if isDarwin {
-				hints = append(hints, "官方客户端请退出 (⌘Q) 后通过 `agymate launch` 或 ~/Applications/Antigravity (AgyMate).app 启动")
+				hints = append(hints, "官方客户端请退出 (⌘Q) 后通过 `agymate launch` 启动")
 			} else {
 				hints = append(hints, "官方客户端请退出后通过 `agymate launch` 启动")
 			}
@@ -95,7 +95,7 @@ func describeMissingCDP(cfg config.Config, instList []instances.Instance, cdpTar
 	}
 	if len(cdpTargets) == 0 && hasApp {
 		if isDarwin {
-			return nil, " | Antigravity 2.33+ 已关闭默认 CDP 端口，需通过 `agymate launch`（或 ~/Applications/Antigravity (AgyMate).app）启动官方客户端以启用右上角悬浮窗与中文汉化，亦可直接使用原生插件 MCP App"
+			return nil, " | Antigravity 2.33+ 已关闭默认 CDP 端口，需通过 `agymate launch` 启动官方客户端以启用右上角悬浮窗与中文汉化，亦可直接使用原生插件 MCP App"
 		}
 		return nil, " | Antigravity 2.33+ 需通过 `agymate launch` 启动以开启浮窗与中文汉化"
 	}

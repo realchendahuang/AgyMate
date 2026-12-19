@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"math"
 	"os"
@@ -251,10 +252,11 @@ func (snap *Snapshot) SummarizeLatestByCascade(instList []instances.Instance, in
 	})
 
 	for _, r := range filtered {
-		a := byCID[r.CascadeID]
+		key := r.InstanceID + ":" + r.CascadeID
+		a := byCID[key]
 		if a == nil {
 			a = &accum{sum: CascadeSpeedSummary{CascadeID: r.CascadeID}}
-			byCID[r.CascadeID] = a
+			byCID[key] = a
 		}
 		a.sum.Calls++
 		prompt := r.Input + r.CacheRead
@@ -291,11 +293,16 @@ func (snap *Snapshot) SummarizeLatestByCascade(instList []instances.Instance, in
 	}
 
 	out := make(map[string]CascadeSpeedSummary, len(byCID))
-	for cid, a := range byCID {
+	outTS := make(map[string]int64, len(byCID))
+	for _, a := range byCID {
 		if a.tpsCount > 0 {
 			a.sum.AvgTPS = round1(a.tpsSum / float64(a.tpsCount))
 		}
-		out[cid] = a.sum
+		cid := a.sum.CascadeID
+		if prevTS, exists := outTS[cid]; !exists || a.lastTS > prevTS || (a.lastTS == prevTS && a.sum.Calls > out[cid].Calls) {
+			out[cid] = a.sum
+			outTS[cid] = a.lastTS
+		}
 	}
 	return out
 }
@@ -410,16 +417,285 @@ func (snap *Snapshot) BuildHeatmap(instList []instances.Instance, instFilter, mo
 	return days
 }
 
+func isContainedInDir(baseDir, candidate string) bool {
+	absBase, err1 := filepath.Abs(baseDir)
+	absCand, err2 := filepath.Abs(candidate)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	rel, err := filepath.Rel(absBase, absCand)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func findConversationDB(instList []instances.Instance, instFilter, cascadeID string) (dbPath, resolvedInst string, ok bool) {
+	if !uuidRe.MatchString(cascadeID) {
+		return "", "", false
+	}
+	search := func(matchFilter bool) (string, string, bool) {
+		for _, inst := range instList {
+			if matchFilter && instFilter != "" && instFilter != "all" && inst.ID != instFilter {
+				continue
+			}
+			for _, gdir := range inst.GeminiDirs {
+				convDir := filepath.Join(gdir, "conversations")
+				cand := filepath.Join(convDir, cascadeID+".db")
+				if !isContainedInDir(convDir, cand) {
+					continue
+				}
+				if _, err := os.Stat(cand); err == nil {
+					return cand, inst.ID, true
+				}
+			}
+		}
+		return "", "", false
+	}
+	if p, id, found := search(true); found {
+		return p, id, true
+	}
+	if instFilter != "" && instFilter != "all" {
+		return search(false)
+	}
+	return "", "", false
+}
+
+type parsedConversationSteps struct {
+	userByGen   map[int]string
+	agentByGen  map[int]string
+	toolsByGen  map[int][]TurnTool
+	tsByStep    map[int]int64
+	checkpoints []CheckpointDetail
+}
+
+func parseConversationSteps(ctx context.Context, con *sql.DB, fullBody bool) (parsedConversationSteps, bool) {
+	out := parsedConversationSteps{
+		userByGen:  make(map[int]string),
+		agentByGen: make(map[int]string),
+		toolsByGen: make(map[int][]TurnTool),
+		tsByStep:   make(map[int]int64),
+	}
+	stepRows, err := con.QueryContext(ctx, `SELECT idx, step_type, metadata, CASE WHEN step_type IN (14, 15, 23) THEN step_payload ELSE NULL END FROM steps ORDER BY idx ASC`)
+	if err != nil {
+		return out, false
+	}
+	defer stepRows.Close()
+
+	pendingUser := ""
+	for stepRows.Next() {
+		var idx, stype int
+		var meta, pay []byte
+		if stepRows.Scan(&idx, &stype, &meta, &pay) != nil {
+			continue
+		}
+		md := parseProtoDict(meta)
+		if b1 := md.firstBytes(1); len(b1) > 0 {
+			out.tsByStep[idx] = int64(parseProtoDict(b1).firstVarint(1))
+		}
+		if stype == 14 || stype == 23 || stype == 15 {
+			payDict := parseProtoDict(pay)
+			if stype == 14 { // USER_INPUT
+				if uBytes := payDict.firstBytes(19); len(uBytes) > 0 {
+					rawUser := parseProtoDict(uBytes).firstString(2)
+					txt := ""
+					if fullBody {
+						txt = cleanExportBody(rawUser)
+					} else {
+						txt = cleanSnippet(rawUser, 180)
+					}
+					if txt != "" {
+						pendingUser = txt
+					}
+				}
+			}
+			if stype == 23 { // CHECKPOINT
+				if cBytes := payDict.firstBytes(30); len(cBytes) > 0 {
+					ck := parseProtoDict(cBytes)
+					rawIntent := ck.firstString(4)
+					intent := ""
+					if fullBody {
+						intent = cleanExportBody(rawIntent)
+					} else {
+						intent = cleanSnippet(rawIntent, 100)
+					}
+					out.checkpoints = append(out.checkpoints, CheckpointDetail{
+						Index:     int(ck.firstVarint(1)),
+						StartStep: int(ck.firstVarint(11)),
+						EndStep:   int(ck.firstVarint(12)),
+						Intent:    intent,
+					})
+				}
+			}
+			if stype == 15 { // PLANNER_RESPONSE
+				if b20 := md.firstBytes(20); len(b20) > 0 {
+					link := parseProtoDict(b20)
+					if _, ok := link[3]; ok {
+						gIdx := int(link.firstVarint(3))
+						if pBytes := payDict.firstBytes(20); len(pBytes) > 0 {
+							rawAgent := parseProtoDict(pBytes).firstString(1)
+							txt := ""
+							if fullBody {
+								txt = cleanExportBody(rawAgent)
+							} else {
+								txt = cleanSnippet(rawAgent, 200)
+							}
+							if txt != "" {
+								out.agentByGen[gIdx] = txt
+							}
+						}
+					}
+				}
+			}
+		}
+
+		gIdx := -1
+		if b20 := md.firstBytes(20); len(b20) > 0 {
+			link := parseProtoDict(b20)
+			if _, ok := link[3]; ok {
+				gIdx = int(link.firstVarint(3))
+			}
+		}
+		if gIdx < 0 {
+			continue
+		}
+		if pendingUser != "" {
+			if _, exists := out.userByGen[gIdx]; !exists {
+				out.userByGen[gIdx] = pendingUser
+				pendingUser = ""
+			}
+		}
+		if b4 := md.firstBytes(4); len(b4) > 0 { // tool_call
+			tc := parseProtoDict(b4)
+			name := strings.TrimSpace(tc.firstString(2))
+			if name != "" {
+				argsJSON := tc.firstString(3)
+				tok := int64(md.firstVarint(23))
+				if tok <= 0 && len(argsJSON) > 0 {
+					tok = int64(maxInt(1, len(argsJSON)/4))
+				}
+				out.toolsByGen[gIdx] = append(out.toolsByGen[gIdx], TurnTool{
+					Name:    name,
+					Summary: summarizeToolArgs(argsJSON),
+					Tokens:  tok,
+				})
+			}
+		}
+	}
+	return out, stepRows.Err() == nil
+}
+
+type parsedGenRow struct {
+	gidx      int
+	ts        int64
+	mid       string
+	modelName string
+	inp       int64
+	out       int64
+	cache     int64
+	think     int64
+	resp      int64
+	ttftMs    int64
+	streamMs  int64
+}
+
+func parseGenMetadataRows(
+	ctx context.Context,
+	con *sql.DB,
+	tsByStep map[int]int64,
+	labelFn func(string) string,
+	enumOverrides map[uint64]string,
+) ([]parsedGenRow, bool) {
+	grows, err := con.QueryContext(ctx, `SELECT idx, data FROM gen_metadata ORDER BY idx ASC`)
+	if err != nil {
+		return nil, false
+	}
+	defer grows.Close()
+
+	var rows []parsedGenRow
+	for grows.Next() {
+		var gidx int
+		var blob []byte
+		if grows.Scan(&gidx, &blob) != nil {
+			continue
+		}
+		d := parseProtoDict(blob)
+		b1 := d.firstBytes(1)
+		if len(b1) == 0 {
+			continue
+		}
+		m1 := parseProtoDict(b1)
+		u4 := parseProtoDict(m1.firstBytes(4))
+		inp := int64(u4.firstVarint(2))
+		out := int64(u4.firstVarint(3))
+		cache := int64(u4.firstVarint(5))
+		think := int64(u4.firstVarint(9))
+		resp := int64(u4.firstVarint(10))
+		if resp <= 0 && out > think {
+			resp = out - think
+		}
+		if inp == 0 && cache == 0 && out == 0 {
+			continue
+		}
+		me := m1.firstVarint(3)
+		if me == 0 {
+			me = u4.firstVarint(1)
+		}
+		mid := m1.firstString(19)
+		mn := m1.firstString(21)
+		modelName := resolveModelNameWithEnums(me, mid, mn, labelFn, enumOverrides)
+
+		var ts int64
+		for _, f := range m1[20] {
+			kvd := parseProtoDict(f.bytes)
+			if kvd.firstString(1) == "last_step_index" {
+				if stepNo, ok := parsePositiveInt(kvd.firstString(2)); ok {
+					if t, found := tsByStep[stepNo]; found {
+						ts = t
+					} else if t, found := tsByStep[stepNo+1]; found {
+						ts = t
+					}
+				}
+			}
+		}
+		if ts == 0 {
+			if u4Ts := int64(u4.firstVarint(8)); u4Ts > 1_000_000_000 {
+				ts = u4Ts
+			}
+		}
+		rows = append(rows, parsedGenRow{
+			gidx:      gidx,
+			ts:        ts,
+			mid:       mid,
+			modelName: modelName,
+			inp:       inp,
+			out:       out,
+			cache:     cache,
+			think:     think,
+			resp:      resp,
+			ttftMs:    parseProtoDurationMs(m1.firstBytes(11)),
+			streamMs:  parseProtoDurationMs(m1.firstBytes(12)),
+		})
+	}
+	return rows, grows.Err() == nil
+}
+
 // QueryConversationDetail parses per-turn timing, snippets, tool token bills, and checkpoints for one cascade.
 // restoreTranscriptFromFTS rebuilds a readable transcript from conversations_fts
 // when the per-conversation SQLite transcript has been pruned. Returns nil when
 // the index holds no body text for the cascade.
-func (s *Store) restoreTranscriptFromFTS(instList []instances.Instance, instFilter, cascadeID string) *ConversationDetail {
+func (s *Store) restoreTranscriptFromFTS(ctx context.Context, instList []instances.Instance, instFilter, cascadeID string) *ConversationDetail {
 	if !uuidRe.MatchString(cascadeID) {
 		return nil
 	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	tryInstance := func(inst instances.Instance) (*ConversationDetail, bool) {
 		for _, gdir := range inst.GeminiDirs {
+			if ctx.Err() != nil {
+				return nil, false
+			}
 			sumDB := filepath.Join(gdir, "conversation_summaries.db")
 			if _, err := os.Stat(sumDB); err != nil {
 				continue
@@ -429,8 +705,8 @@ func (s *Store) restoreTranscriptFromFTS(instList []instances.Instance, instFilt
 				continue
 			}
 			var title, ws string
-			_ = con.QueryRow(`SELECT title, workspace_uris FROM conversation_summaries WHERE conversation_id = ?`, cascadeID).Scan(&title, &ws)
-			rows, err := con.Query(`SELECT chunk_index, user_body, agent_body FROM conversations_fts WHERE conversation_id = ? AND chunk_index >= 0 ORDER BY chunk_index ASC`, cascadeID)
+			_ = con.QueryRowContext(ctx, `SELECT title, workspace_uris FROM conversation_summaries WHERE conversation_id = ?`, cascadeID).Scan(&title, &ws)
+			rows, err := con.QueryContext(ctx, `SELECT chunk_index, user_body, agent_body FROM conversations_fts WHERE conversation_id = ? AND chunk_index >= 0 ORDER BY chunk_index ASC`, cascadeID)
 			if err != nil {
 				con.Close()
 				continue
@@ -497,40 +773,7 @@ func (s *Store) QueryConversationDetail(ctx context.Context, instList []instance
 	// Refresh summaries via independent lock & immutable map (zero deep copy, never blocks on dbCache scans).
 	metas, _ := s.getSummaries(instList)
 
-	var dbPath string
-	var resolvedInst string
-	for _, inst := range instList {
-		if instFilter != "" && instFilter != "all" && inst.ID != instFilter {
-			continue
-		}
-		for _, gdir := range inst.GeminiDirs {
-			p := filepath.Join(gdir, "conversations", cascadeID+".db")
-			if _, err := os.Stat(p); err == nil {
-				dbPath = p
-				resolvedInst = inst.ID
-				break
-			}
-		}
-		if dbPath != "" {
-			break
-		}
-	}
-	if dbPath == "" && instFilter != "" && instFilter != "all" {
-		// Retry without instance filter in case cascade belongs to a companion slot.
-		for _, inst := range instList {
-			for _, gdir := range inst.GeminiDirs {
-				p := filepath.Join(gdir, "conversations", cascadeID+".db")
-				if _, err := os.Stat(p); err == nil {
-					dbPath = p
-					resolvedInst = inst.ID
-					break
-				}
-			}
-			if dbPath != "" {
-				break
-			}
-		}
-	}
+	dbPath, resolvedInst, _ := findConversationDB(instList, instFilter, cascadeID)
 
 	if sm, ok := metas[resolvedInst+":"+cascadeID]; ok {
 		detail.Title = sm.Title
@@ -538,7 +781,7 @@ func (s *Store) QueryConversationDetail(ctx context.Context, instList []instance
 	}
 	detail.InstanceID = resolvedInst
 	if dbPath == "" {
-		if restored := s.restoreTranscriptFromFTS(instList, instFilter, cascadeID); restored != nil {
+		if restored := s.restoreTranscriptFromFTS(ctx, instList, instFilter, cascadeID); restored != nil {
 			if detail.Title != "" {
 				restored.Title = detail.Title
 			}
@@ -589,97 +832,13 @@ func (s *Store) QueryConversationDetail(ctx context.Context, instList []instance
 	}
 	defer con.Close()
 
-	toolsByGen := make(map[int][]TurnTool)
-	userByGen := make(map[int]string)
-	agentByGen := make(map[int]string)
-	tsByStep := make(map[int]int64)
-	pendingUser := ""
+	parsedSteps, stepsOK := parseConversationSteps(ctx, con, false)
+	detail.Checkpoints = parsedSteps.checkpoints
 
-	stepRows, err := con.QueryContext(ctx, `SELECT idx, step_type, metadata, step_payload FROM steps ORDER BY idx ASC`)
-	if err == nil {
-		for stepRows.Next() {
-			var idx, stype int
-			var meta, pay []byte
-			if stepRows.Scan(&idx, &stype, &meta, &pay) != nil {
-				continue
-			}
-			md := parseProtoDict(meta)
-			var ts int64
-			if b1 := md.firstBytes(1); len(b1) > 0 {
-				ts = int64(parseProtoDict(b1).firstVarint(1))
-			}
-			tsByStep[idx] = ts
-
-			payDict := parseProtoDict(pay)
-			if stype == 14 { // USER_INPUT
-				if uBytes := payDict.firstBytes(19); len(uBytes) > 0 {
-					ui := parseProtoDict(uBytes)
-					if txt := cleanSnippet(ui.firstString(2), 180); txt != "" {
-						pendingUser = txt
-					}
-				}
-			}
-			if stype == 23 { // CHECKPOINT
-				if cBytes := payDict.firstBytes(30); len(cBytes) > 0 {
-					ck := parseProtoDict(cBytes)
-					detail.Checkpoints = append(detail.Checkpoints, CheckpointDetail{
-						Index:     int(ck.firstVarint(1)),
-						StartStep: int(ck.firstVarint(11)),
-						EndStep:   int(ck.firstVarint(12)),
-						Intent:    cleanSnippet(ck.firstString(4), 100),
-					})
-				}
-			}
-
-			gIdx := -1
-			if b20 := md.firstBytes(20); len(b20) > 0 {
-				link := parseProtoDict(b20)
-				if _, ok := link[3]; ok {
-					gIdx = int(link.firstVarint(3))
-				}
-			}
-			if gIdx < 0 {
-				continue
-			}
-			if pendingUser != "" {
-				if _, exists := userByGen[gIdx]; !exists {
-					userByGen[gIdx] = pendingUser
-					pendingUser = ""
-				}
-			}
-			if stype == 15 { // PLANNER_RESPONSE
-				if pBytes := payDict.firstBytes(20); len(pBytes) > 0 {
-					pr := parseProtoDict(pBytes)
-					if txt := cleanSnippet(pr.firstString(1), 200); txt != "" {
-						agentByGen[gIdx] = txt
-					}
-				}
-			}
-			if b4 := md.firstBytes(4); len(b4) > 0 { // tool_call
-				tc := parseProtoDict(b4)
-				name := strings.TrimSpace(tc.firstString(2))
-				if name != "" {
-					argsJSON := tc.firstString(3)
-					tok := int64(md.firstVarint(23))
-					if tok <= 0 && len(argsJSON) > 0 {
-						tok = int64(maxInt(1, len(argsJSON)/4))
-					}
-					toolsByGen[gIdx] = append(toolsByGen[gIdx], TurnTool{
-						Name:    name,
-						Summary: summarizeToolArgs(argsJSON),
-						Tokens:  tok,
-					})
-				}
-			}
-		}
-		stepRows.Close()
-	}
-
-	grows, err := con.QueryContext(ctx, `SELECT idx, data FROM gen_metadata ORDER BY idx ASC`)
-	if err != nil {
+	genRows, genOK := parseGenMetadataRows(ctx, con, parsedSteps.tsByStep, s.labelFn, enumOverrides)
+	if !genOK && len(genRows) == 0 {
 		return detail
 	}
-	defer grows.Close()
 
 	var turns []TurnDetail
 	var prevPrompt int64
@@ -688,62 +847,9 @@ func (s *Store) QueryConversationDetail(ctx context.Context, instList []instance
 	var prevModel string
 	var tpsSum float64
 	var tpsCount int
-	var totalMS int64
 
-	for grows.Next() {
-		var gidx int
-		var blob []byte
-		if grows.Scan(&gidx, &blob) != nil {
-			continue
-		}
-		d := parseProtoDict(blob)
-		b1 := d.firstBytes(1)
-		if len(b1) == 0 {
-			continue
-		}
-		m1 := parseProtoDict(b1)
-		u4 := parseProtoDict(m1.firstBytes(4))
-		inp := int64(u4.firstVarint(2))
-		out := int64(u4.firstVarint(3))
-		cache := int64(u4.firstVarint(5))
-		think := int64(u4.firstVarint(9))
-		resp := int64(u4.firstVarint(10))
-		if resp <= 0 && out > think {
-			resp = out - think
-		}
-		if inp == 0 && cache == 0 && out == 0 {
-			continue
-		}
-
-		me := m1.firstVarint(3)
-		if me == 0 {
-			me = u4.firstVarint(1)
-		}
-		mid := m1.firstString(19)
-		mn := m1.firstString(21)
-		modelName := resolveModelNameWithEnums(me, mid, mn, s.labelFn, enumOverrides)
-
-		var ts int64
-		for _, f := range m1[20] {
-			kvd := parseProtoDict(f.bytes)
-			if kvd.firstString(1) == "last_step_index" {
-				if stepNo, convErr := parsePositiveInt(kvd.firstString(2)); convErr {
-					if t, ok := tsByStep[stepNo]; ok {
-						ts = t
-					} else if t, ok := tsByStep[stepNo+1]; ok {
-						ts = t
-					}
-				}
-			}
-		}
-		if ts == 0 {
-			// Fall back to step timestamp from tools or zero.
-			if u4Ts := int64(u4.firstVarint(8)); u4Ts > 1_000_000_000 {
-				ts = u4Ts
-			}
-		}
-
-		prompt := inp + cache
+	for _, gr := range genRows {
+		prompt := gr.inp + gr.cache
 		delta := prompt
 		compacted := false
 		if prevPrompt > 0 {
@@ -754,11 +860,9 @@ func (s *Store) QueryConversationDetail(ctx context.Context, instList []instance
 			}
 		}
 
-		ttftMs := parseProtoDurationMs(m1.firstBytes(11))
-		streamMs := parseProtoDurationMs(m1.firstBytes(12))
-		sm := computeSpeedMetrics(inp, cache, out, resp, ttftMs, streamMs)
-		p := pr.PricingForModel(modelName, mid)
-		cc := computeCallCostWithPricing(p, inp, cache, out, think, resp, mode)
+		sm := computeSpeedMetrics(gr.inp, gr.cache, gr.out, gr.resp, gr.ttftMs, gr.streamMs)
+		p := pr.PricingForModel(gr.modelName, gr.mid)
+		cc := computeCallCostWithPricing(p, gr.inp, gr.cache, gr.out, gr.think, gr.resp, mode)
 
 		isSpike := false
 		if len(turns) > 0 && !compacted && (delta >= 25_000 || (prevPrompt > 0 && delta >= 15_000 && float64(delta) >= float64(prevPrompt)*0.25)) {
@@ -772,36 +876,36 @@ func (s *Store) QueryConversationDetail(ctx context.Context, instList []instance
 			if compacted {
 				isCacheBust = true
 				bustReason = "compaction"
-			} else if prevPrompt >= 15_000 && (prevCachePct >= 70.0 || (prevModel != "" && prevModel != modelName)) {
+			} else if prevPrompt >= 15_000 && (prevCachePct >= 70.0 || (prevModel != "" && prevModel != gr.modelName)) {
 				isCacheBust = true
 				switch {
-				case prevModel != "" && prevModel != modelName:
+				case prevModel != "" && prevModel != gr.modelName:
 					bustReason = "model_switch"
-				case prevTS > 0 && ts > 0 && ts-prevTS >= 300:
+				case prevTS > 0 && gr.ts > 0 && gr.ts-prevTS >= 300:
 					bustReason = "idle_ttl"
 				default:
 					bustReason = "prefix_change"
 				}
-				wastedUSD = estimateCacheBustWasteUSDWithPricing(p, inp, cache, mode)
+				wastedUSD = estimateCacheBustWasteUSDWithPricing(p, gr.inp, gr.cache, mode)
 			}
 		}
 
 		prevPrompt = prompt
 		prevCachePct = sm.CachePct
-		if ts > 0 {
-			prevTS = ts
+		if gr.ts > 0 {
+			prevTS = gr.ts
 		}
-		prevModel = modelName
+		prevModel = gr.modelName
 
-		detail.TotalInput += inp
-		detail.TotalCache += cache
-		detail.TotalOutput += out
-		detail.TotalThinking += think
-		detail.TotalResponse += resp
+		detail.TotalInput += gr.inp
+		detail.TotalCache += gr.cache
+		detail.TotalOutput += gr.out
+		detail.TotalThinking += gr.think
+		detail.TotalResponse += gr.resp
 		detail.TotalUSD += cc.TotalUSD
-		detail.ModelName = modelName
-		if out > 0 {
-			detail.LastOutput = out
+		detail.ModelName = gr.modelName
+		if gr.out > 0 {
+			detail.LastOutput = gr.out
 		}
 		if sm.TPS > 0 {
 			tpsSum += sm.TPS
@@ -811,34 +915,33 @@ func (s *Store) QueryConversationDetail(ctx context.Context, instList []instance
 				detail.PeakTPS = sm.TPS
 			}
 		}
-		if ttftMs > 0 {
-			detail.LastTTFTMs = ttftMs
+		if gr.ttftMs > 0 {
+			detail.LastTTFTMs = gr.ttftMs
 		}
 		if sm.PrefillTPS > 0 {
 			detail.LastPrefillTPS = sm.PrefillTPS
 		}
-		totalMS += sm.TotalMs
 
 		timeStr := ""
-		if ts > 0 {
-			timeStr = time.Unix(ts, 0).Format("15:04:05")
+		if gr.ts > 0 {
+			timeStr = time.Unix(gr.ts, 0).Format("15:04:05")
 		}
 
 		turns = append(turns, TurnDetail{
 			Turn:            len(turns) + 1,
-			GenIndex:        gidx,
-			Timestamp:       ts,
+			GenIndex:        gr.gidx,
+			Timestamp:       gr.ts,
 			TimeStr:         timeStr,
-			ModelName:       modelName,
+			ModelName:       gr.modelName,
 			PromptTokens:    prompt,
-			InputTokens:     inp,
-			CacheTokens:     cache,
+			InputTokens:     gr.inp,
+			CacheTokens:     gr.cache,
 			ContextDelta:    delta,
-			OutputTokens:    out,
-			ThinkingTokens:  think,
-			ResponseTokens:  resp,
-			TTFTMs:          ttftMs,
-			StreamMs:        streamMs,
+			OutputTokens:    gr.out,
+			ThinkingTokens:  gr.think,
+			ResponseTokens:  gr.resp,
+			TTFTMs:          gr.ttftMs,
+			StreamMs:        gr.streamMs,
 			TotalMs:         sm.TotalMs,
 			TPS:             sm.TPS,
 			StreamTPS:       sm.StreamTPS,
@@ -850,12 +953,11 @@ func (s *Store) QueryConversationDetail(ctx context.Context, instList []instance
 			CacheBust:       isCacheBust,
 			CacheBustReason: bustReason,
 			WastedUSD:       wastedUSD,
-			UserSnippet:     userByGen[gidx],
-			AgentSnippet:    agentByGen[gidx],
-			Tools:           toolsByGen[gidx],
+			UserSnippet:     parsedSteps.userByGen[gr.gidx],
+			AgentSnippet:    parsedSteps.agentByGen[gr.gidx],
+			Tools:           parsedSteps.toolsByGen[gr.gidx],
 		})
 	}
-	_ = totalMS
 
 	if tpsCount > 0 {
 		detail.AvgTPS = round1(tpsSum / float64(tpsCount))
@@ -871,7 +973,7 @@ func (s *Store) QueryConversationDetail(ctx context.Context, instList []instance
 	}
 	detail.Turns = turns
 
-	if ctx.Err() == nil {
+	if ctx.Err() == nil && stepsOK && genOK {
 		s.detailMu.Lock()
 		s.detailSeq++
 		if len(s.detailCache) >= maxDetailCacheEntries {

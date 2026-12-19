@@ -56,6 +56,10 @@ func (s *MCPServer) ServeStdio(ctx context.Context) error {
 func (s *MCPServer) ServeStream(ctx context.Context, r io.Reader, w io.Writer) error {
 	reader := bufio.NewReaderSize(r, 1024*1024)
 	var writeMu sync.Mutex
+	var inflightMu sync.Mutex
+	inflight := map[string]context.CancelFunc{}
+	var wg sync.WaitGroup
+	defer wg.Wait()
 
 	writeResp := func(resp mcpResponse) error {
 		raw, err := json.Marshal(resp)
@@ -84,6 +88,43 @@ func (s *MCPServer) ServeStream(ctx context.Context, r io.Reader, w io.Writer) e
 					ID:      json.RawMessage("null"),
 					Error:   &mcpError{Code: -32700, Message: "parse error: " + jerr.Error()},
 				})
+			} else if req.Method == "notifications/cancelled" {
+				var p struct {
+					RequestID json.RawMessage `json:"requestId"`
+				}
+				if json.Unmarshal(req.Params, &p) == nil && len(bytes.TrimSpace(p.RequestID)) > 0 {
+					key := string(bytes.TrimSpace(p.RequestID))
+					inflightMu.Lock()
+					cancel := inflight[key]
+					inflightMu.Unlock()
+					if cancel != nil {
+						cancel()
+					}
+				}
+			} else if isLongRunningToolCall(req) {
+				reqCopy := req
+				idKey := string(bytes.TrimSpace(reqCopy.ID))
+				callCtx, callCancel := context.WithCancel(ctx)
+				if idKey != "" {
+					inflightMu.Lock()
+					inflight[idKey] = callCancel
+					inflightMu.Unlock()
+				}
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					defer func() {
+						callCancel()
+						if idKey != "" {
+							inflightMu.Lock()
+							delete(inflight, idKey)
+							inflightMu.Unlock()
+						}
+					}()
+					if resp, ok := s.handleRequest(callCtx, reqCopy); ok {
+						_ = writeResp(resp)
+					}
+				}()
 			} else if resp, ok := s.handleRequest(ctx, req); ok {
 				if werr := writeResp(resp); werr != nil {
 					return werr
@@ -97,6 +138,19 @@ func (s *MCPServer) ServeStream(ctx context.Context, r io.Reader, w io.Writer) e
 			return err
 		}
 	}
+}
+
+func isLongRunningToolCall(req mcpRequest) bool {
+	if req.Method != "tools/call" || !mcpHasID(req.ID) {
+		return false
+	}
+	var params struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(req.Params, &params) != nil {
+		return false
+	}
+	return params.Name == "dispatch" || params.Name == "followup"
 }
 
 func mcpHasID(id json.RawMessage) bool {

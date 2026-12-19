@@ -22,17 +22,122 @@ import (
 )
 
 const (
-	mainBundleID      = "com.google.antigravity"
-	lsregister        = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Support/lsregister"
-	doctorCmdTimeout  = 5 * time.Second
-	lsregisterTimeout = 10 * time.Second
+	mainBundleID       = "com.google.antigravity"
+	canonicalCLICodeID = "io.agymate.cli"
+	lsregister         = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Support/lsregister"
+	doctorCmdTimeout   = 5 * time.Second
+	lsregisterTimeout  = 10 * time.Second
 )
 
 var (
 	mdatRe             = regexp.MustCompile(`"mdat"<timedate>=0x[0-9A-Fa-f]+\s+"([^"]+)"`)
 	safeSchemeOrBundle = regexp.MustCompile(`^[A-Za-z0-9._+-]+$`)
 	mainKeychainQuery  = queryMainKeychainMetadata
+	cliCodesignInspect = inspectCLICodesign
+	cliCodesignVerify  = verifyCLICodesign
 )
+
+type codesignInfo struct {
+	Identifier     string
+	Signature      string
+	TeamIdentifier string
+}
+
+func shellSingleQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+func inspectCLICodesign(binPath string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), doctorCmdTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "codesign", "-dv", binPath).CombinedOutput()
+	return string(out), err
+}
+
+func verifyCLICodesign(binPath string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), doctorCmdTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "codesign", "--verify", "--strict", binPath).CombinedOutput()
+	if err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
+		return err
+	}
+	return nil
+}
+
+func parseCodesignInfo(raw string) codesignInfo {
+	var info codesignInfo
+	for _, line := range strings.Split(raw, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		switch k {
+		case "Identifier":
+			info.Identifier = v
+		case "Signature":
+			info.Signature = v
+		case "TeamIdentifier":
+			info.TeamIdentifier = v
+		}
+	}
+	return info
+}
+
+func buildCLICodesignCheck(binPath string) (CheckResult, bool) {
+	if _, err := os.Stat(binPath); err != nil {
+		return CheckResult{}, false
+	}
+	out, err := cliCodesignInspect(binPath)
+	c := CheckResult{
+		ID:    "cli_codesign",
+		Title: "CLI 签名标识与 TCC 稳定性",
+	}
+	if err != nil {
+		c.Status = "warn"
+		c.Summary = "未检测到有效的 macOS 代码签名"
+		c.Detail = fmt.Sprintf("%s（建议重装或执行 codesign --force --identifier %s --sign - %s）", strings.TrimSpace(out), canonicalCLICodeID, shellSingleQuote(binPath))
+		return c, true
+	}
+	if verr := cliCodesignVerify(binPath); verr != nil {
+		c.Status = "warn"
+		c.Summary = "macOS 代码签名完整性校验未通过"
+		c.Detail = fmt.Sprintf("%v（建议重装或执行 codesign --force --identifier %s --sign - %s）", verr, canonicalCLICodeID, shellSingleQuote(binPath))
+		return c, true
+	}
+	info := parseCodesignInfo(out)
+	switch {
+	case strings.HasPrefix(info.Identifier, ".agymate"):
+		c.Status = "warn"
+		c.Summary = fmt.Sprintf("检测到临时签名标识 %q（易导致 macOS TCC 授权失配）", info.Identifier)
+		c.Detail = fmt.Sprintf("路径: %s · 请重新执行 make install-app 或 scripts/install.sh 以固定 Identifier 为 %s", binPath, canonicalCLICodeID)
+	case info.Identifier == "":
+		c.Status = "warn"
+		c.Summary = "未读取到签名 Identifier"
+		c.Detail = fmt.Sprintf("路径: %s", binPath)
+	case info.Identifier != canonicalCLICodeID:
+		c.Status = "warn"
+		c.Summary = fmt.Sprintf("检测到非标准签名标识 %q（期望 %s，可能影响 macOS TCC 授权稳定性）", info.Identifier, canonicalCLICodeID)
+		c.Detail = fmt.Sprintf("路径: %s · 建议重新安装或执行 codesign --force --identifier %s --sign - %s", binPath, canonicalCLICodeID, shellSingleQuote(binPath))
+	case strings.EqualFold(info.Signature, "adhoc"):
+		c.Status = "ok"
+		c.Summary = fmt.Sprintf("Identifier %s · ad-hoc 签名", info.Identifier)
+		c.Detail = "重新编译会变更 CDHash，如需跨更新保留 TCC 授权，可通过 AGYMATE_CODESIGN_IDENTITY 指定固定签名证书"
+	default:
+		c.Status = "ok"
+		team := info.TeamIdentifier
+		if team == "" || team == "not set" {
+			team = "local-cert"
+		}
+		c.Summary = fmt.Sprintf("Identifier %s · 证书签名 (%s)", info.Identifier, team)
+		c.Detail = fmt.Sprintf("路径: %s · macOS TCC 授权可跨重编保持稳定", binPath)
+	}
+	return c, true
+}
 
 func envWithHome(base []string, home string) []string {
 	home = strings.TrimSpace(home)
@@ -168,7 +273,7 @@ func parseKeychainMdat(output string) string {
 	return raw
 }
 
-// RunChecks executes the 6-point local health audit across official Antigravity clients, profiles, and integrations.
+// RunChecks executes the multi-point local health audit across official Antigravity clients, profiles, and integrations.
 func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cdp.TargetStatus) Report {
 	mainPath := config.ExpandPath(cfg.Paths.MainAppPath)
 	idePath := config.ExpandPath(cfg.Paths.IDEAppPath)
@@ -405,10 +510,22 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		}
 	} else {
 		c6.Status = "warn"
-		c6.Fixable = true
+		// FixSafe repairs Hooks & Sidecar only; plugin / zh script require `agymate setup` or `agymate zh on`.
+		c6.Fixable = installedHooks != totalHooks || !sidecarOK
 		scStatus := "未注册"
 		if sidecarOK {
 			scStatus = "已注册"
+		}
+		var hintParts []string
+		if !pluginOK {
+			hintParts = append(hintParts, "插件请运行 `agymate setup` 安装")
+		}
+		if zhNeeded && !zhOK {
+			hintParts = append(hintParts, "汉化引擎请运行 `agymate zh on --builtin` 恢复")
+		}
+		hintSuffix := ""
+		if len(hintParts) > 0 {
+			hintSuffix = " · " + strings.Join(hintParts, "，")
 		}
 		if zhNeeded {
 			zhStatus := "缺失"
@@ -417,11 +534,11 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 			}
 			c6.Summary = fmt.Sprintf("Hooks %d/%d · 插件 MCP App %s · Sidecar %s · 汉化引擎%s%s",
 				installedHooks, totalHooks, pluginStatus, scStatus, zhStatus, missingSuffix)
-			c6.Detail = fmt.Sprintf("待补齐 Hooks: %d 处 | 插件: %s | Sidecar: %s | 汉化引擎: %s%s", len(missingHooks), pluginDetail, sidecarDetail, zhSource, cdpNote)
+			c6.Detail = fmt.Sprintf("待补齐 Hooks: %d 处 | 插件: %s | Sidecar: %s | 汉化引擎: %s%s%s", len(missingHooks), pluginDetail, sidecarDetail, zhSource, hintSuffix, cdpNote)
 		} else {
 			c6.Summary = fmt.Sprintf("Hooks %d/%d · 插件 MCP App %s · Sidecar %s%s",
 				installedHooks, totalHooks, pluginStatus, scStatus, missingSuffix)
-			c6.Detail = fmt.Sprintf("待补齐 Hooks: %d 处 | 插件: %s | Sidecar: %s%s", len(missingHooks), pluginDetail, sidecarDetail, cdpNote)
+			c6.Detail = fmt.Sprintf("待补齐 Hooks: %d 处 | 插件: %s | Sidecar: %s%s%s", len(missingHooks), pluginDetail, sidecarDetail, hintSuffix, cdpNote)
 		}
 	}
 	checks = append(checks, c6)
@@ -478,6 +595,17 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		}
 		checks = append(checks, c7)
 	}
+
+	// 8. Lightweight read-only CLI codesign stability check
+	if hostHome := config.HostHomeDir(); hostHome != "" {
+		cliPath := config.ResolveCLIBinary(hostHome, "")
+		if c8, ok := buildCLICodesignCheck(cliPath); ok {
+			checks = append(checks, c8)
+		}
+	}
+
+	// 9. Read-only Agent config integrity check (MCP / Hooks / Skills / Rules)
+	checks = append(checks, buildAgentConfigCheck(cfg, instList))
 
 	for _, c := range checks {
 		switch c.Status {

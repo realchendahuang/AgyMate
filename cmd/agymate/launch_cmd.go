@@ -19,6 +19,7 @@ func cmdLaunch() *cobra.Command {
 	var noCDP bool
 	var restart bool
 	var installApp bool
+	var explicitInstance string
 	var asJSON bool
 
 	cmd := &cobra.Command{
@@ -51,7 +52,39 @@ func cmdLaunch() *cobra.Command {
 			if len(args) > 0 {
 				ws = strings.TrimSpace(args[0])
 			}
+			targetInst := strings.TrimSpace(explicitInstance)
+			matchedBinding := ""
+			if targetInst == "" && !useIDE && ws != "" {
+				if boundID, matched, ok := cfg.ResolveWorkspaceBinding(ws); ok {
+					targetInst = boundID
+					matchedBinding = matched
+					if !asJSON {
+						fmt.Printf("工作区命中绑定（%s → %s），自动切换实例\n", matched, boundID)
+					}
+				}
+			}
 			enableCDP := !noCDP
+			if targetInst != "" && targetInst != instances.KindMain && targetInst != instances.KindIDE {
+				pid, err := instances.LaunchProfile(cfg, targetInst, ws, false)
+				if err != nil {
+					return err
+				}
+				if asJSON {
+					printJSON(map[string]any{
+						"ok":             true,
+						"target":         targetInst,
+						"instanceId":     targetInst,
+						"matchedBinding": matchedBinding,
+						"pid":            pid,
+					})
+					return nil
+				}
+				fmt.Printf("已启动绑定实例 %s (PID %d)\n", targetInst, pid)
+				return nil
+			}
+			if targetInst == instances.KindIDE {
+				useIDE = true
+			}
 			var pid int
 			var cdpReady bool
 			var restarted bool
@@ -123,6 +156,7 @@ func cmdLaunch() *cobra.Command {
 	}
 
 	cmd.Flags().BoolVar(&useIDE, "ide", false, "启动 Antigravity IDE 客户端而非系统默认客户端")
+	cmd.Flags().StringVar(&explicitInstance, "instance", "", "显式指定启动实例（main|ide|<profile>），跳过工作区自动绑定")
 	cmd.Flags().BoolVar(&noCDP, "no-cdp", false, "不附加 --remote-debugging-port=0（以原版无 CDP 模式启动）")
 	cmd.Flags().BoolVar(&restart, "restart", false, "若当前已在无 CDP 模式下运行，精准优雅退出该窗口并重新拉起以开启悬浮窗")
 	cmd.Flags().BoolVar(&installApp, "install-app", false, "在 ~/Applications/ 创建 macOS 快捷启动器 `Antigravity (AgyMate).app`")
@@ -131,7 +165,10 @@ func cmdLaunch() *cobra.Command {
 }
 
 func updateZhViaHubOrConfig(enable bool, scriptPath *string) (hubSynced bool, zhSource string, err error) {
-	cfg := loadCfg()
+	cfg, err := loadCfgStrict()
+	if err != nil {
+		return false, "", err
+	}
 	if enable {
 		cfg.CDP.Enabled = true
 	}

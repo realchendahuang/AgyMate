@@ -32,22 +32,32 @@ func (s *Server) handleInstanceFocus(w http.ResponseWriter, r *http.Request) {
 	writeJSONError(w, http.StatusNotFound, "instance not found: "+id)
 }
 
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 func (s *Server) schedulePostLaunchSync() {
-	go func() {
-		bgCtx := s.backgroundCtx()
-		if bgCtx.Err() != nil {
-			return
-		}
+	bgCtx := s.backgroundCtx()
+	if bgCtx.Err() != nil {
+		return
+	}
+	s.spawnBG(func() {
 		pctx, pcancel := context.WithTimeout(bgCtx, 15*time.Second)
 		s.PollOnce(pctx)
 		pcancel()
 		for _, delay := range []time.Duration{1500 * time.Millisecond, 3500 * time.Millisecond} {
-			timer := time.NewTimer(delay)
-			select {
-			case <-bgCtx.Done():
-				timer.Stop()
+			if !sleepCtx(bgCtx, delay) {
 				return
-			case <-timer.C:
 			}
 			ctx, cancel := context.WithTimeout(bgCtx, 6*time.Second)
 			if s.Config().CDP.Enabled {
@@ -56,7 +66,7 @@ func (s *Server) schedulePostLaunchSync() {
 			s.PollOnce(ctx)
 			cancel()
 		}
-	}()
+	})
 }
 
 func (s *Server) handleInstanceLaunch(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +76,10 @@ func (s *Server) handleInstanceLaunch(w http.ResponseWriter, r *http.Request) {
 		ForceHeal     bool   `json:"forceHeal"`
 		RestartForCDP bool   `json:"restartForCdp"`
 	}
-	_ = decodeOptionalJSON(r, &req)
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
 	cfg := s.Config()
 
 	if isProtectedLifecycle(id) {
@@ -115,7 +128,10 @@ func (s *Server) handleInstanceLaunch(w http.ResponseWriter, r *http.Request) {
 					writeJSONError(w, http.StatusBadRequest, err.Error())
 					return
 				}
-				time.Sleep(300 * time.Millisecond)
+				if !sleepCtx(r.Context(), 300*time.Millisecond) {
+					writeJSONError(w, http.StatusRequestTimeout, "request canceled before relaunch")
+					return
+				}
 				restarted = true
 				break
 			}
@@ -148,7 +164,10 @@ func (s *Server) handleInstanceStop(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Force bool `json:"force"`
 	}
-	_ = decodeOptionalJSON(r, &req)
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
 	if err := instances.StopProfile(s.Config(), id, req.Force); err != nil {
 		status := http.StatusBadRequest
 		if errors.Is(err, instances.ErrReadOnlyLifecycle) {
@@ -157,7 +176,7 @@ func (s *Server) handleInstanceStop(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
-	go s.PollOnce(context.Background())
+	s.schedulePollAsync(false)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
 }
 
@@ -175,7 +194,10 @@ func (s *Server) handleInstanceHeal(w http.ResponseWriter, r *http.Request) {
 		UpgradeLinks    bool   `json:"upgradeLinks"`
 		SyncEnv         bool   `json:"syncEnv"`
 	}
-	_ = decodeOptionalJSON(r, &req)
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
 	policy := strings.ToLower(strings.TrimSpace(req.UpgradePolicy))
 	if policy != "" && policy != instances.SymlinkPolicyFull && policy != instances.SymlinkPolicyMinimal && policy != instances.SymlinkPolicyNone {
 		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("invalid upgradePolicy %q (want full|minimal|none)", req.UpgradePolicy))
@@ -202,7 +224,7 @@ func (s *Server) handleInstanceHeal(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
-	go s.PollOnce(context.Background())
+	s.schedulePollAsync(false)
 	writeJSON(w, http.StatusOK, rep)
 }
 
@@ -215,7 +237,10 @@ func (s *Server) handleInstanceDelete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Force bool `json:"force"`
 	}
-	_ = decodeOptionalJSON(r, &req)
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
 	cfg := s.Config()
 	if err := instances.DeleteProfile(cfg, id, req.Force); err != nil {
 		status := http.StatusBadRequest
@@ -225,9 +250,12 @@ func (s *Server) handleInstanceDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, status, err.Error())
 		return
 	}
-	_, _ = hooks.InstallHooks(cfg, "")
-	go s.PollOnce(context.Background())
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+	resp := map[string]any{"ok": true, "id": id}
+	if _, herr := hooks.InstallHooks(cfg, ""); herr != nil {
+		resp["hooksWarning"] = herr.Error()
+	}
+	s.schedulePollAsync(false)
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleProfileCreate(w http.ResponseWriter, r *http.Request) {
@@ -246,19 +274,26 @@ func (s *Server) handleProfileCreate(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	_, _ = hooks.InstallHooks(cfg, "")
-	var pid int
-	if opts.Launch {
-		pid, _ = instances.LaunchProfile(cfg, opts.Name, opts.WorkspacePath, false)
-		s.schedulePostLaunchSync()
-	} else {
-		go s.PollOnce(context.Background())
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"ok":   true,
 		"meta": meta,
-		"pid":  pid,
-	})
+	}
+	if _, herr := hooks.InstallHooks(cfg, ""); herr != nil {
+		resp["hooksWarning"] = herr.Error()
+	}
+	var pid int
+	if opts.Launch {
+		var lerr error
+		pid, lerr = instances.LaunchProfile(cfg, opts.Name, opts.WorkspacePath, false)
+		if lerr != nil {
+			resp["launchError"] = lerr.Error()
+		}
+		s.schedulePostLaunchSync()
+	} else {
+		s.schedulePollAsync(false)
+	}
+	resp["pid"] = pid
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // handleInstancesSync converges isolated profiles to the installed Antigravity bundle.
@@ -270,7 +305,10 @@ func (s *Server) handleInstancesSync(w http.ResponseWriter, r *http.Request) {
 		Restart        bool     `json:"restart"`
 		RestartRunning bool     `json:"restartRunning"`
 	}
-	_ = decodeOptionalJSON(r, &req)
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
 	for _, id := range req.Profiles {
 		if isProtectedLifecycle(id) {
 			writeJSONError(w, http.StatusForbidden, instances.ErrReadOnlyLifecycle.Error())
@@ -295,7 +333,7 @@ func (s *Server) handleInstancesSync(w http.ResponseWriter, r *http.Request) {
 	if rep.Restarted > 0 {
 		s.schedulePostLaunchSync()
 	} else {
-		go s.PollOnce(context.Background())
+		s.schedulePollAsync(false)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
@@ -309,7 +347,10 @@ func (s *Server) handleInstancesResume(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Profiles []string `json:"profiles"`
 	}
-	_ = decodeOptionalJSON(r, &req)
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
 	cfg := s.Config()
 
 	ids := req.Profiles
@@ -337,7 +378,7 @@ func (s *Server) handleInstancesResume(w http.ResponseWriter, r *http.Request) {
 	if len(started) > 0 {
 		s.schedulePostLaunchSync()
 	} else {
-		go s.PollOnce(context.Background())
+		s.schedulePollAsync(false)
 	}
 	// Dismiss the banner only when the restore actually started windows or nothing failed.
 	if len(started) > 0 || len(errs) == 0 {
@@ -387,7 +428,10 @@ func (s *Server) handleInstanceRestart(w http.ResponseWriter, r *http.Request) {
 				writeJSONError(w, http.StatusBadRequest, err.Error())
 				return
 			}
-			time.Sleep(300 * time.Millisecond)
+			if !sleepCtx(r.Context(), 300*time.Millisecond) {
+				writeJSONError(w, http.StatusRequestTimeout, "request canceled before relaunch")
+				return
+			}
 			restarted = true
 		}
 		break

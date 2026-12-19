@@ -117,15 +117,37 @@ func (m *Manager) saveStateLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := m.statePath + ".tmp"
-	if err := os.WriteFile(tmp, append(raw, '\n'), 0o600); err != nil {
+	dir := filepath.Dir(m.statePath)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(m.statePath)+".*.tmp")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, m.statePath); err != nil {
-		_ = os.Remove(tmp)
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
 		return err
 	}
-	_ = os.Chmod(m.statePath, 0o600)
+	if _, err := tmp.Write(append(raw, '\n')); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, m.statePath); err != nil {
+		return err
+	}
+	cleanup = false
 	return nil
 }
 
@@ -227,15 +249,14 @@ func (m *Manager) SaveAndVerifyKey(ctx context.Context, rawKey string, verifyNow
 	if err := SaveAPIKey(keyPath, rawKey); err != nil {
 		return APIKeyStatus{}, err
 	}
-	key, src, envVar := ResolveAPIKey(keyPath)
+	key := strings.TrimSpace(rawKey)
 	var st APIKeyStatus
 	if verifyNow {
-		st = VerifyAPIKey(ctx, key, src, envVar, baseURL, hc)
+		st = VerifyAPIKey(ctx, key, "file", "", baseURL, hc)
 	} else {
 		st = APIKeyStatus{
 			Configured: true,
-			Source:     src,
-			EnvVarName: envVar,
+			Source:     "file",
 			Masked:     MaskAPIKey(key),
 		}
 	}
@@ -344,6 +365,11 @@ func (m *Manager) Snapshot(inputs LiveInputs) Snapshot {
 
 	if len(agents) == 0 && scanFn != nil {
 		agents = scanFn()
+		m.mu.Lock()
+		if len(m.agentsCache) == 0 {
+			m.agentsCache = append([]ThirdPartyAgentStatus(nil), agents...)
+		}
+		m.mu.Unlock()
 	}
 
 	effTier := ResolveTier(st.PlanTier, inputs.AccountPlans, inputs.SubMonthlyOverride)
@@ -525,7 +551,7 @@ func (m *Manager) Snapshot(inputs LiveInputs) Snapshot {
 			Status:            agStatus,
 			MonthlyValueUSD:   spec.MonthlyUSD,
 			ExtractedValueUSD: roi.AntigravityMonthUSD,
-			MetricText:        fmt.Sprintf("本月等效 API $%.2f", roi.AntigravityMonthUSD),
+			MetricText:        fmt.Sprintf("本月等效 API $%s", formatCommaFloat2(roi.AntigravityMonthUSD)),
 			Summary:           "由 AgyMate 本地 SQLite 精确核算输入/缓存/输出等值 API 账单，监控 5h 与周配额重置。",
 			Detail:            "建议复杂架构设计与核心实现留给 Antigravity，重型调研与机械批量活分流至下方独立池。",
 			ActionLabel:       "查看配额总览",
@@ -564,7 +590,7 @@ func (m *Manager) Snapshot(inputs LiveInputs) Snapshot {
 		},
 		{
 			ID:                "gcp_credits",
-			Title:             "4. 每月 GCP & Gemini API 开发者赠金",
+			Title:             "4. GCP 与 API 月度赠金",
 			Subtitle:          "Google Developer Program 专属月度云赠金",
 			Category:          "api",
 			PoolBadge:         "独立现金券",
@@ -573,7 +599,7 @@ func (m *Manager) Snapshot(inputs LiveInputs) Snapshot {
 			ExtractedValueUSD: gcpClaimedUSD,
 			MetricText:        gcpMetric,
 			Summary:           fmt.Sprintf("每月领 $%.0f 云赠金（单月赠金 12 个月内有效），开启自动续领后可直接覆盖 Gemini API / Vertex AI / Cloud Run 费用。", spec.GCPCreditMonthlyUSD),
-			Detail:            "切记勾选「Auto-apply future Google Developer Program credits」并设置 $95 预算告警，绝不让信用卡被反薅。",
+			Detail:            fmt.Sprintf("切记勾选「Auto-apply future Google Developer Program credits」并设置 $%.0f 预算告警，绝不让信用卡被反薅。", spec.RecommendedGuardUSD),
 			ActionLabel:       "打开 AI Studio 领券",
 			ActionURL:         aiStudioAPIKeysURL,
 			CheckKey:          "gcp_current_month",
@@ -617,7 +643,7 @@ func (m *Manager) Snapshot(inputs LiveInputs) Snapshot {
 		},
 		{
 			ID:                "ecosystem",
-			Title:             "7. 全家桶生态权益（Gemini CLI / Flow / 30TB）",
+			Title:             "7. 生态权益",
 			Subtitle:          fmt.Sprintf("Gemini CLI %d 次/日 · Flow %d 积分 · %dTB 云盘", spec.GeminiCLIDailyReq, spec.FlowMonthlyCredits, spec.StorageTB),
 			Category:          "ecosystem",
 			PoolBadge:         "生态附赠",
@@ -697,10 +723,26 @@ func cloneState(s PerksState) PerksState {
 	}
 	if s.LastGCloudAudit != nil {
 		cp := *s.LastGCloudAudit
+		if len(cp.BillingAccounts) > 0 {
+			cp.BillingAccounts = append([]BillingAccount(nil), cp.BillingAccounts...)
+		}
+		if len(cp.Budgets) > 0 {
+			budgetsCopy := make([]BillingBudget, len(cp.Budgets))
+			for i, b := range cp.Budgets {
+				budgetsCopy[i] = b
+				if len(b.ThresholdPcts) > 0 {
+					budgetsCopy[i].ThresholdPcts = append([]float64(nil), b.ThresholdPcts...)
+				}
+			}
+			cp.Budgets = budgetsCopy
+		}
 		out.LastGCloudAudit = &cp
 	}
 	if s.LastKeyVerify != nil {
 		cp := *s.LastKeyVerify
+		if len(cp.SampleModels) > 0 {
+			cp.SampleModels = append([]string(nil), cp.SampleModels...)
+		}
 		out.LastKeyVerify = &cp
 	}
 	return out
@@ -719,4 +761,39 @@ func remainingDaysInMonth(now time.Time) int {
 
 func round2(v float64) float64 {
 	return math.Round(v*100) / 100
+}
+
+func formatCommaFloat2(v float64) string {
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	raw := fmt.Sprintf("%.2f", v)
+	intPart, fracPart, _ := strings.Cut(raw, ".")
+	n := len(intPart)
+	if n <= 3 {
+		if neg {
+			return "-" + raw
+		}
+		return raw
+	}
+	var b strings.Builder
+	b.Grow(len(raw) + (n-1)/3 + 1)
+	if neg {
+		b.WriteByte('-')
+	}
+	rem := n % 3
+	if rem > 0 {
+		b.WriteString(intPart[:rem])
+		b.WriteByte(',')
+	}
+	for i := rem; i < n; i += 3 {
+		if i > rem {
+			b.WriteByte(',')
+		}
+		b.WriteString(intPart[i : i+3])
+	}
+	b.WriteByte('.')
+	b.WriteString(fracPart)
+	return b.String()
 }

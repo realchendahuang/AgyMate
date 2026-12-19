@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"math"
+	"net/http"
 	"os"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -16,6 +18,7 @@ import (
 	"github.com/realchendahuang/AgyMate/internal/config"
 	"github.com/realchendahuang/AgyMate/internal/doctor"
 	"github.com/realchendahuang/AgyMate/internal/setup"
+	"github.com/realchendahuang/AgyMate/internal/telemetry"
 	"github.com/realchendahuang/AgyMate/internal/version"
 )
 
@@ -75,6 +78,9 @@ func cmdUninstall() *cobra.Command {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 
+			if opts.HomeDir == "" {
+				opts.HomeDir = config.HostHomeDir()
+			}
 			rep := setup.Uninstall(ctx, opts)
 			if asJSON {
 				printJSON(rep)
@@ -161,7 +167,11 @@ func cmdConfig() *cobra.Command {
 		Short: "按点分键名修改配置项并原子落盘（如 pricing.currency CNY）",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(_ *cobra.Command, args []string) error {
-			cfg := loadCfg()
+			cfg, err := loadCfgStrict()
+			if err != nil {
+				return err
+			}
+			prevListen := cfg.ListenAddr
 			key, val := strings.TrimSpace(args[0]), strings.TrimSpace(args[1])
 			if err := applyConfigKeyValue(&cfg, key, val); err != nil {
 				return err
@@ -169,9 +179,20 @@ func cmdConfig() *cobra.Command {
 			if err := config.Save(cfg); err != nil {
 				return err
 			}
-			fmt.Printf("已更新 %s = %s（保存至 %s）\n", key, val, config.ConfigPath())
+			displayVal := val
+			if isSecretConfigKey(key) {
+				displayVal = config.MaskSecret(val)
+			}
+			fmt.Printf("已更新 %s = %s（保存至 %s）\n", key, displayVal, config.ConfigPath())
 			if strings.EqualFold(key, "listenAddr") {
 				fmt.Println("提示：修改 listenAddr 后请执行 `agymate service restart` 生效。")
+			} else if body, merr := json.Marshal(cfg); merr == nil {
+				if resp, rerr := hubRequest(http.MethodPut, "http://"+prevListen+"/api/config", body, 3*time.Second); rerr == nil {
+					resp.Body.Close()
+					if resp.StatusCode == http.StatusOK {
+						fmt.Println("已同步通知运行中的本地 Hub。")
+					}
+				}
 			}
 			return nil
 		},
@@ -198,6 +219,23 @@ func cmdConfig() *cobra.Command {
 	return root
 }
 
+func isSecretConfigKey(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "telegram.bottoken", "webhook.secret":
+		return true
+	default:
+		return false
+	}
+}
+
+func parseFiniteFloat(val, key string) (float64, error) {
+	f, err := strconv.ParseFloat(val, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, fmt.Errorf("%s 需为有限数字", key)
+	}
+	return f, nil
+}
+
 func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 	parseBool := func(s string) (bool, error) {
 		switch strings.ToLower(strings.TrimSpace(s)) {
@@ -217,11 +255,16 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 		}
 		cfg.ListenAddr = val
 	case "language", "lang":
-		cfg.Language = config.NormalizeLanguage(val)
+		switch strings.ToLower(val) {
+		case "auto", "zh", "zh-cn", "zh_cn", "zh-tw", "en", "en-us", "en_us", "en-gb":
+			cfg.Language = config.NormalizeLanguage(val)
+		default:
+			return fmt.Errorf("language 无效: %q（可选: auto|zh|en）", val)
+		}
 	case "pollintervalsec":
 		n, err := strconv.Atoi(val)
-		if err != nil || n < 5 {
-			return fmt.Errorf("pollIntervalSec 需为 >= 5 的整数")
+		if err != nil || n < 5 || n > 120 {
+			return fmt.Errorf("pollIntervalSec 需为 5..120 的整数")
 		}
 		cfg.PollIntervalSec = n
 	case "contextwarnpct":
@@ -237,19 +280,29 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 		}
 		cfg.QuotaWarnPct = n
 	case "pricing.currency":
-		cfg.Pricing.Currency = config.NormalizeCurrency(val)
+		switch strings.ToUpper(val) {
+		case "USD", "CNY":
+			cfg.Pricing.Currency = config.NormalizeCurrency(val)
+		default:
+			return fmt.Errorf("pricing.currency 无效: %q（可选: USD|CNY）", val)
+		}
 	case "pricing.mode":
-		cfg.Pricing.Mode = config.NormalizePricingMode(val)
+		switch strings.ToLower(val) {
+		case "std", "promo", "nc_std", "nc_promo":
+			cfg.Pricing.Mode = config.NormalizePricingMode(val)
+		default:
+			return fmt.Errorf("pricing.mode 无效: %q（可选: std|promo|nc_std|nc_promo）", val)
+		}
 	case "pricing.usdtocny":
-		f, err := strconv.ParseFloat(val, 64)
+		f, err := parseFiniteFloat(val, "pricing.usdToCny")
 		if err != nil || f <= 0 {
-			return fmt.Errorf("pricing.usdToCny 需为正数")
+			return fmt.Errorf("pricing.usdToCny 需为正有限数")
 		}
 		cfg.Pricing.USDToCNY = f
 	case "pricing.ultramonthlyusd":
-		f, err := strconv.ParseFloat(val, 64)
+		f, err := parseFiniteFloat(val, "pricing.ultraMonthlyUsd")
 		if err != nil || f < 0 {
-			return fmt.Errorf("pricing.ultraMonthlyUsd 需为 >= 0 的数字")
+			return fmt.Errorf("pricing.ultraMonthlyUsd 需为 >= 0 的有限数字")
 		}
 		cfg.Pricing.UltraMonthlyUSD = f
 	case "cdp.enabled":
@@ -265,7 +318,12 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 		}
 		cfg.CDP.WindowHUD = b
 	case "cdp.hudposition":
-		cfg.CDP.HUDPosition = config.NormalizeHUDPosition(val)
+		switch strings.ToLower(val) {
+		case "top-right", "top-left", "bottom-right", "bottom-left":
+			cfg.CDP.HUDPosition = config.NormalizeHUDPosition(val)
+		default:
+			return fmt.Errorf("cdp.hudPosition 无效: %q（可选: top-right|top-left|bottom-right|bottom-left）", val)
+		}
 	case "cdp.zhinject":
 		b, err := parseBool(val)
 		if err != nil {
@@ -284,6 +342,30 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 		cfg.Telegram.BotToken = val
 	case "telegram.chatid":
 		cfg.Telegram.ChatID = val
+	case "telegram.notifyonstop":
+		b, err := parseBool(val)
+		if err != nil {
+			return err
+		}
+		cfg.Telegram.NotifyOnStop = b
+	case "telegram.notifyonerror":
+		b, err := parseBool(val)
+		if err != nil {
+			return err
+		}
+		cfg.Telegram.NotifyOnError = b
+	case "telegram.notifymindurationsec":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 0 {
+			return fmt.Errorf("telegram.notifyMinDurationSec 需为 >= 0 的整数")
+		}
+		cfg.Telegram.NotifyMinDurationSec = n
+	case "telegram.notifyonstucksec":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 0 {
+			return fmt.Errorf("telegram.notifyOnStuckSec 需为 >= 0 的整数")
+		}
+		cfg.Telegram.NotifyOnStuckSec = n
 	case "telegram.notifylowquota":
 		b, err := parseBool(val)
 		if err != nil {
@@ -305,7 +387,12 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 	case "webhook.url":
 		cfg.Webhook.URL = val
 	case "webhook.format":
-		cfg.Webhook.Format = config.NormalizeWebhookFormat(val)
+		switch strings.ToLower(val) {
+		case "auto", "generic", "slack", "discord", "feishu", "dingtalk", "wecom", "bark":
+			cfg.Webhook.Format = config.NormalizeWebhookFormat(val)
+		default:
+			return fmt.Errorf("webhook.format 无效: %q（可选: auto|generic|slack|discord|feishu|dingtalk|wecom|bark）", val)
+		}
 	case "webhook.secret":
 		cfg.Webhook.Secret = val
 	case "colab.enabled":
@@ -316,6 +403,30 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 		cfg.Colab.Enabled = b
 	case "colab.clipath":
 		cfg.Colab.CLIPath = val
+	case "colab.pollintervalsec":
+		n, err := strconv.Atoi(val)
+		if err != nil || n < 15 {
+			return fmt.Errorf("colab.pollIntervalSec 需为 >= 15 的整数")
+		}
+		cfg.Colab.PollIntervalSec = n
+	case "colab.monthlyallowance":
+		f, err := parseFiniteFloat(val, "colab.monthlyAllowance")
+		if err != nil || f <= 0 {
+			return fmt.Errorf("colab.monthlyAllowance 需为正有限数")
+		}
+		cfg.Colab.MonthlyAllowance = f
+	case "colab.warnactiveminutes":
+		n, err := strconv.Atoi(val)
+		if err != nil || n <= 0 {
+			return fmt.Errorf("colab.warnActiveMinutes 需为 > 0 的整数")
+		}
+		cfg.Colab.WarnActiveMinutes = n
+	case "colab.lowbalanceccu":
+		f, err := parseFiniteFloat(val, "colab.lowBalanceCcu")
+		if err != nil || f < 0 {
+			return fmt.Errorf("colab.lowBalanceCcu 需为 >= 0 的有限数字")
+		}
+		cfg.Colab.LowBalanceCCU = f
 	case "dock.enabled":
 		b, err := parseBool(val)
 		if err != nil {
@@ -324,6 +435,23 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 		cfg.Dock.Enabled = b
 	case "dock.statedir":
 		cfg.Dock.StateDir = val
+	case "dock.parentroots":
+		var roots []string
+		trimmed := strings.TrimSpace(val)
+		if trimmed == "" || trimmed == "[]" {
+			roots = []string{}
+		} else if strings.HasPrefix(trimmed, "[") {
+			if err := json.Unmarshal([]byte(trimmed), &roots); err != nil {
+				return fmt.Errorf("dock.parentRoots JSON 数组解析失败: %w", err)
+			}
+		} else {
+			for _, part := range strings.Split(trimmed, ",") {
+				if p := strings.TrimSpace(part); p != "" {
+					roots = append(roots, p)
+				}
+			}
+		}
+		cfg.Dock.ParentRoots = roots
 	case "dock.maxidlepermount":
 		n, err := strconv.Atoi(val)
 		if err != nil || n < 1 {
@@ -331,9 +459,9 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 		}
 		cfg.Dock.MaxIdlePerMount = n
 	case "dock.defaulttimeoutmin":
-		f, err := strconv.ParseFloat(val, 64)
+		f, err := parseFiniteFloat(val, "dock.defaultTimeoutMin")
 		if err != nil || f <= 0 {
-			return fmt.Errorf("dock.defaultTimeoutMin 必须大于 0")
+			return fmt.Errorf("dock.defaultTimeoutMin 必须为大于 0 的有限数字")
 		}
 		cfg.Dock.DefaultTimeoutMin = f
 	case "dock.autorestart":
@@ -342,6 +470,24 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 			return err
 		}
 		cfg.Dock.AutoRestart = b
+	case "dock.notifyondone":
+		b, err := parseBool(val)
+		if err != nil {
+			return err
+		}
+		cfg.Dock.NotifyOnDone = b
+	case "dock.notifyonattention":
+		b, err := parseBool(val)
+		if err != nil {
+			return err
+		}
+		cfg.Dock.NotifyOnAttention = b
+	case "dock.notifyonfailure":
+		b, err := parseBool(val)
+		if err != nil {
+			return err
+		}
+		cfg.Dock.NotifyOnFailure = b
 	case "paths.mainapppath":
 		cfg.Paths.MainAppPath = val
 	case "paths.ideapppath":
@@ -354,16 +500,8 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 	return nil
 }
 
-var emailRedactRe = regexp.MustCompile(`([A-Za-z0-9._%+-])([A-Za-z0-9._%+-]*)(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})`)
-
 func redactText(s, home string) string {
-	if s == "" {
-		return s
-	}
-	if home != "" {
-		s = strings.ReplaceAll(s, home, "~")
-	}
-	return emailRedactRe.ReplaceAllString(s, `$1***$3`)
+	return telemetry.RedactText(s, home)
 }
 
 func redactDoctorReport(rep doctor.Report) doctor.Report {

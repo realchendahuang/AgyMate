@@ -160,6 +160,15 @@
         "notifyOnAttention": { "type": "boolean", "default": true },
         "notifyOnFailure": { "type": "boolean", "default": true }
       }
+    },
+    "workspaceBindings": {
+      "type": "object",
+      "description": "Optional mapping from local workspace directory path to preferred AgyMate instance ID (longest path-boundary prefix match). Used by `agymate launch <workspace>`.",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
+      },
+      "default": {}
     }
   }
 }

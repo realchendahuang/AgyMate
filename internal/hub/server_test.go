@@ -1793,3 +1793,183 @@ func TestHubVersionSyncRoutesRequireAuthAndProtectMain(t *testing.T) {
 		t.Fatalf("version-ack expected 200, got %d", resp.StatusCode)
 	}
 }
+
+func TestPutConfigDeepPartialMerge(t *testing.T) {
+	isolateHubTestEnv(t)
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+	cfg.Colab.Enabled = true
+	cfg.Colab.CLIPath = "/custom/colab"
+	cfg.Colab.PollIntervalSec = 60
+	cfg.Pricing.Mode = "promo"
+	cfg.Pricing.Currency = "USD"
+	cfg.Pricing.USDToCNY = 7.35
+	if err := config.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(cfg, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>AgyMate</html>")}})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// Partial colab update must preserve sibling fields.
+	resp, err := authedRequest(http.MethodPut, ts.URL+"/api/config", []byte(`{"colab":{"enabled":false}}`), srv.AuthToken())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT colab expected 200, got %d", resp.StatusCode)
+	}
+	got := srv.Config()
+	if got.Colab.Enabled || got.Colab.CLIPath != "/custom/colab" || got.Colab.PollIntervalSec != 60 {
+		t.Fatalf("unexpected colab state after partial PUT: %+v", got.Colab)
+	}
+
+	// Partial pricing update must preserve mode and usdToCny.
+	resp, err = authedRequest(http.MethodPut, ts.URL+"/api/config", []byte(`{"pricing":{"currency":"CNY"}}`), srv.AuthToken())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT pricing expected 200, got %d", resp.StatusCode)
+	}
+	got = srv.Config()
+	if got.Pricing.Currency != "CNY" || got.Pricing.Mode != "promo" || got.Pricing.USDToCNY != 7.35 {
+		t.Fatalf("unexpected pricing state after partial PUT: %+v", got.Pricing)
+	}
+
+	// pollIntervalSec must clamp into [5, 120].
+	resp, err = authedRequest(http.MethodPut, ts.URL+"/api/config", []byte(`{"pollIntervalSec":1}`), srv.AuthToken())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PUT pollIntervalSec expected 200, got %d", resp.StatusCode)
+	}
+	if got = srv.Config(); got.PollIntervalSec != 5 {
+		t.Fatalf("expected pollIntervalSec clamped to 5, got %d", got.PollIntervalSec)
+	}
+}
+
+func TestMutatingEndpointsRejectMalformedJSONAndInvalidValues(t *testing.T) {
+	isolateHubTestEnv(t)
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+	srv := NewServer(cfg, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>AgyMate</html>")}})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	cases := []struct {
+		name string
+		path string
+		body string
+	}{
+		{"launch malformed", "/api/instances/main/launch", `{bad`},
+		{"cache clean malformed", "/api/cache/clean", `{bad`},
+		{"cache clean negative keep", "/api/cache/clean", `{"keepCount":-1}`},
+		{"colab extend malformed", "/api/colab/sessions/gpu/extend", `{bad`},
+		{"colab extend negative hours", "/api/colab/sessions/gpu/extend", `{"addHours":-1}`},
+		{"colab start negative maxHours", "/api/colab/sessions/start", `{"maxHours":-1}`},
+		{"colab tunnel invalid remotePort", "/api/colab/tunnels/start", `{"session":"s1","remotePort":-1}`},
+		{"budget negative amount", "/api/perks/budget-create", `{"billingAccount":"0123","amountUsd":-5}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := authedRequest(http.MethodPost, ts.URL+tc.path, []byte(tc.body), srv.AuthToken())
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("POST %s %s expected 400, got %d", tc.path, tc.body, resp.StatusCode)
+			}
+		})
+	}
+
+	// Path traversal on export must return 400 (not 404/500).
+	expResp, err := authedRequest(http.MethodGet, ts.URL+"/api/conversation/export?cascadeId=../../etc/passwd", nil, srv.AuthToken())
+	if err != nil {
+		t.Fatal(err)
+	}
+	expResp.Body.Close()
+	if expResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("export path traversal expected 400, got %d", expResp.StatusCode)
+	}
+}
+
+func TestStaticAssetCacheHeaders(t *testing.T) {
+	isolateHubTestEnv(t)
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+	fsys := fstest.MapFS{
+		"index.html":       &fstest.MapFile{Data: []byte("<html>AgyMate</html>")},
+		"fonts/test.woff2": &fstest.MapFile{Data: []byte("woff2")},
+		"logo.svg":         &fstest.MapFile{Data: []byte("<svg/>")},
+		"app.js":           &fstest.MapFile{Data: []byte("//js")},
+	}
+	srv := NewServer(cfg, fsys)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	for path, want := range map[string]string{
+		"/":                 "no-store",
+		"/fonts/test.woff2": "public, max-age=86400, immutable",
+		"/logo.svg":         "private, max-age=3600",
+		"/app.js":           "private, max-age=60",
+	} {
+		resp, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Cache-Control"); got != want {
+			t.Fatalf("GET %s Cache-Control = %q, want %q", path, got, want)
+		}
+	}
+}
+
+func TestHandleTelemetrySourceFilter(t *testing.T) {
+	isolateHubTestEnv(t)
+	isoHome := t.TempDir()
+	t.Setenv("HOME", isoHome)
+	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
+	srv := NewServer(cfg, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>ok</html>")}})
+	srv.store.SetGeminiCLITmpDir(t.TempDir())
+	srv.mu.Lock()
+	srv.instList = []instances.Instance{{ID: "iso", Kind: instances.KindProfile, HomeDir: isoHome}}
+	srv.mu.Unlock()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	resp, err := authedRequest(http.MethodGet, ts.URL+"/api/telemetry?source=bogus", nil, srv.AuthToken())
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid source, got %d", resp.StatusCode)
+	}
+
+	resp, err = authedRequest(http.MethodGet, ts.URL+"/api/telemetry?source=gemini-cli", nil, srv.AuthToken())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on valid source=gemini-cli, got %d", resp.StatusCode)
+	}
+	var payload struct {
+		Report struct {
+			Source string `json:"source"`
+		} `json:"report"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Report.Source != "gemini-cli" {
+		t.Fatalf("expected report.source=gemini-cli, got %q", payload.Report.Source)
+	}
+}

@@ -28,14 +28,14 @@ var ModelEnumNames = map[uint64]string{
 	1418: "Gemini 4 Argon (Medium)",
 	1419: "Gemini 4 Argon (Low)",
 	1427: "Gemini 4 Carbon (High)",
-	1428: "Gemini 4 Carbon (Medium)",
+	1428: "Gemini 4 Carbon (Medium)", // alternate/legacy enum ID
 	1437: "Gemini 4 Carbon (Medium)",
 	1438: "Gemini 4 Carbon (Low)",
 	1525: "Gemini 4 Hydrogen (High)",
 	1526: "Gemini 4 Hydrogen (Medium)",
 	1527: "Gemini 4 Hydrogen (Low)",
 	1528: "Gemini 4 Hydrogen (XHigh)",
-	1530: "Gemini 4 Hydrogen (High)",
+	1530: "Gemini 4 Hydrogen (High)", // alternate/legacy enum ID
 	1532: "Gemini 4 Neon (High)",
 	1533: "Gemini 4 Neon (Medium)",
 	1534: "Gemini 4 Neon (Low)",
@@ -153,8 +153,9 @@ func computeCallCostAndSavings(p ModelPricing, inp, cache, out, think, resp int6
 	return cc, saved
 }
 
-// CallRecord represents one parsed LLM call from conversations/*.db.
+// CallRecord represents one parsed LLM call from conversations/*.db or read-only Gemini CLI sessions.
 type CallRecord struct {
+	Source      string `json:"source,omitempty"`
 	GenIndex    int
 	Timestamp   int64
 	InstanceID  string
@@ -178,7 +179,7 @@ func parseProtoDurationMs(data []byte) int64 {
 	d := parseProtoDict(data)
 	sec := int64(d.firstVarint(1))
 	nanos := int64(d.firstVarint(2))
-	if sec < 0 || nanos < 0 || sec > 86400 {
+	if sec < 0 || nanos < 0 || nanos >= 1_000_000_000 || sec > 86400 {
 		return 0
 	}
 	ms := sec*1000 + (nanos+500_000)/1_000_000

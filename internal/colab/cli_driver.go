@@ -27,7 +27,16 @@ const (
 var (
 	sessionNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	authPromptRe  = regexp.MustCompile(`(?i)(to authorize colab-cli|please sign in|visit this url to authorize|colab login)`)
+	proxyRegionRe = regexp.MustCompile(`\b((?:us|europe|asia|northamerica|southamerica|australia|me)-[a-z]+[0-9])\b`)
 )
+
+func hostHomeDir() string {
+	if h := strings.TrimSpace(config.HostHomeDir()); h != "" {
+		return h
+	}
+	h, _ := os.UserHomeDir()
+	return h
+}
 
 // CLIStatus describes local readiness of google-colab-cli (>=0.8.1), ssh, and ed25519/ecdsa key.
 type CLIStatus struct {
@@ -105,7 +114,7 @@ func (d *CLIDriver) FindColabBinary() string {
 	if p, err := exec.LookPath("colab"); err == nil && p != "" {
 		return p
 	}
-	home, _ := os.UserHomeDir()
+	home := hostHomeDir()
 	var cands []string
 	if runtime.GOOS == "windows" {
 		if home != "" {
@@ -191,8 +200,8 @@ func (d *CLIDriver) FindSSHBinary() string {
 
 // FindSupportedSSHKey locates an ed25519 or ecdsa private key (Colab runtime SSH rejects RSA keys).
 func FindSupportedSSHKey() string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := hostHomeDir()
+	if home == "" {
 		return ""
 	}
 	for _, name := range []string{"id_ed25519", "id_ecdsa"} {
@@ -213,8 +222,8 @@ func EnsureSupportedSSHKey(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", errors.New("未找到 ~/.ssh/id_ed25519 且系统缺少 ssh-keygen（Colab SSH 仅支持 ed25519/ecdsa，不接受 RSA）")
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	home := hostHomeDir()
+	if home == "" {
 		return "", errors.New("无法解析用户主目录以创建 SSH 密钥")
 	}
 	sshDir := filepath.Join(home, ".ssh")
@@ -352,11 +361,11 @@ func (d *CLIDriver) RunColabWithStdin(ctx context.Context, stateFile string, tim
 	err := cmd.Run()
 	outStr := stdout.String()
 	errStr := stderr.String()
-	combined := outStr + "\n" + errStr
-	if authPromptRe.MatchString(combined) {
-		return outStr, errStr, errors.New("google-colab-cli 尚未登录或凭证已过期，请在终端执行 `colab login` 完成授权")
-	}
 	if err != nil {
+		combined := outStr + "\n" + errStr
+		if authPromptRe.MatchString(combined) {
+			return outStr, errStr, errors.New("google-colab-cli 尚未登录或凭证已过期，请在终端执行 `colab login` 完成授权")
+		}
 		msg := strings.TrimSpace(errStr)
 		if msg == "" {
 			msg = strings.TrimSpace(outStr)
@@ -463,8 +472,7 @@ func extractRegionFromProxyURL(raw string) string {
 		return ""
 	}
 	// Colab proxy URLs often embed zone/region fragments like us-central1, asia-east1, europe-west4.
-	re := regexp.MustCompile(`\b((?:us|europe|asia|northamerica|southamerica|australia|me)-[a-z]+[0-9])\b`)
-	if m := re.FindStringSubmatch(s); len(m) >= 2 {
+	if m := proxyRegionRe.FindStringSubmatch(s); len(m) >= 2 {
 		return m[1]
 	}
 	return ""
