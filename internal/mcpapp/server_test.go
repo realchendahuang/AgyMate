@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,13 +16,24 @@ import (
 func isolateMCPEnv(t *testing.T) config.Config {
 	t.Helper()
 	dir := t.TempDir()
+	t.Setenv("HOME", dir)
 	t.Setenv("AGYMATE_STATE", filepath.Join(dir, "state.json"))
 	t.Setenv("AGYMATE_CONFIG", filepath.Join(dir, "config.json"))
 	t.Setenv("AGYMATE_HUB_TOKEN", filepath.Join(dir, "hub.token"))
 	t.Setenv("AGYMATE_COLAB_ACCOUNTS", filepath.Join(dir, "colab.json"))
 
+	mockHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/overview" {
+			_, _ = w.Write([]byte(`{"version":"0.7.2","accounts":[],"instances":[],"todaySummary":{},"burnRate15m":{},"monthRoi":{}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(mockHub.Close)
+
 	cfg := config.DefaultConfig()
-	cfg.ListenAddr = "127.0.0.1:0"
+	cfg.ListenAddr = strings.TrimPrefix(mockHub.URL, "http://")
 	cfg.Paths.ProfilesDir = filepath.Join(dir, "profiles")
 	cfg.Colab.Enabled = false
 	return cfg

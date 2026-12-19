@@ -1016,10 +1016,14 @@ func TestBuildHUDDataChineseLocalizationAndModelSelection(t *testing.T) {
 
 func TestConversationHeatmapAndQuotaHistoryRoutes(t *testing.T) {
 	isolateHubTestEnv(t)
+	t.Setenv("HOME", t.TempDir())
 	cfg := config.DefaultConfig()
+	cfg.Paths.ProfilesDir = t.TempDir()
 	cfg.CDP.Enabled = false
 	cfg.Colab.Enabled = false
 	srv := NewServer(cfg, fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<html>AgyMate</html>")}})
+	srv.instList = []instances.Instance{{ID: "test-empty", Kind: instances.KindProfile, GeminiDirs: []string{t.TempDir()}}}
+	srv.lastPollAt = time.Now().Unix()
 
 	now := time.Now()
 	srv.state.RecordQuota("main:gemini-5h", 0.90, now.Add(3*time.Hour).Unix(), now.Add(-10*time.Minute))
@@ -1147,14 +1151,18 @@ func TestHubConfigSaveImmediateSyncAndCDPSyncRoute(t *testing.T) {
 
 func TestHubCSRFAndAuthTokenProtection(t *testing.T) {
 	isolateHubTestEnv(t)
+	t.Setenv("HOME", t.TempDir())
 	cfg := config.DefaultConfig()
 	cfg.Paths.ProfilesDir = t.TempDir()
+	cfg.CDP.Enabled = false
 	cfg.Colab.Enabled = false
 	cfg.Telegram.BotToken = "123456:SECRET_BOT_TOKEN_XYZ"
 	fsys := fstest.MapFS{
 		"index.html": &fstest.MapFile{Data: []byte("<!DOCTYPE html><html><head><title>AgyMate</title></head><body>ok</body></html>")},
 	}
 	srv := NewServer(cfg, fsys)
+	srv.instList = []instances.Instance{{ID: "test-empty", Kind: instances.KindProfile, GeminiDirs: []string{t.TempDir()}}}
+	srv.lastPollAt = time.Now().Unix()
 	if srv.AuthToken() == "" {
 		t.Fatal("expected non-empty AuthToken")
 	}

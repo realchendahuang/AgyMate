@@ -1,7 +1,5 @@
-@import "./tone.css";
-
 /* AgyMate MCP App — Tone UI v12.0 (TN-BRAND-111 Radix Sand × Pure Ink)
- * Built on official tone.css (@layer tone.tokens, tone.base, tone.components, tone.utilities).
+ * Built directly from ../frontend/tokens.css (single source of truth; tree-shaken in build.mjs).
  * Zero hardcoded color literals; offline system CJK/Latin font stack via data-tone-font="system".
  */
 

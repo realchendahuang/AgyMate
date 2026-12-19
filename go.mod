@@ -5,7 +5,7 @@ go 1.26.0
 require (
 	github.com/coder/websocket v1.8.14
 	github.com/spf13/cobra v1.10.2
-	github.com/wailsapp/wails/v3 v3.2.0-nightly.20261123
+	github.com/wailsapp/wails/v3 v3.1.0
 	modernc.org/sqlite v1.61.1
 )
 

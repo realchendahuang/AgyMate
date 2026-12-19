@@ -1,5 +1,5 @@
 BINARY     := agymate
-VERSION    ?= 0.7.1
+VERSION    ?= 0.7.2
 GIT_COMMIT := $(shell git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo dev)
 BUILD_TIME := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS    := -s -w -X github.com/realchendahuang/AgyMate/internal/version.Version=$(VERSION) -X github.com/realchendahuang/AgyMate/internal/version.Commit=$(GIT_COMMIT) -X github.com/realchendahuang/AgyMate/internal/version.BuildTime=$(BUILD_TIME)
@@ -117,10 +117,16 @@ serve: build
 	./bin/$(BINARY) serve
 
 test:
-	@if [ "$$(uname -s)" = "Darwin" ]; then MACOSX_DEPLOYMENT_TARGET=13.0 go test ./...; else go test ./...; fi
+	@if [ "$$(uname -s)" = "Darwin" ]; then \
+		SDK_VER="$$(xcrun --show-sdk-version 2>/dev/null || echo 13.0)"; \
+		CGO_LDFLAGS="-O2 -g -mmacosx-version-min=$$SDK_VER" go test ./...; \
+	else go test ./...; fi
 
 test-race:
-	@if [ "$$(uname -s)" = "Darwin" ]; then MACOSX_DEPLOYMENT_TARGET=13.0 go test -race ./...; else go test -race ./...; fi
+	@if [ "$$(uname -s)" = "Darwin" ]; then \
+		SDK_VER="$$(xcrun --show-sdk-version 2>/dev/null || echo 13.0)"; \
+		CGO_LDFLAGS="-O2 -g -mmacosx-version-min=$$SDK_VER" go test -race ./...; \
+	else go test -race ./...; fi
 
 vet:
 	go vet ./...

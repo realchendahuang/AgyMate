@@ -30,7 +30,7 @@ const state = {
 };
 
 let hostThemeLocked = false;
-const app = new App({ name: "AgyMate", version: "0.7.0" }, {});
+const app = new App({ name: "AgyMate", version: "0.7.2" }, {});
 
 const SVG_ICONS = {
   check:

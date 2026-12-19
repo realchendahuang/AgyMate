@@ -2,6 +2,14 @@
 
 All notable changes to AgyMate are documented in this file.
 
+## [0.7.2] - 2026-12-19
+
+### Changed
+- **Single-Source Tone CSS & MCP App Slimming**: Removed duplicate `mcpapp-ui/src/tone.css` (238 KB); `mcpapp-ui/build.mjs` now reads `frontend/tokens.css` directly with brace-aware tree-shaking and minification (CSS **226 KB → 67 KB**, `internal/mcpapp/dist/app.html` **560 KB → 404 KB**, −27.8%).
+- **Colab OAuth Callback Brand Refresh**: Replaced the legacy ray SVG and warm-parchment/Newsreader styles in `writeOAuthResultHTML` with the A-wing brand mark and Tone UI Radix Sand light/dark palette.
+- **Stable Wails v3 Dependency**: Pinned `github.com/wailsapp/wails/v3` from `v3.2.0-nightly.20261123` to the stable `v3.1.0` release.
+- **Much Faster Isolated Tests & Cleaner Darwin Test Output**: Prevented `internal/hub` and `internal/mcpapp` tests from probing host Antigravity processes/SQLite DBs (with `-race`: `internal/hub` **96.4s → 4.0s**, `internal/mcpapp` **49.5s → 1.2s**), and passed `-mmacosx-version-min=<sdk>` via `CGO_LDFLAGS` in Darwin `make test`/`test-race` to eliminate `ld: warning` noise without altering the `13.0` app build target.
+
 ## [0.7.1] - 2026-12-19
 
 ### Fixed

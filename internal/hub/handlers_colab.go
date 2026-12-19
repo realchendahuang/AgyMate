@@ -356,20 +356,23 @@ func writeOAuthResultHTML(w http.ResponseWriter, status int, ok bool, title, det
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	accentLight := "#3c6e5d"
-	accentDark := "#84bfa9"
+	// Tone UI (Radix Sand × Pure Ink) success/danger semantic accents.
+	accentLight := "#1a7e64"
+	accentDark := "#56c2a0"
 	if !ok {
-		accentLight = "#bf4d43"
-		accentDark = "#e37368"
+		accentLight = "#ce2d32"
+		accentDark = "#f06a6e"
 	}
 	autoClose := ""
 	if ok {
 		autoClose = `<script>setTimeout(function(){try{window.close();}catch(e){}}, 1200);</script>`
 	}
-	_, _ = fmt.Fprintf(w, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s · AgyMate</title><style>:root{color-scheme:light dark;--bg:#faf9f5;--card:#ffffff;--border:#e8e6dc;--ink:#141413;--muted:#5e5d59;--accent:%s}@media(prefers-color-scheme:dark){:root{--bg:#262624;--card:#30302e;--border:#3d3d3a;--ink:#faf9f5;--muted:#9c9a92;--accent:%s}}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg);color:var(--ink);font-family:"Inter",system-ui,-apple-system,"PingFang SC","Noto Sans SC",sans-serif;-webkit-font-smoothing:antialiased}.card{max-width:420px;width:100%%;padding:24px 26px;border:1px solid var(--border);border-radius:16px;background:var(--card)}.head{display:flex;align-items:center;gap:10px;margin-bottom:10px}.ray{width:17px;height:17px;color:#d97757;flex:none}h2{margin:0;font-family:"Newsreader",Georgia,"PingFang SC","Noto Sans SC",serif;font-size:19px;font-weight:500;color:var(--accent)}p{margin:0;font-size:13.5px;line-height:1.65;color:var(--muted)}</style></head><body><div class="card"><div class="head"><svg class="ray" viewBox="0 0 24 24" fill="none" aria-hidden="true"><g stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="12" y1="2.5" x2="12" y2="7.5"/><line x1="12" y1="16.5" x2="12" y2="21.5"/><line x1="3.8" y1="7.2" x2="8.1" y2="9.7"/><line x1="15.9" y1="14.3" x2="20.2" y2="16.8"/><line x1="20.2" y1="7.2" x2="15.9" y2="9.7"/><line x1="8.1" y1="14.3" x2="3.8" y2="16.8"/></g></svg><h2>%s</h2></div><p>%s</p></div>%s</body></html>`,
+	const aWingLogoSVG = `<svg class="brand" viewBox="0 0 64 64" fill="none" aria-hidden="true"><defs><linearGradient id="am-rim" x1="10" y1="4" x2="54" y2="60" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#fafaf9" stop-opacity="0.22"/><stop offset="45%" stop-color="#fafaf9" stop-opacity="0.05"/><stop offset="100%" stop-color="#fafaf9" stop-opacity="0.12"/></linearGradient><linearGradient id="am-core" x1="12" y1="15.5" x2="12" y2="19.5" gradientUnits="userSpaceOnUse"><stop offset="0%" stop-color="#f05a3b"/><stop offset="100%" stop-color="#cc3a1d"/></linearGradient></defs><rect x="4" y="4" width="56" height="56" rx="14" fill="#171715"/><rect x="4.5" y="4.5" width="55" height="55" rx="13.5" stroke="url(#am-rim)" stroke-width="1"/><g transform="translate(8,8.5) scale(2)"><path d="M12 3.45C12.66 3.45 13.18 3.82 13.48 4.46L19.92 18.22C20.26 18.95 19.82 19.75 19.02 19.75H16.82C16.25 19.75 15.80 19.41 15.55 18.88L12.50 11.96C12.30 11.50 11.70 11.50 11.50 11.96L8.45 18.88C8.20 19.41 7.75 19.75 7.18 19.75H4.98C4.18 19.75 3.74 18.95 4.08 18.22L10.52 4.46C10.82 3.82 11.34 3.45 12 3.45Z" fill="#f4f4f0"/><circle cx="12" cy="17.45" r="1.95" fill="url(#am-core)"/></g></svg>`
+	_, _ = fmt.Fprintf(w, `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>%s · AgyMate</title><style>:root{color-scheme:light dark;--bg:#f7f7f5;--card:#ffffff;--border:#e6e6e1;--ink:#1a1a17;--muted:#504f4a;--accent:%s}@media(prefers-color-scheme:dark){:root{--bg:#111110;--card:#191918;--border:#252522;--ink:#f0f0ec;--muted:#b3b1a9;--accent:%s}}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--bg);color:var(--ink);font-family:"Inter",system-ui,-apple-system,"PingFang SC","Noto Sans SC",sans-serif;-webkit-font-smoothing:antialiased}.card{max-width:420px;width:100%%;padding:24px 26px;border:1px solid var(--border);border-radius:16px;background:var(--card)}.head{display:flex;align-items:center;gap:12px;margin-bottom:10px}.brand{width:28px;height:28px;flex:none;border-radius:7px}h2{margin:0;font-size:16px;font-weight:600;letter-spacing:-0.015em;line-height:1.3;color:var(--accent)}p{margin:0;font-size:13.5px;line-height:1.6;color:var(--muted)}</style></head><body><div class="card"><div class="head">%s<h2>%s</h2></div><p>%s</p></div>%s</body></html>`,
 		html.EscapeString(title),
 		accentLight,
 		accentDark,
+		aWingLogoSVG,
 		html.EscapeString(title),
 		html.EscapeString(detail),
 		autoClose,
