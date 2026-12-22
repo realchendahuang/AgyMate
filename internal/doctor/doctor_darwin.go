@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/realchendahuang/AgyMate/internal/cdp"
@@ -294,6 +295,46 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		}
 	}
 
+	// Execute independent slow probes (LaunchServices, Keychain metadata, Dock platform,
+	// CLI codesign, Agent config scan) concurrently to reduce total doctor latency.
+	hostHome := config.HostHomeDir()
+	var (
+		agyScheme     string
+		keychainOut   []byte
+		keychainErr   error
+		dockPlat      dock.PlatformInfo
+		cliCodeCheck  CheckResult
+		cliCodeOK     bool
+		agentCfgCheck CheckResult
+		wg            sync.WaitGroup
+	)
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		agyScheme = getURLHandler("antigravity")
+	}()
+	go func() {
+		defer wg.Done()
+		keychainOut, keychainErr = mainKeychainQuery(hostHome)
+	}()
+	go func() {
+		defer wg.Done()
+		dockPlat = dock.ProbePlatform("")
+	}()
+	go func() {
+		defer wg.Done()
+		agentCfgCheck = buildAgentConfigCheck(cfg, instList)
+	}()
+	if hostHome != "" {
+		cliPath := config.ResolveCLIBinary(hostHome, "")
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cliCodeCheck, cliCodeOK = buildCLICodesignCheck(cliPath)
+		}()
+	}
+	wg.Wait()
+
 	// 1. Official Antigravity app detection
 	c1 := CheckResult{
 		ID:      "app_version",
@@ -321,7 +362,6 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	checks = append(checks, c1)
 
 	// 2. macOS URL Scheme routing (official antigravity:// only)
-	agyScheme := getURLHandler("antigravity")
 	c2 := CheckResult{
 		ID:        "url_scheme",
 		Title:     "URL Scheme OAuth 回调路由",
@@ -351,9 +391,8 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		Title:   "默认客户端 Keychain 凭证（只读元数据）",
 		Fixable: false,
 	}
-	out, kerr := mainKeychainQuery(config.HostHomeDir())
-	if kerr == nil {
-		mdat := parseKeychainMdat(string(out))
+	if keychainErr == nil {
+		mdat := parseKeychainMdat(string(keychainOut))
 		c3.Status = "ok"
 		if mdat != "" {
 			c3.Summary = "Keychain 凭证完好（最近更新: " + mdat + "）"
@@ -364,7 +403,7 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	} else {
 		c3.Status = "warn"
 		c3.Summary = "未在 Keychain 找到 gemini / antigravity 元数据条目"
-		c3.Detail = strings.TrimSpace(string(out))
+		c3.Detail = strings.TrimSpace(string(keychainOut))
 	}
 	checks = append(checks, c3)
 
@@ -377,7 +416,11 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	var accountMismatches []string
 	for _, inst := range profiles {
 		if inst.BrokenSymlinks > 0 {
-			brokenProfiles = append(brokenProfiles, fmt.Sprintf("%s(%d)", inst.ID, inst.BrokenSymlinks))
+			if len(inst.BrokenSymlinkNames) > 0 {
+				brokenProfiles = append(brokenProfiles, fmt.Sprintf("%s(%d:%s)", inst.ID, inst.BrokenSymlinks, formatBriefList(inst.BrokenSymlinkNames, 5)))
+			} else {
+				brokenProfiles = append(brokenProfiles, fmt.Sprintf("%s(%d)", inst.ID, inst.BrokenSymlinks))
+			}
 		}
 		if inst.HostKeychainLinked {
 			leakedKeychains = append(leakedKeychains, inst.ID)
@@ -510,15 +553,18 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		}
 	} else {
 		c6.Status = "warn"
-		// FixSafe repairs Hooks & Sidecar only; plugin / zh script require `agymate setup` or `agymate zh on`.
-		c6.Fixable = installedHooks != totalHooks || !sidecarOK
+		c6.Fixable = installedHooks != totalHooks || !sidecarOK || (!pluginOK && hasEmbeddedPluginFS())
 		scStatus := "未注册"
 		if sidecarOK {
 			scStatus = "已注册"
 		}
 		var hintParts []string
 		if !pluginOK {
-			hintParts = append(hintParts, "插件请运行 `agymate setup` 安装")
+			if hasEmbeddedPluginFS() {
+				hintParts = append(hintParts, "插件可通过安全修复自动安装")
+			} else {
+				hintParts = append(hintParts, "插件请运行 `agymate setup` 安装")
+			}
 		}
 		if zhNeeded && !zhOK {
 			hintParts = append(hintParts, "汉化引擎请运行 `agymate zh on --builtin` 恢复")
@@ -544,7 +590,6 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	checks = append(checks, c6)
 
 	// 7. Optional native GeminiDock background subagent engine check (when Gemini.app installed or enabled)
-	dockPlat := dock.ProbePlatform("")
 	if dockPlat.AppInstalled || cfg.Dock.Enabled {
 		eng := dock.NewEngine(dock.EngineConfig{StateDir: cfg.Dock.StateDir})
 		poolSum := eng.BuildPoolSummary(time.Now())
@@ -597,15 +642,12 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	}
 
 	// 8. Lightweight read-only CLI codesign stability check
-	if hostHome := config.HostHomeDir(); hostHome != "" {
-		cliPath := config.ResolveCLIBinary(hostHome, "")
-		if c8, ok := buildCLICodesignCheck(cliPath); ok {
-			checks = append(checks, c8)
-		}
+	if cliCodeOK {
+		checks = append(checks, cliCodeCheck)
 	}
 
 	// 9. Read-only Agent config integrity check (MCP / Hooks / Skills / Rules)
-	checks = append(checks, buildAgentConfigCheck(cfg, instList))
+	checks = append(checks, agentCfgCheck)
 
 	for _, c := range checks {
 		switch c.Status {
@@ -626,21 +668,23 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 func FixSafe(cfg config.Config, cliBin string) FixReport {
 	var rep FixReport
 
-	// 1. Repair LaunchServices & official antigravity:// URL Scheme handler
-	if _, err := os.Stat(lsregister); err == nil {
-		mainPath := config.ExpandPath(cfg.Paths.MainAppPath)
-		if mainPath != "" {
-			if _, err := os.Stat(mainPath); err == nil {
-				lctx, lcancel := context.WithTimeout(context.Background(), lsregisterTimeout)
-				_ = exec.CommandContext(lctx, lsregister, "-f", mainPath).Run()
-				lcancel()
+	// 1. Repair LaunchServices & official antigravity:// URL Scheme handler only when drifted
+	if !strings.EqualFold(getURLHandler("antigravity"), mainBundleID) {
+		if _, err := os.Stat(lsregister); err == nil {
+			mainPath := config.ExpandPath(cfg.Paths.MainAppPath)
+			if mainPath != "" {
+				if _, err := os.Stat(mainPath); err == nil {
+					lctx, lcancel := context.WithTimeout(context.Background(), lsregisterTimeout)
+					_ = exec.CommandContext(lctx, lsregister, "-f", mainPath).Run()
+					lcancel()
+				}
 			}
 		}
-	}
-	if err := setURLHandler("antigravity", mainBundleID); err != nil {
-		rep.Errors = append(rep.Errors, err.Error())
-	} else {
-		rep.Fixed = append(rep.Fixed, "URL Scheme antigravity:// -> "+mainBundleID)
+		if err := setURLHandler("antigravity", mainBundleID); err != nil {
+			rep.Errors = append(rep.Errors, err.Error())
+		} else {
+			rep.Fixed = append(rep.Fixed, "URL Scheme antigravity:// -> "+mainBundleID)
+		}
 	}
 
 	// 2. Heal isolated profiles safely (never main or ide)
@@ -662,11 +706,18 @@ func FixSafe(cfg config.Config, cliBin string) FixReport {
 		}
 	}
 
-	// 3. Install non-destructive hooks & Sidecar registration
+	// 3. Install non-destructive hooks, embedded plugin (when registered), & Sidecar registration
 	if updated, err := hooks.InstallHooks(cfg, cliBin); err != nil {
 		rep.Errors = append(rep.Errors, "安装 Hooks 失败: "+err.Error())
 	} else {
 		rep.Fixed = append(rep.Fixed, fmt.Sprintf("无损更新 Hooks（%d 个目标）", len(updated)))
+	}
+	if hasEmbeddedPluginFS() {
+		if pPaths, err := EnsurePluginForProfiles(cfg, cliBin); err != nil {
+			rep.Errors = append(rep.Errors, "同步原生插件 MCP App 失败: "+err.Error())
+		} else if len(pPaths) > 0 {
+			rep.Fixed = append(rep.Fixed, fmt.Sprintf("已同步原生插件 MCP App（%d 个目标）: %s", len(pPaths), pPaths[0]))
+		}
 	}
 	if scPaths, err := EnsureSidecarForProfiles(cfg, cliBin); err != nil {
 		rep.Errors = append(rep.Errors, "注册 Sidecar 失败: "+err.Error())

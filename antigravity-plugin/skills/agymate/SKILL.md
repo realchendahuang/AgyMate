@@ -10,7 +10,7 @@ description: >-
 # AgyMate 本地遥测与多开管理技能
 
 本机已部署 **AgyMate** 插件与统一守护服务：
-- **原生 MCP App（`agymate_hub`）**：可在 Antigravity 2.34+ 中调用 `get_status`（内联卡片）、`open_dashboard`（右侧面板 / 全页看板）、`get_tokens`、`search_sessions`、`run_doctor`；用户也可从左侧边栏 **Plugins > AgyMate** 或右侧辅助面板 **`+` > AgyMate** 直接打开。
+- **原生 MCP App（`agymate_hub`）**：可在 Antigravity 2.34+ 中调用 `get_status`（内联卡片）、`open_dashboard`（右侧面板 / 全页看板）、`get_tokens`（支持 `source` / `workspace`）、`search_sessions`（支持 `workspace`）、`recommend_quota`（最佳实例与待命满血候选）、`export_session`（默认脱敏导出 / Handoff 交接）、`run_doctor`；用户也可从左侧边栏 **Plugins > AgyMate** 或右侧辅助面板 **`+` > AgyMate** 直接打开。
 - **可执行文件**：`~/.local/bin/agymate`（若 `PATH` 未包含 `~/.local/bin`，请直接调用 `~/.local/bin/agymate`）
 - **本地控制台与 API**：`http://127.0.0.1:3778`（后台守护服务 macOS `io.agymate.hub` / Linux `agymate.service`）
 - **配置文件**：`~/.config/agymate/config.json`
@@ -27,13 +27,21 @@ description: >-
 # 查看按 Google 账号聚合的在线实例、套餐、配额百分比、上下文水位、今日账单及 Colab 概览
 ~/.local/bin/agymate status
 ~/.local/bin/agymate status --json
+~/.local/bin/agymate status --watch                 # 终端实时刷新驾驶舱（支持 --interval 5s）
 
-# 查看各在线实例的分桶配额明细、重置倒计时与燃烧耗尽预警（Runway）
+# 在桌面伴侣（AgyMate.app）或默认浏览器中快速打开指定视图
+~/.local/bin/agymate open [overview|telemetry|sessions|dock|colab|perks|doctor|storage|settings]
+
+# 查看各在线实例的分桶配额明细、重置倒计时与速率耗尽预警（Runway / 安全速率）
 ~/.local/bin/agymate quota
 ~/.local/bin/agymate quota --json
 
 # 合规只读推荐当前余量最高且健康未串号的实例（支持 auto | gemini | claude）
 ~/.local/bin/agymate quota --best --pool auto --json
+
+# 一键生成最新会话脱敏交接简报（Handoff）并复制到剪贴板，可选置前/拉起推荐实例
+~/.local/bin/agymate handoff --pool auto --copy
+~/.local/bin/agymate handoff --pool gemini --copy --focus
 ```
 
 ### 2. SQLite Token 消耗与等效 API 账单统计
@@ -47,7 +55,9 @@ description: >-
 ~/.local/bin/agymate tokens --preset last_7d
 ~/.local/bin/agymate tokens --preset this_month --json
 
-# 按指定实例过滤（all | main | ide | <profile>）或导出 CSV
+# 按指定实例 / 项目工作区（或当前目录 --cwd）过滤，或展示分项目效率排行
+~/.local/bin/agymate tokens --preset last_7d --cwd
+~/.local/bin/agymate tokens --preset last_7d --by-workspace
 ~/.local/bin/agymate tokens --preset last_30d --instance main --csv
 
 # 按数据源过滤（all | antigravity | gemini-cli，默认聚合全部只读本地源）
@@ -57,8 +67,9 @@ description: >-
 ### 3. 跨实例历史会话全文检索（FTS5）
 
 ```bash
-# 查询或导出单条会话（Markdown / 脱敏交接简报）
-~/.local/bin/agymate export <cascade-id> --mode digest
+# 查询或导出单条会话（Markdown / 脱敏交接简报，支持 --copy 直写剪贴板）
+~/.local/bin/agymate export latest --mode digest
+~/.local/bin/agymate export latest --mode handoff --redact --copy
 ~/.local/bin/agymate export <cascade-id> --mode full --redact
 
 # 权益与 GCP 预算护栏（Ultra / Pro）
@@ -69,13 +80,14 @@ description: >-
 
 # 子代理中枢（Gemini.app 后台任务调度）
 ~/.local/bin/agymate dock status
-~/.local/bin/agymate dock dispatch --dir /path/to/repo --brief brief.md
-~/.local/bin/agymate dock steer <task-id> --msg "修正方向"
-~/.local/bin/agymate dock conv-health
-~/.local/bin/agymate dock rename-conv <conv-id> --title "新标题"
+~/.local/bin/agymate dock run --dir /path/to/repo --brief brief.md
+~/.local/bin/agymate dock steer --conv-id <conv-id> --dir /path/to/repo --text "修正方向"
+~/.local/bin/agymate dock conv-health --conv-id <conv-id>
+~/.local/bin/agymate dock rename-conv --conv-id <conv-id> --title "新标题"
 
-# 跨全部发现的实例检索历史对话标题、工作区与摘要片段
+# 跨全部发现的实例检索历史对话标题、工作区与摘要片段（支持 --cwd 按当前目录过滤）
 ~/.local/bin/agymate search "<关键词>" --limit 20
+~/.local/bin/agymate search "<关键词>" --cwd --limit 20
 ~/.local/bin/agymate search "<关键词>" --instance main --json
 ```
 

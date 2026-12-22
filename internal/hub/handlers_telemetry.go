@@ -36,6 +36,20 @@ func parseTelemetrySourceParam(raw string) (string, error) {
 	return norm, nil
 }
 
+func attachWorkspaceBindings(rep *telemetry.TelemetryReport, cfg config.Config) {
+	if rep == nil || len(rep.ByWorkspace) == 0 || len(cfg.WorkspaceBindings) == 0 {
+		return
+	}
+	for i := range rep.ByWorkspace {
+		if rep.ByWorkspace[i].Workspace == "" {
+			continue
+		}
+		if instID, _, ok := cfg.ResolveWorkspaceBinding(rep.ByWorkspace[i].Workspace); ok && instID != "" {
+			rep.ByWorkspace[i].BoundInstance = instID
+		}
+	}
+}
+
 func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 	cfg := s.Config()
 	preset, mode, instFilter, wsFilter := parseTelemetryFilterParams(r, "today", cfg.Pricing.Mode)
@@ -47,6 +61,7 @@ func (s *Server) handleTelemetry(w http.ResponseWriter, r *http.Request) {
 
 	instList := s.cachedInstancesOrDiscover(cfg)
 	rep := s.store.QueryTelemetryBySource(instList, preset, mode, instFilter, wsFilter, sourceFilter, s.effectiveMonthlySubUSD(cfg))
+	attachWorkspaceBindings(&rep, cfg)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"report":  rep,
 		"pricing": cfg.Pricing,
@@ -64,6 +79,7 @@ func (s *Server) handleTelemetryCSV(w http.ResponseWriter, r *http.Request) {
 
 	instList := s.cachedInstancesOrDiscover(cfg)
 	rep := s.store.QueryTelemetryBySource(instList, preset, mode, instFilter, wsFilter, sourceFilter, s.effectiveMonthlySubUSD(cfg))
+	attachWorkspaceBindings(&rep, cfg)
 	csvBytes := s.store.ExportCSV(rep)
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="agymate-telemetry-%s.csv"`, sanitizeFilenameToken(preset)))
@@ -99,6 +115,7 @@ func (s *Server) handleTelemetrySaveCSV(w http.ResponseWriter, r *http.Request) 
 
 	instList := s.cachedInstancesOrDiscover(cfg)
 	rep := s.store.QueryTelemetryBySource(instList, preset, mode, instFilter, wsFilter, sourceFilter, s.effectiveMonthlySubUSD(cfg))
+	attachWorkspaceBindings(&rep, cfg)
 	csvBytes := s.store.ExportCSV(rep)
 
 	outDir := os.TempDir()

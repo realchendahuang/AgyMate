@@ -88,3 +88,42 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+
+  release-macos-app:
+    needs: [verify, release]
+    runs-on: macos-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify embedded MCP App asset exists
+        run: test -s internal/mcpapp/dist/app.html
+
+      - name: Build and package AgyMate.app (macOS)
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VER="${TAG#v}"
+          ARCH="$(uname -m)"
+          case "$ARCH" in
+            arm64|aarch64) ARCH="arm64" ;;
+            x86_64|amd64)  ARCH="amd64" ;;
+          esac
+          make build-app VERSION="$VER"
+          mkdir -p dist
+          ZIP_NAME="AgyMate_${VER}_darwin_${ARCH}.zip"
+          ditto -c -k --sequesterRsrc --keepParent bin/AgyMate.app "dist/${ZIP_NAME}"
+          (cd dist && shasum -a 256 "${ZIP_NAME}" > "${ZIP_NAME}.sha256")
+          echo "ZIP_PATH=dist/${ZIP_NAME}" >> "$GITHUB_ENV"
+          echo "SHA_PATH=dist/${ZIP_NAME}.sha256" >> "$GITHUB_ENV"
+
+      - name: Attach AgyMate.app archive to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release upload "${GITHUB_REF_NAME}" "${ZIP_PATH}" "${SHA_PATH}" --clobber

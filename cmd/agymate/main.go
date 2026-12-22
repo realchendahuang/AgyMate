@@ -21,6 +21,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	agymate "github.com/realchendahuang/AgyMate"
 	"github.com/realchendahuang/AgyMate/frontend"
 	"github.com/realchendahuang/AgyMate/internal/cdp"
 	"github.com/realchendahuang/AgyMate/internal/config"
@@ -36,7 +37,7 @@ import (
 	"github.com/realchendahuang/AgyMate/internal/version"
 )
 
-func main() {
+func buildRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:           "agymate",
 		Short:         "AgyMate — Antigravity 实例配额、Token 账单、上下文水位与多开管理",
@@ -51,9 +52,11 @@ func main() {
 		cmdConfig(),
 		cmdServe(),
 		cmdService(),
+		cmdOpen(),
 		cmdLaunch(),
 		cmdStatus(),
 		cmdQuota(),
+		cmdHandoff(),
 		cmdColab(),
 		cmdPerks(),
 		cmdDock(),
@@ -70,6 +73,12 @@ func main() {
 		cmdMCP(),
 		cmdVersion(),
 	)
+	return root
+}
+
+func main() {
+	doctor.SetEmbeddedPluginFS(agymate.AntigravityPluginFS())
+	root := buildRootCmd()
 
 	if err := root.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -230,11 +239,16 @@ func cmdServe() *cobra.Command {
 
 func cmdStatus() *cobra.Command {
 	var asJSON bool
+	var watch bool
+	var interval time.Duration
 	cmd := &cobra.Command{
 		Use:   "status",
-		Short: "显示所有账号与客户端状态、配额、上下文与今日账单",
-		Run: func(_ *cobra.Command, _ []string) {
+		Short: "显示所有账号与客户端状态、配额、上下文与今日账单（支持 --watch 实时刷新）",
+		RunE: func(_ *cobra.Command, _ []string) error {
 			cfg := loadCfg()
+			if watch {
+				return runStatusWatch(cfg, interval)
+			}
 			ov, ok := fetchOverviewViaHub(cfg)
 			if !ok {
 				srv := hub.NewServer(cfg, nil)
@@ -245,138 +259,145 @@ func cmdStatus() *cobra.Command {
 			}
 			if asJSON {
 				printJSON(ov)
-				return
+				return nil
 			}
-			tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "账号\t实例槽位\t状态\t套餐\t配额\t上下文\t今日账单")
-			for _, acct := range ov.Accounts {
-				slotNames := make([]string, 0, len(acct.Instances))
-				for _, iv := range acct.Instances {
-					slotNames = append(slotNames, iv.ID)
-				}
-				slotsStr := strings.Join(slotNames, "+")
-				if slotsStr == "" {
-					slotsStr = "-"
-				}
-				stateStr := cliLiveState(acct.LiveState)
-				if acct.CachedQuota {
-					stateStr += " (缓存)"
-				}
-				plan := acct.PlanName
-				if plan == "" {
-					plan = "-"
-				}
-				quotaStr := "-"
-				if len(acct.Buckets) > 0 {
-					picked := acct.Buckets[0]
-					for _, b := range acct.Buckets {
-						if !b.Disabled {
-							picked = b
-							break
-						}
-					}
-					if picked.Disabled {
-						quotaStr = "不适用"
-					} else {
-						q := fmt.Sprintf("%.0f%%", picked.RemainingPct)
-						if acct.CachedQuota {
-							q += "*"
-						}
-						quotaStr = q
-					}
-				}
-				ctxPct := "-"
-				if acct.Context != nil {
-					ctxPct = fmt.Sprintf("%.0f%%", acct.Context.UsagePct)
-				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-					acct.DisplayName, slotsStr, stateStr, plan, quotaStr, ctxPct, cliMoney(acct.TodayUSD, ov.Pricing))
-			}
-			_ = tw.Flush()
-			var leakWarns []string
-			var driftProfiles []string
-			var versionStaleProfiles []string
-			var versionRestartProfiles []string
-			for _, iv := range ov.Instances {
-				if iv.AccountMismatch != "" {
-					expected := iv.SandboxAccount
-					if expected == "" {
-						expected = iv.Account
-					}
-					leakWarns = append(leakWarns, fmt.Sprintf("  - %s: 实时读到 %s（期望沙盒账号 %s），请勿在该窗口内退出登录！", iv.ID, iv.AccountMismatch, expected))
-				} else if iv.HostKeychainLinked {
-					leakWarns = append(leakWarns, fmt.Sprintf("  - %s: 仍软链宿主机 Library/Keychains（Antigravity >= 2.36 启动后会串号）", iv.ID))
-				}
-				if iv.Kind == instances.KindProfile && iv.SymlinkPolicy != instances.SymlinkPolicyNone &&
-					(iv.SymlinkPolicy == instances.SymlinkPolicyMinimal || iv.EnvDriftCount > 0 || iv.ShellBridgeMissing) {
-					driftProfiles = append(driftProfiles, iv.ID)
-				}
-				if iv.Kind == instances.KindProfile && iv.VersionStale {
-					versionStaleProfiles = append(versionStaleProfiles, iv.ID)
-				}
-				if iv.Kind == instances.KindProfile && iv.RuntimeStale {
-					versionRestartProfiles = append(versionRestartProfiles, iv.ID)
-				}
-			}
-			if len(leakWarns) > 0 {
-				fmt.Println()
-				fmt.Println("警告: 检测到隔离实例账号隔离异常:")
-				for _, line := range leakWarns {
-					fmt.Println(line)
-				}
-				fmt.Println("修复建议: 先运行 `agymate doctor --fix` 移除宿主机钥匙串软链，再重启对应隔离实例。")
-			}
-			if len(driftProfiles) > 0 {
-				fmt.Println()
-				fmt.Printf("提示: %d 个隔离实例开发环境待同步 (%s)，可运行 `agymate profile heal --all --upgrade-links` 或 `agymate doctor --fix` 一键安全升级。\n",
-					len(driftProfiles), strings.Join(driftProfiles, ", "))
-			}
-			if len(versionStaleProfiles) > 0 || len(versionRestartProfiles) > 0 {
-				fmt.Println()
-				if len(versionStaleProfiles) > 0 {
-					fmt.Printf("提示: 客户端已更新到 Antigravity %s，%d 个已停止实例将在下次启动前自动清理旧版本缓存（%s）。\n",
-						ov.AppVersion, len(versionStaleProfiles), strings.Join(versionStaleProfiles, ", "))
-				}
-				if len(versionRestartProfiles) > 0 {
-					fmt.Printf("提示: %d 个运行中窗口仍在使用更新前的版本（%s），需优雅重启才能加载新版本；可运行 `agymate profile sync --restart` 一键收敛。\n",
-						len(versionRestartProfiles), strings.Join(versionRestartProfiles, ", "))
-				}
-			}
-			if ov.Colab.Enabled {
-				fmt.Println()
-				if len(ov.Colab.Accounts) > 0 {
-					fmt.Printf("Colab 云算力池: %.2f CCU ($%.2f) | 消耗: %.2f CCU/小时 | 活跃实例: %d 台 (%d 个账号)\n",
-						ov.Colab.CurrentBalance, ov.Colab.EstimatedValueUSD,
-						ov.Colab.ConsumptionRateHourly, ov.Colab.AssignmentsCount, len(ov.Colab.Accounts))
-					for _, ca := range ov.Colab.Accounts {
-						name := ca.Account
-						if name == "" {
-							name = "<未知账号>"
-						}
-						if ca.OK {
-							fmt.Printf("  - %-28s [%s] %.2f CCU | %.2f/小时 | %d 台\n",
-								name, ca.Source, ca.CurrentBalance, ca.ConsumptionRateHourly, ca.AssignmentsCount)
-						} else {
-							fmt.Printf("  - %-28s [%s] %s (%s)\n",
-								name, ca.Source, cliColabStatus(ca.Status), ca.LastError)
-						}
-					}
-				} else if ov.Colab.OK {
-					hw := strings.Join(ov.Colab.EligibleGPUs, ",")
-					if hw == "" {
-						hw = "-"
-					}
-					fmt.Printf("Colab 云算力: %.2f CCU ($%.2f) | 消耗: %.2f CCU/小时 | 活跃实例: %d 台 | 加速规格: %s\n",
-						ov.Colab.CurrentBalance, ov.Colab.EstimatedValueUSD,
-						ov.Colab.ConsumptionRateHourly, ov.Colab.AssignmentsCount, hw)
-				} else {
-					fmt.Printf("Colab 云算力: %s (%s)\n", cliColabStatus(ov.Colab.Status), ov.Colab.LastError)
-				}
-			}
+			printStatusOverview(ov)
+			return nil
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
+	cmd.Flags().BoolVar(&watch, "watch", false, "持续刷新终端驾驶舱视图")
+	cmd.Flags().DurationVar(&interval, "interval", 5*time.Second, "--watch 刷新间隔（最小 2s）")
 	return cmd
+}
+
+func printStatusOverview(ov hub.OverviewPayload) {
+	tw := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "账号\t实例槽位\t状态\t套餐\t配额\t上下文\t今日账单")
+	for _, acct := range ov.Accounts {
+		slotNames := make([]string, 0, len(acct.Instances))
+		for _, iv := range acct.Instances {
+			slotNames = append(slotNames, iv.ID)
+		}
+		slotsStr := strings.Join(slotNames, "+")
+		if slotsStr == "" {
+			slotsStr = "-"
+		}
+		stateStr := cliLiveState(acct.LiveState)
+		if acct.CachedQuota {
+			stateStr += " (缓存)"
+		}
+		plan := acct.PlanName
+		if plan == "" {
+			plan = "-"
+		}
+		quotaStr := "-"
+		if len(acct.Buckets) > 0 {
+			picked := acct.Buckets[0]
+			for _, b := range acct.Buckets {
+				if !b.Disabled {
+					picked = b
+					break
+				}
+			}
+			if picked.Disabled {
+				quotaStr = "不适用"
+			} else {
+				q := fmt.Sprintf("%.0f%%", picked.RemainingPct)
+				if acct.CachedQuota {
+					q += "*"
+				}
+				quotaStr = q
+			}
+		}
+		ctxPct := "-"
+		if acct.Context != nil {
+			ctxPct = fmt.Sprintf("%.0f%%", acct.Context.UsagePct)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			acct.DisplayName, slotsStr, stateStr, plan, quotaStr, ctxPct, cliMoney(acct.TodayUSD, ov.Pricing))
+	}
+	_ = tw.Flush()
+	var leakWarns []string
+	var driftProfiles []string
+	var versionStaleProfiles []string
+	var versionRestartProfiles []string
+	for _, iv := range ov.Instances {
+		if iv.AccountMismatch != "" {
+			expected := iv.SandboxAccount
+			if expected == "" {
+				expected = iv.Account
+			}
+			leakWarns = append(leakWarns, fmt.Sprintf("  - %s: 实时读到 %s（期望沙盒账号 %s），请勿在该窗口内退出登录！", iv.ID, iv.AccountMismatch, expected))
+		} else if iv.HostKeychainLinked {
+			leakWarns = append(leakWarns, fmt.Sprintf("  - %s: 仍软链宿主机 Library/Keychains（Antigravity >= 2.36 启动后会串号）", iv.ID))
+		}
+		if iv.Kind == instances.KindProfile && iv.SymlinkPolicy != instances.SymlinkPolicyNone &&
+			(iv.SymlinkPolicy == instances.SymlinkPolicyMinimal || iv.EnvDriftCount > 0 || iv.ShellBridgeMissing) {
+			driftProfiles = append(driftProfiles, iv.ID)
+		}
+		if iv.Kind == instances.KindProfile && iv.VersionStale {
+			versionStaleProfiles = append(versionStaleProfiles, iv.ID)
+		}
+		if iv.Kind == instances.KindProfile && iv.RuntimeStale {
+			versionRestartProfiles = append(versionRestartProfiles, iv.ID)
+		}
+	}
+	if len(leakWarns) > 0 {
+		fmt.Println()
+		fmt.Println("警告: 检测到隔离实例账号隔离异常:")
+		for _, line := range leakWarns {
+			fmt.Println(line)
+		}
+		fmt.Println("修复建议: 先运行 `agymate doctor --fix` 移除宿主机钥匙串软链，再重启对应隔离实例。")
+	}
+	if len(driftProfiles) > 0 {
+		fmt.Println()
+		fmt.Printf("提示: %d 个隔离实例开发环境待同步 (%s)，可运行 `agymate profile heal --all --upgrade-links` 或 `agymate doctor --fix` 一键安全升级。\n",
+			len(driftProfiles), strings.Join(driftProfiles, ", "))
+	}
+	if len(versionStaleProfiles) > 0 || len(versionRestartProfiles) > 0 {
+		fmt.Println()
+		if len(versionStaleProfiles) > 0 {
+			fmt.Printf("提示: 客户端已更新到 Antigravity %s，%d 个已停止实例将在下次启动前自动清理旧版本缓存（%s）。\n",
+				ov.AppVersion, len(versionStaleProfiles), strings.Join(versionStaleProfiles, ", "))
+		}
+		if len(versionRestartProfiles) > 0 {
+			fmt.Printf("提示: %d 个运行中窗口仍在使用更新前的版本（%s），需优雅重启才能加载新版本；可运行 `agymate profile sync --restart` 一键收敛。\n",
+				len(versionRestartProfiles), strings.Join(versionRestartProfiles, ", "))
+		}
+	}
+	if ov.Colab.Enabled {
+		fmt.Println()
+		if len(ov.Colab.Accounts) > 0 {
+			fmt.Printf("Colab 云算力池: %.2f CCU ($%.2f) | 消耗: %.2f CCU/小时 | 活跃实例: %d 台 (%d 个账号)\n",
+				ov.Colab.CurrentBalance, ov.Colab.EstimatedValueUSD,
+				ov.Colab.ConsumptionRateHourly, ov.Colab.AssignmentsCount, len(ov.Colab.Accounts))
+			for _, ca := range ov.Colab.Accounts {
+				name := ca.Account
+				if name == "" {
+					name = "<未知账号>"
+				}
+				if ca.OK {
+					fmt.Printf("  - %-28s [%s] %.2f CCU | %.2f/小时 | %d 台\n",
+						name, ca.Source, ca.CurrentBalance, ca.ConsumptionRateHourly, ca.AssignmentsCount)
+				} else {
+					fmt.Printf("  - %-28s [%s] %s (%s)\n",
+						name, ca.Source, cliColabStatus(ca.Status), ca.LastError)
+				}
+			}
+		} else if ov.Colab.OK {
+			hw := strings.Join(ov.Colab.EligibleGPUs, ",")
+			if hw == "" {
+				hw = "-"
+			}
+			fmt.Printf("Colab 云算力: %.2f CCU ($%.2f) | 消耗: %.2f CCU/小时 | 活跃实例: %d 台 | 加速规格: %s\n",
+				ov.Colab.CurrentBalance, ov.Colab.EstimatedValueUSD,
+				ov.Colab.ConsumptionRateHourly, ov.Colab.AssignmentsCount, hw)
+		} else {
+			fmt.Printf("Colab 云算力: %s (%s)\n", cliColabStatus(ov.Colab.Status), ov.Colab.LastError)
+		}
+	}
 }
 
 func errString(err error) string {
@@ -436,6 +457,12 @@ func cmdQuota() *cobra.Command {
 					return nil
 				}
 				if !rec.OK {
+					if len(rec.StandbyCandidates) > 0 {
+						st := rec.StandbyCandidates[0]
+						fmt.Printf("暂无在线推荐；待命满血实例: %s (%s) · %s %.0f%%（可运行 `agymate profile launch %s` 启动）\n",
+							st.InstanceID, st.Email, st.WindowName, st.RemainingPct, st.InstanceID)
+						return nil
+					}
 					return errors.New(rec.Reason)
 				}
 				fmt.Printf("推荐实例: %s (%s) | 目标池: %s | 窗口: %s | 剩余: %.1f%%",
@@ -444,6 +471,13 @@ func cmdQuota() *cobra.Command {
 					fmt.Printf(" | 重置: %s", rec.ResetIn)
 				}
 				fmt.Printf("\n原因: %s\n", rec.Reason)
+				if len(rec.StandbyCandidates) > 0 {
+					var sb []string
+					for _, st := range rec.StandbyCandidates {
+						sb = append(sb, fmt.Sprintf("%s(%.0f%%)", st.InstanceID, st.RemainingPct))
+					}
+					fmt.Printf("待命满血候选: %s\n", strings.Join(sb, ", "))
+				}
 				return nil
 			}
 			type quotaEntry struct {
@@ -518,12 +552,7 @@ func cmdQuota() *cobra.Command {
 							e.Instance, e.Plan, b.DisplayName, "不适用", "-", "受上级窗口限制")
 						continue
 					}
-					runway := "-"
-					if b.ExhaustsBeforeReset && b.HoursUntilEmpty > 0 {
-						runway = fmt.Sprintf("⚠ 约 %.1f 小时耗尽 (%.1f%%/小时)", b.HoursUntilEmpty, b.BurnPctPerHour)
-					} else if b.BurnPctPerHour > 0 {
-						runway = fmt.Sprintf("%.1f%%/小时", b.BurnPctPerHour)
-					}
+					runway := formatQuotaRunwayCLI(b)
 					resetTxt := cdp.FormatResetCountdown(b.ResetUnix)
 					if resetTxt == "" {
 						resetTxt = "-"
@@ -564,8 +593,8 @@ func fetchRecommendViaHub(cfg config.Config, pool string) (hub.QuotaRecommendati
 }
 
 func cmdTokens() *cobra.Command {
-	var preset, mode, instFilter, sourceFilter string
-	var asCSV, asJSON bool
+	var preset, mode, instFilter, wsFilter, sourceFilter string
+	var useCWD, byWorkspace, asCSV, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "tokens",
 		Short: "从本地 SQLite WAL 与 Gemini CLI 日志只读统计 Token 消耗、缓存节省与等值 API 账单",
@@ -577,6 +606,10 @@ func cmdTokens() *cobra.Command {
 				if normSource == "" {
 					return fmt.Errorf("无效的 --source 值 %q（可选: all|antigravity|gemini-cli）", sourceFilter)
 				}
+			}
+			effWS, err := resolveCWDWorkspace(wsFilter, useCWD)
+			if err != nil {
+				return err
 			}
 			cfg := loadCfg()
 			if mode == "" {
@@ -609,7 +642,7 @@ func cmdTokens() *cobra.Command {
 					subUSD += u
 				}
 			}
-			rep := store.QueryTelemetryBySource(instList, preset, mode, instFilter, "all", normSource, subUSD)
+			rep := store.QueryTelemetryBySource(instList, preset, mode, instFilter, effWS, normSource, subUSD)
 			if asCSV {
 				os.Stdout.Write(store.ExportCSV(rep))
 				return nil
@@ -622,8 +655,12 @@ func cmdTokens() *cobra.Command {
 			if srcLabel == "" {
 				srcLabel = "all"
 			}
-			fmt.Printf("区间: %s | 数据源: %s | 计价口径: %s | 调用次数: %d | 扫描耗时: %.1fms\n",
-				rep.PresetLabel, srcLabel, cliPricingMode(rep.Mode), rep.Summary.Calls, rep.ScanMs)
+			wsHint := ""
+			if effWS != "" && effWS != "all" {
+				wsHint = " | 工作区: " + effWS
+			}
+			fmt.Printf("区间: %s | 数据源: %s%s | 计价口径: %s | 调用次数: %d | 扫描耗时: %.1fms\n",
+				rep.PresetLabel, srcLabel, wsHint, cliPricingMode(rep.Mode), rep.Summary.Calls, rep.ScanMs)
 			fmt.Printf("Token 总计: %d（输入: %d | 缓存读取: %d [命中率 %.1f%%] | 输出: %d）\n",
 				rep.Summary.TotalTokens, rep.Summary.InputTokens, rep.Summary.CacheTokens,
 				rep.Summary.CacheHitRate, rep.Summary.OutputTokens)
@@ -643,12 +680,18 @@ func cmdTokens() *cobra.Command {
 					m.ModelName, m.Calls, m.Input, m.Cache, m.Output, cliMoney(m.TotalUSD, cfg.Pricing))
 			}
 			_ = tw.Flush()
+			if byWorkspace {
+				printWorkspaceTelemetryTable(rep, cfg.Pricing)
+			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&preset, "preset", "today", "today|yesterday|last_5h|last_24h|since_monday|last_7d|last_30d|this_month|all")
 	cmd.Flags().StringVar(&mode, "mode", "", "std|promo|nc_std|nc_promo")
 	cmd.Flags().StringVar(&instFilter, "instance", "all", "all|main|ide|<profile>")
+	cmd.Flags().StringVar(&wsFilter, "workspace", "all", "按项目工作区路径过滤（默认 all）")
+	cmd.Flags().BoolVar(&useCWD, "cwd", false, "自动按当前工作目录过滤项目账单")
+	cmd.Flags().BoolVar(&byWorkspace, "by-workspace", false, "附带输出分项目消耗与缓存效率排行")
 	cmd.Flags().StringVar(&sourceFilter, "source", "all", "all|antigravity|gemini-cli")
 	cmd.Flags().BoolVar(&asCSV, "csv", false, "输出 CSV")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "输出 JSON")
@@ -658,27 +701,32 @@ func cmdTokens() *cobra.Command {
 func cmdSearch() *cobra.Command {
 	var instFilter string
 	var wsFilter string
+	var useCWD bool
 	var limit int
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "search <query>",
-		Short: "跨全部实例只读全文检索 (FTS5) 历史会话与摘要",
+		Short: "跨全部实例只读全文检索 (FTS5) 历史会话与摘要（支持 --cwd 按当前目录过滤）",
 		Args:  cobra.MinimumNArgs(1),
-		Run: func(_ *cobra.Command, args []string) {
+		RunE: func(_ *cobra.Command, args []string) error {
+			effWS, err := resolveCWDWorkspace(wsFilter, useCWD)
+			if err != nil {
+				return err
+			}
 			cfg := loadCfg()
 			q := strings.Join(args, " ")
 			store := telemetry.NewStore(nil)
 			instList := instances.DiscoverAll(cfg)
 			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 			defer cancel()
-			hits := store.SearchConversationsFiltered(ctx, instList, q, instFilter, wsFilter, limit)
+			hits := store.SearchConversationsFiltered(ctx, instList, q, instFilter, effWS, limit)
 			if asJSON {
 				printJSON(hits)
-				return
+				return nil
 			}
 			if len(hits) == 0 {
 				fmt.Println("未找到匹配的会话记录。")
-				return
+				return nil
 			}
 			for _, h := range hits {
 				fmt.Printf("[%s] %s (%s · %d 步 · %s · %s)\n", h.InstanceID, h.Title, h.Workspace, h.StepCount, h.ModifiedAt, h.CascadeID)
@@ -686,10 +734,12 @@ func cmdSearch() *cobra.Command {
 					fmt.Printf("  %s\n", strings.ReplaceAll(h.Snippet, "\n", " "))
 				}
 			}
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&instFilter, "instance", "all", "过滤实例")
 	cmd.Flags().StringVar(&wsFilter, "workspace", "all", "按项目工作区过滤")
+	cmd.Flags().BoolVar(&useCWD, "cwd", false, "自动按当前工作目录过滤")
 	cmd.Flags().IntVar(&limit, "limit", 25, "最大结果数")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "JSON 输出")
 	return cmd
@@ -701,10 +751,11 @@ func cmdExport() *cobra.Command {
 	var lang string
 	var outPath string
 	var redact bool
+	var copyClip bool
 	var asJSON bool
 	cmd := &cobra.Command{
 		Use:   "export [cascade-id|latest]",
-		Short: "只读导出本地会话为 Markdown（digest / full / handoff，支持 --redact 脱敏）",
+		Short: "只读导出本地会话为 Markdown（digest / full / handoff，支持 --redact 脱敏与 --copy 复制）",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(_ *cobra.Command, args []string) error {
 			cfg := loadCfg()
@@ -741,6 +792,11 @@ func cmdExport() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if copyClip {
+				if cerr := copyToClipboard(exp.Markdown); cerr != nil {
+					return cerr
+				}
+			}
 			if asJSON {
 				printJSON(exp)
 				return nil
@@ -752,12 +808,17 @@ func cmdExport() *cobra.Command {
 				fmt.Printf("已导出 (%s, redact=%v) → %s\n", exp.Mode, exp.Redacted, outPath)
 				return nil
 			}
+			if copyClip {
+				fmt.Printf("已复制 (%s, redact=%v, %d 字节) 到系统剪贴板。\n", exp.Mode, exp.Redacted, len(exp.Markdown))
+				return nil
+			}
 			fmt.Print(exp.Markdown)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&mode, "mode", "digest", "导出模式: digest|full|handoff")
 	cmd.Flags().BoolVar(&redact, "redact", false, "脱敏本机路径、邮箱与常见密钥/Token")
+	cmd.Flags().BoolVar(&copyClip, "copy", false, "直接复制到系统剪贴板")
 	cmd.Flags().StringVar(&outPath, "out", "", "写入到指定 Markdown 文件（留空输出到 stdout）")
 	cmd.Flags().StringVar(&instFilter, "instance", "all", "all|main|ide|<profile>")
 	cmd.Flags().StringVar(&lang, "lang", "", "导出语言: en|zh（留空跟随配置/系统语言）")

@@ -25,7 +25,7 @@ English | [简体中文](README_ZH.md)
 - **Multi-Surface Native Experience**
   - **Antigravity Native Plugin & MCP App (v2.34+)** — Sidebar (`Plugins > AgyMate`), auxiliary pane (`+ > AgyMate`), and inline conversation cards (`agymate_hub`), with graceful text fallback in CLI/IDE.
   - **Standalone Web Dashboard** — `http://127.0.0.1:3778` (no browser-shell wrapper needed), featuring Tone UI surfaces and `⌘K` Quick Find.
-  - **macOS Desktop Companion (`AgyMate.app`)** — Optional native Wails v3 macOS app (`cmd/agymate-desktop`, built via `make build-app` / `make install-app`) with Dock icon, menu bar system tray showing the tightest active quota bucket at a glance, and a 4-tab quick status panel.
+  - **macOS Desktop Companion (`AgyMate.app`)** — Optional native Wails v3 macOS app (`cmd/agymate-desktop`, built via `make build-app` / `make install-app` or downloaded from GitHub Releases) with Dock icon, SSE-backed menu bar system tray showing tightest quota + exhaustion ETA or today's cost (`desktop.menuBarMode`), per-account click-to-focus/launch rows, 1-click Handoff copy & Doctor Fix, and a 4-tab quick status panel.
   - **Floating Window HUD & Optional Chinese UI Localization** — Draggable Shadow-DOM status capsule plus a built-in Antigravity 2.x Chinese localization engine (auto-enabled on first run under Chinese system locales; toggle anytime via `agymate zh on|off`). Launch official Antigravity `2.33+` with `agymate launch` (or `agymate launch --install-app`) without modifying the app bundle.
   - **Multi-Account Google Colab Cloud Compute & Model Workbench (`agymate colab`)** — Built-in PKCE OAuth2 CCU pool tracking plus full [colab-playground](https://github.com/scarletkc/colab-playground) (MIT) workflow: GPU selection with A100 80GB VRAM lottery, VM-side self-unassigning watchdog, `proxy_guard`-protected `127.0.0.1` SSH port forwarding, one-click Hugging Face GGUF deployment as a local OpenAI-compatible API, and headless Notebook jobs.
   - **Google AI Ultra Full-Suite Perks Vault & GCP Anti-Overcharge Workbench (`agymate perks`)** — Combined ROI ledger across all 7 independent non-competing pools, monthly GCP/Gemini API credit claim guide, read-only `gcloud` billing & 95% budget guard audit, secure `0600` local `GEMINI_API_KEY` verification & tool export snippets, and local third-party coding agent pilot scanner.
@@ -129,12 +129,14 @@ agymate config path | show [--unmasked] | set <key> <val> | reset --yes
 agymate service status | install | restart | uninstall
 agymate serve [--addr 127.0.0.1:3778]
 
-# Status, quota, billing, search & export
-agymate status [--json]
+# Status, quota, handoff, billing, search & export
+agymate open [overview|telemetry|sessions|dock|colab|perks|doctor|storage|settings] [--web]
+agymate status [--watch] [--interval 5s] [--json]
 agymate quota [--best] [--pool auto|gemini|claude] [--json]
-agymate tokens --preset last_7d [--mode std|promo|nc_std|nc_promo] [--source all|antigravity|gemini-cli] [--instance main] [--csv | --json]
-agymate search "<keyword>" [--workspace <path>] [--limit 25]
-agymate export [cascade-id|latest] [--mode digest|full|handoff] [--redact] [--out recap.md]
+agymate handoff [--pool auto|gemini|claude] [--copy] [--focus | --launch] [--no-redact] [--json]
+agymate tokens --preset last_7d [--mode std|promo|nc_std|nc_promo] [--source all|antigravity|gemini-cli] [--instance main] [--workspace <path> | --cwd] [--by-workspace] [--csv | --json]
+agymate search "<keyword>" [--workspace <path> | --cwd] [--limit 25]
+agymate export [cascade-id|latest] [--mode digest|full|handoff] [--redact] [--copy] [--out recap.md]
 
 # Multi-profile isolation (main and ide are strictly read-only)
 agymate profile list

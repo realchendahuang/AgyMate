@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"os/user"
@@ -33,6 +34,7 @@ type ConfigUpdate struct {
 	Paths             *PathsConfig      `json:"paths"`
 	Colab             *ColabConfig      `json:"colab"`
 	Dock              *DockConfig       `json:"dock"`
+	Desktop           *DesktopConfig    `json:"desktop"`
 	WorkspaceBindings map[string]string `json:"workspaceBindings,omitempty"`
 	rawJSON           []byte
 }
@@ -210,6 +212,9 @@ func (c *Config) ApplyUpdate(upd ConfigUpdate) {
 	if upd.Dock != nil {
 		c.Dock = *upd.Dock
 	}
+	if upd.Desktop != nil {
+		c.Desktop = *upd.Desktop
+	}
 	if upd.WorkspaceBindings != nil {
 		if c.WorkspaceBindings == nil {
 			c.WorkspaceBindings = make(map[string]string, len(upd.WorkspaceBindings))
@@ -242,6 +247,7 @@ type Config struct {
 	Paths             PathsConfig       `json:"paths"`
 	Colab             ColabConfig       `json:"colab"`
 	Dock              DockConfig        `json:"dock"`
+	Desktop           DesktopConfig     `json:"desktop"`
 	WorkspaceBindings map[string]string `json:"workspaceBindings,omitempty"`
 }
 
@@ -351,6 +357,11 @@ type ColabConfig struct {
 	MonthlyAllowance  float64 `json:"monthlyAllowance"`
 	WarnActiveMinutes int     `json:"warnActiveMinutes"`
 	LowBalanceCCU     float64 `json:"lowBalanceCcu"`
+}
+
+// DesktopConfig controls macOS Desktop Companion (AgyMate.app) menu bar preferences.
+type DesktopConfig struct {
+	MenuBarMode string `json:"menuBarMode"` // quota | quota_eta | cost | off
 }
 
 // DockConfig controls the built-in Pure Go Gemini.app Task mode background subagent engine.
@@ -463,6 +474,9 @@ func DefaultConfig() Config {
 			NotifyOnDone:      true,
 			NotifyOnAttention: true,
 			NotifyOnFailure:   true,
+		},
+		Desktop: DesktopConfig{
+			MenuBarMode: "quota_eta",
 		},
 	}
 }
@@ -881,6 +895,16 @@ func NormalizeLanguage(lang string) string {
 	}
 }
 
+// NormalizeMenuBarMode validates desktop menu bar display mode, falling back to "quota_eta".
+func NormalizeMenuBarMode(mode string) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "quota", "quota_eta", "cost", "off":
+		return strings.ToLower(strings.TrimSpace(mode))
+	default:
+		return "quota_eta"
+	}
+}
+
 // NormalizeWebhookFormat validates webhook payload format, falling back to "auto".
 func NormalizeWebhookFormat(format string) string {
 	switch strings.ToLower(strings.TrimSpace(format)) {
@@ -951,6 +975,7 @@ func applyDefaults(cfg *Config) {
 	if cfg.Dock.ParentRoots == nil {
 		cfg.Dock.ParentRoots = []string{}
 	}
+	cfg.Desktop.MenuBarMode = NormalizeMenuBarMode(cfg.Desktop.MenuBarMode)
 }
 
 // Save atomically writes cfg to disk with mode 0600 (never leaving backup files).
@@ -1296,64 +1321,149 @@ func (s *PersistentState) RecordQuota(key string, remaining float64, resetTS int
 	s.dirty = true
 }
 
-// RunwayEstimate describes burn rate and estimated hours until empty.
+// RunwayEstimate describes burn rate, adaptive exhaustion ETA, and safe pacing budget.
 type RunwayEstimate struct {
 	BurnPctPerHour      float64 `json:"burnPctPerHour"`
 	HoursUntilEmpty     float64 `json:"hoursUntilEmpty"` // -1 if idle/not burning
 	ExhaustsBeforeReset bool    `json:"exhaustsBeforeReset"`
+	MinutesUntilEmpty   int     `json:"minutesUntilEmpty,omitempty"`
+	ExhaustAtUnix       int64   `json:"exhaustAtUnix,omitempty"`
+	SafeBurnPctPerHour  float64 `json:"safeBurnPctPerHour,omitempty"`
+	PaceRatio           float64 `json:"paceRatio,omitempty"`
 }
 
-// EstimateRunway computes the burn rate since the last reset (up to the past 2 hours)
-// and predicts when the bucket will reach 0%.
+// EstimateRunway computes an adaptive burn rate blending recent sprint (20-30m) and cycle
+// history (up to 2h), plus exhaustion ETA and safe-pace budget until reset.
 func (s *PersistentState) EstimateRunway(key string, currentRemaining float64, resetTS int64, now time.Time) RunwayEstimate {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	pts := s.QuotaHistory[key]
-	if len(pts) < 2 || currentRemaining <= 0 {
-		return RunwayEstimate{HoursUntilEmpty: -1}
+	nowUnix := now.Unix()
+	var safeBurn float64
+	if currentRemaining > 0 && resetTS > nowUnix {
+		hoursToReset := float64(resetTS-nowUnix) / 3600.0
+		if hoursToReset >= 1.0/60.0 {
+			safeBurn = math.Round(((currentRemaining*100.0)/hoursToReset)*100) / 100
+		}
 	}
 
-	nowUnix := now.Unix()
+	pts := s.QuotaHistory[key]
+	if len(pts) < 2 || currentRemaining <= 0 {
+		return RunwayEstimate{
+			HoursUntilEmpty:    -1,
+			SafeBurnPctPerHour: safeBurn,
+		}
+	}
+
 	windowStart := nowUnix - 2*3600
-	var earliest *QuotaPoint
+	sprintStart := nowUnix - 30*60
+
+	// Filter to points within the trailing 2h in the same reset cycle after any refill jump.
+	var valid []QuotaPoint
 	for i := range pts {
-		pt := &pts[i]
-		if pt.TS < windowStart {
+		pt := pts[i]
+		if pt.TS < windowStart || pt.TS > nowUnix {
 			continue
 		}
-		// Stay within the same reset cycle if resetTS is known
 		if resetTS > 0 && pt.ResetTS > 0 && abs64(pt.ResetTS-resetTS) > 120 {
 			continue
 		}
-		// Ignore points after a refill jump
 		if pt.Remaining+0.005 < currentRemaining {
-			earliest = nil
+			valid = valid[:0]
 			continue
 		}
-		if earliest == nil {
-			earliest = pt
+		valid = append(valid, pt)
+	}
+	if len(valid) == 0 {
+		return RunwayEstimate{
+			HoursUntilEmpty:    -1,
+			SafeBurnPctPerHour: safeBurn,
 		}
 	}
-	if earliest == nil || nowUnix-earliest.TS < 120 {
-		return RunwayEstimate{HoursUntilEmpty: -1}
+
+	// Cycle burn rate: start from the last point of any leading flat plateau so prior idle
+	// time does not dilute active consumption, falling back to the earliest valid sample.
+	cycleIdx := 0
+	for cycleIdx+1 < len(valid) && valid[cycleIdx+1].Remaining >= valid[cycleIdx].Remaining-0.0005 && nowUnix-valid[cycleIdx+1].TS >= 120 {
+		cycleIdx++
+	}
+	var cycleRate float64
+	if dt := nowUnix - valid[cycleIdx].TS; dt >= 120 {
+		if drop := valid[cycleIdx].Remaining - currentRemaining; drop > 0.0005 {
+			r := (drop * 100.0) / (float64(dt) / 3600.0)
+			if r > 0.01 {
+				cycleRate = r
+			}
+		}
+	}
+	// Fallback to absolute earliest valid sample if leading plateau trimming left too short a span.
+	if cycleRate <= 0 && cycleIdx > 0 {
+		if dt := nowUnix - valid[0].TS; dt >= 120 {
+			if drop := valid[0].Remaining - currentRemaining; drop > 0.0005 {
+				r := (drop * 100.0) / (float64(dt) / 3600.0)
+				if r > 0.01 {
+					cycleRate = r
+				}
+			}
+		}
 	}
 
-	drop := earliest.Remaining - currentRemaining
-	if drop <= 0.0005 {
-		return RunwayEstimate{HoursUntilEmpty: -1}
+	// Recent sprint rate (last 20-30 minutes).
+	var sprintRate float64
+	for i := range valid {
+		if valid[i].TS >= sprintStart {
+			if dt := nowUnix - valid[i].TS; dt >= 120 {
+				if drop := valid[i].Remaining - currentRemaining; drop > 0.0005 {
+					r := (drop * 100.0) / (float64(dt) / 3600.0)
+					if r > 0.01 {
+						sprintRate = r
+					}
+				}
+			}
+			break
+		}
 	}
-	hours := float64(nowUnix-earliest.TS) / 3600.0
-	burnPctPerHour := (drop * 100.0) / hours
+
+	var burnPctPerHour float64
+	switch {
+	case sprintRate > 0.01 && cycleRate > 0.01:
+		if sprintRate > cycleRate {
+			burnPctPerHour = 0.70*sprintRate + 0.30*cycleRate
+		} else {
+			burnPctPerHour = 0.50*sprintRate + 0.50*cycleRate
+		}
+	case sprintRate > 0.01:
+		burnPctPerHour = sprintRate
+	default:
+		burnPctPerHour = cycleRate
+	}
+
 	if burnPctPerHour <= 0.01 {
-		return RunwayEstimate{HoursUntilEmpty: -1}
+		return RunwayEstimate{
+			HoursUntilEmpty:    -1,
+			SafeBurnPctPerHour: safeBurn,
+		}
 	}
+
 	hoursUntilEmpty := (currentRemaining * 100.0) / burnPctPerHour
+	minsUntilEmpty := int(math.Round(hoursUntilEmpty * 60.0))
+	if minsUntilEmpty < 1 {
+		minsUntilEmpty = 1
+	}
+	exhaustAtUnix := nowUnix + int64(minsUntilEmpty)*60
 	exhausts := resetTS > nowUnix && hoursUntilEmpty < float64(resetTS-nowUnix)/3600.0
+	var paceRatio float64
+	if safeBurn > 0.01 {
+		paceRatio = math.Round((burnPctPerHour/safeBurn)*100) / 100
+	}
 	return RunwayEstimate{
 		BurnPctPerHour:      burnPctPerHour,
 		HoursUntilEmpty:     hoursUntilEmpty,
 		ExhaustsBeforeReset: exhausts,
+		MinutesUntilEmpty:   minsUntilEmpty,
+		ExhaustAtUnix:       exhaustAtUnix,
+		SafeBurnPctPerHour:  safeBurn,
+		PaceRatio:           paceRatio,
 	}
 }
 
@@ -1439,8 +1549,39 @@ func (s *PersistentState) EvaluateQuotaRefill(key string, remainingPct float64, 
 	return true
 }
 
+const accountSnapshotHeartbeatSec = 900 // 15m idle heartbeat to avoid 60s fsync churn
+
+func cachedBucketsSemanticallyEqual(a, b []CachedBucket) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := a[i], b[i]
+		if x.GroupName != y.GroupName ||
+			x.BucketID != y.BucketID ||
+			x.DisplayName != y.DisplayName ||
+			x.Description != y.Description ||
+			x.Window != y.Window ||
+			x.Disabled != y.Disabled ||
+			x.RemainingFraction != y.RemainingFraction ||
+			x.RemainingPct != y.RemainingPct {
+			return false
+		}
+		if x.RemainingFraction >= 0.999 && y.RemainingFraction >= 0.999 {
+			// Upstream slides resetTime every poll while idle at 100%.
+			continue
+		}
+		if !sameResetWindow(x.ResetUnix, y.ResetUnix) {
+			return false
+		}
+	}
+	return true
+}
+
 // RecordAccountSnapshot persists an account's latest subscription tier, quota buckets,
 // and its mapping from instID so offline instances retain identity and cached quotas.
+// It marks state dirty only when semantic fields change or the 15m heartbeat elapses,
+// avoiding idle 60-second SSD fsync churn.
 func (s *PersistentState) RecordAccountSnapshot(instID string, snap CachedAccountState) {
 	email := strings.TrimSpace(snap.Email)
 	if email == "" {
@@ -1467,10 +1608,13 @@ func (s *PersistentState) RecordAccountSnapshot(instID string, snap CachedAccoun
 	if s.AccountCache == nil {
 		s.AccountCache = make(map[string]CachedAccountState)
 	}
-	if instID != "" {
+	instChanged := false
+	if instID != "" && s.InstanceAccounts[instID] != email {
 		s.InstanceAccounts[instID] = email
+		instChanged = true
 	}
-	if prev, ok := s.AccountCache[lower]; ok {
+	prev, hadPrev := s.AccountCache[lower]
+	if hadPrev {
 		if cp.UserName == "" {
 			cp.UserName = prev.UserName
 		}
@@ -1482,6 +1626,15 @@ func (s *PersistentState) RecordAccountSnapshot(instID string, snap CachedAccoun
 		}
 		if len(cp.Buckets) == 0 && len(prev.Buckets) > 0 {
 			cp.Buckets = append([]CachedBucket(nil), prev.Buckets...)
+		}
+		sameMeta := prev.Email == cp.Email &&
+			prev.UserName == cp.UserName &&
+			prev.PlanName == cp.PlanName &&
+			prev.TierID == cp.TierID
+		if !instChanged && sameMeta && cachedBucketsSemanticallyEqual(prev.Buckets, cp.Buckets) {
+			if cp.UpdatedAt-prev.UpdatedAt < accountSnapshotHeartbeatSec {
+				return
+			}
 		}
 	}
 	s.AccountCache[lower] = cp

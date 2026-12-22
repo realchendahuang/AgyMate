@@ -17,8 +17,34 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/realchendahuang/AgyMate/internal/config"
 	"github.com/realchendahuang/AgyMate/internal/hub"
+	"github.com/realchendahuang/AgyMate/internal/rpc"
 )
+
+// MenuBarMode controls what glance text is displayed beside the macOS menu bar icon.
+const (
+	MenuBarModeQuota    = "quota"
+	MenuBarModeQuotaETA = "quota_eta"
+	MenuBarModeCost     = "cost"
+	MenuBarModeOff      = "off"
+)
+
+// NormalizeMenuBarMode normalizes a configured menu bar mode, defaulting to "quota_eta".
+func NormalizeMenuBarMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case MenuBarModeQuota:
+		return MenuBarModeQuota
+	case MenuBarModeQuotaETA:
+		return MenuBarModeQuotaETA
+	case MenuBarModeCost:
+		return MenuBarModeCost
+	case MenuBarModeOff:
+		return MenuBarModeOff
+	default:
+		return MenuBarModeQuotaETA
+	}
+}
 
 // ErrDesktopUnsupported is returned by Run on platforms without macOS CGO Wails support.
 var ErrDesktopUnsupported = errors.New("agymate-desktop requires macOS with CGO enabled (darwin/cgo); use the 'agymate' CLI binary on this platform")
@@ -98,6 +124,12 @@ func buildShowMainJS(view string) (string, bool) {
 	), true
 }
 
+// buildOpenCreateProfileJS returns a race-free JS snippet that invokes the frontend's
+// __agymateOpenCreateModal hook (or falls back to #profiles?action=create before hydration).
+func buildOpenCreateProfileJS() string {
+	return `(function(){if(typeof window.__agymateOpenCreateModal==='function'){window.__agymateOpenCreateModal();return;}window.location.hash='#profiles?action=create';var btn=document.querySelector('[data-open-create="1"]');if(btn){btn.click();}})()`
+}
+
 // validateExternalURL ensures only well-formed http/https URLs without control characters
 // can be handed to the OS browser opener.
 func validateExternalURL(raw string) (string, bool) {
@@ -169,10 +201,55 @@ func formatTraySummary(ov hub.OverviewPayload) (menuLine string, tooltip string)
 // for the macOS menu bar item, picking the lowest active quota bucket across accounts.
 // Returns "" when no valid active bucket is available.
 func FormatMenuBarQuotaLabel(ov hub.OverviewPayload) string {
+	b, ok := pickTightestMenuBarBucket(ov)
+	if !ok {
+		return ""
+	}
+	return formatCompactBucketToken(b, false)
+}
+
+// FormatMenuBarLabel renders the macOS menu bar status text according to mode:
+// "quota", "quota_eta", "cost", or "off".
+func FormatMenuBarLabel(ov hub.OverviewPayload, mode string) string {
+	switch NormalizeMenuBarMode(mode) {
+	case MenuBarModeOff:
+		return ""
+	case MenuBarModeCost:
+		return formatCompactMoney(ov.TodaySummary.TotalUSD, ov.Pricing)
+	case MenuBarModeQuota:
+		return FormatMenuBarQuotaLabel(ov)
+	default: // quota_eta
+		b, ok := pickTightestMenuBarBucket(ov)
+		if !ok {
+			return ""
+		}
+		return formatCompactBucketToken(b, true)
+	}
+}
+
+func formatCompactMoney(usd float64, pricing config.PricingConfig) string {
+	if math.IsNaN(usd) || math.IsInf(usd, 0) || usd < 0 {
+		usd = 0
+	}
+	if strings.EqualFold(pricing.Currency, "CNY") && pricing.USDToCNY > 0 {
+		val := usd * pricing.USDToCNY
+		if val >= 100 {
+			return fmt.Sprintf("¥%.0f", val)
+		}
+		return fmt.Sprintf("¥%.2f", val)
+	}
+	if usd >= 100 {
+		return fmt.Sprintf("$%.0f", usd)
+	}
+	return fmt.Sprintf("$%.2f", usd)
+}
+
+func pickTightestMenuBarBucket(ov hub.OverviewPayload) (rpc.QuotaBucket, bool) {
+	var best rpc.QuotaBucket
 	bestPct := -1.0
 	bestRank := 99
 	bestGroup := 99
-	bestLabel := ""
+	found := false
 
 	for _, acct := range ov.Accounts {
 		for _, b := range acct.Buckets {
@@ -183,20 +260,206 @@ func FormatMenuBarQuotaLabel(ov hub.OverviewPayload) string {
 			if pct > 100 {
 				pct = 100
 			}
-			poolChar, poolRank := menuBarPoolToken(b.GroupName, b.DisplayName, b.BucketID)
-			winTok, winRank := menuBarWindowToken(b.Window, b.DisplayName, b.BucketID)
+			_, poolRank := menuBarPoolToken(b.GroupName, b.DisplayName, b.BucketID)
+			_, winRank := menuBarWindowToken(b.Window, b.DisplayName, b.BucketID)
 
-			isBetter := bestPct < 0 || pct < bestPct-1e-9 ||
+			isBetter := !found || pct < bestPct-1e-9 ||
 				(math.Abs(pct-bestPct) <= 1e-9 && (winRank < bestRank || (winRank == bestRank && poolRank < bestGroup)))
 			if isBetter {
+				best = b
+				best.RemainingPct = pct
 				bestPct = pct
 				bestRank = winRank
 				bestGroup = poolRank
-				bestLabel = fmt.Sprintf("%s%s %d%%", poolChar, winTok, int(math.Round(pct)))
+				found = true
 			}
 		}
 	}
-	return bestLabel
+	return best, found
+}
+
+func formatCompactBucketToken(b rpc.QuotaBucket, includeETA bool) string {
+	pct := b.RemainingPct
+	if pct > 100 {
+		pct = 100
+	}
+	if pct < 0 {
+		pct = 0
+	}
+	poolChar, _ := menuBarPoolToken(b.GroupName, b.DisplayName, b.BucketID)
+	winTok, _ := menuBarWindowToken(b.Window, b.DisplayName, b.BucketID)
+	base := fmt.Sprintf("%s%s %d%%", poolChar, winTok, int(math.Round(pct)))
+	if !includeETA {
+		return base
+	}
+	if eta := formatBucketCompactETA(b); eta != "" {
+		return base + " · " + eta
+	}
+	return base
+}
+
+func formatBucketCompactETA(b rpc.QuotaBucket) string {
+	if !b.ExhaustsBeforeReset {
+		return ""
+	}
+	mins := b.MinutesUntilEmpty
+	if mins <= 0 {
+		if b.HoursUntilEmpty <= 0 || math.IsNaN(b.HoursUntilEmpty) || math.IsInf(b.HoursUntilEmpty, 0) {
+			return ""
+		}
+		mins = int(math.Round(b.HoursUntilEmpty * 60.0))
+	}
+	if mins <= 0 {
+		return ""
+	}
+	if mins < 60 {
+		return fmt.Sprintf("%dm", mins)
+	}
+	hrs := float64(mins) / 60.0
+	if hrs < 10 {
+		return fmt.Sprintf("%.1fh", hrs)
+	}
+	return fmt.Sprintf("%dh", int(math.Round(hrs)))
+}
+
+// TrayAccountAction describes one dynamic per-account row in the native macOS tray menu.
+type TrayAccountAction struct {
+	Label      string
+	InstanceID string
+	Action     string // "focus" | "launch"
+	Running    bool
+}
+
+// BuildTrayAccountActions constructs compact per-account quota menu items with click-to-focus/launch targets.
+func BuildTrayAccountActions(ov hub.OverviewPayload) []TrayAccountAction {
+	if len(ov.Accounts) == 0 {
+		return nil
+	}
+	out := make([]TrayAccountAction, 0, len(ov.Accounts))
+	for _, acct := range ov.Accounts {
+		targetID := ""
+		running := false
+		for _, iv := range acct.Instances {
+			if iv.Running {
+				targetID = iv.ID
+				running = true
+				break
+			}
+			if targetID == "" {
+				targetID = iv.ID
+			}
+		}
+		if targetID == "" {
+			continue
+		}
+		alias := shortAccountAlias(acct.DisplayName, targetID)
+		var best rpc.QuotaBucket
+		bestPct := -1.0
+		for _, b := range acct.Buckets {
+			if b.Disabled || math.IsNaN(b.RemainingPct) || math.IsInf(b.RemainingPct, 0) || b.RemainingPct < 0 {
+				continue
+			}
+			if bestPct < 0 || b.RemainingPct < bestPct {
+				best = b
+				bestPct = b.RemainingPct
+			}
+		}
+		statusDot := "○"
+		action := "launch"
+		if running {
+			statusDot = "●"
+			action = "focus"
+		}
+		quotaPart := "离线"
+		if bestPct >= 0 {
+			quotaPart = formatCompactBucketToken(best, true)
+			if acct.CachedQuota && !running {
+				quotaPart += " (缓存)"
+			}
+		} else if running {
+			quotaPart = "在线"
+		}
+		out = append(out, TrayAccountAction{
+			Label:      fmt.Sprintf("%s %s · %s", statusDot, alias, quotaPart),
+			InstanceID: targetID,
+			Action:     action,
+			Running:    running,
+		})
+	}
+	return out
+}
+
+func shortAccountAlias(displayName, fallbackID string) string {
+	s := strings.TrimSpace(displayName)
+	if s == "" {
+		return fallbackID
+	}
+	if at := strings.IndexByte(s, '@'); at > 0 {
+		s = s[:at]
+	}
+	if len([]rune(s)) > 18 {
+		r := []rune(s)
+		return string(r[:17]) + "…"
+	}
+	return s
+}
+
+// TrayRecommendAction describes an optional "Recommended Switch" tray menu item.
+type TrayRecommendAction struct {
+	Label      string
+	InstanceID string
+	Action     string // "focus" | "launch"
+}
+
+// BuildTrayRecommendAction builds a native tray switch suggestion when a healthy recommendation
+// or a refilled standby profile exists.
+func BuildTrayRecommendAction(rec hub.QuotaRecommendation) (TrayRecommendAction, bool) {
+	if !rec.OK || strings.TrimSpace(rec.InstanceID) == "" {
+		if len(rec.StandbyCandidates) > 0 && strings.TrimSpace(rec.StandbyCandidates[0].InstanceID) != "" {
+			st := rec.StandbyCandidates[0]
+			pct := int(math.Round(st.RemainingPct))
+			if pct < 0 {
+				pct = 0
+			}
+			if pct > 100 {
+				pct = 100
+			}
+			return TrayRecommendAction{
+				Label:      fmt.Sprintf("待命满血: %s (%d%% · 启动)", st.InstanceID, pct),
+				InstanceID: st.InstanceID,
+				Action:     "launch",
+			}, true
+		}
+		return TrayRecommendAction{}, false
+	}
+	pct := int(math.Round(rec.RemainingPct))
+	if pct < 0 {
+		pct = 0
+	}
+	if pct > 100 {
+		pct = 100
+	}
+	label := fmt.Sprintf("推荐切换: %s (%d%%)", rec.InstanceID, pct)
+	if rec.ResetIn != "" && pct < 100 {
+		label = fmt.Sprintf("推荐切换: %s (%d%% · %s↻)", rec.InstanceID, pct, rec.ResetIn)
+	}
+	return TrayRecommendAction{
+		Label:      label,
+		InstanceID: rec.InstanceID,
+		Action:     "focus",
+	}, true
+}
+
+// FormatTrayDoctorLabel returns a conditional "Doctor Fix" menu label when warnings or errors exist.
+func FormatTrayDoctorLabel(counts map[string]int) (string, bool) {
+	if len(counts) == 0 {
+		return "", false
+	}
+	issues := counts["warn"] + counts["error"]
+	if issues <= 0 {
+		return "", false
+	}
+	return fmt.Sprintf("体检异常 (%d) · 一键自愈", issues), true
 }
 
 func menuBarPoolToken(group, display, bucketID string) (string, int) {

@@ -176,9 +176,21 @@ func parseProtoDurationMs(data []byte) int64 {
 	if len(data) == 0 {
 		return 0
 	}
-	d := parseProtoDict(data)
-	sec := int64(d.firstVarint(1))
-	nanos := int64(d.firstVarint(2))
+	var sec, nanos int64
+	var gotSec, gotNanos bool
+	walkProtoFields(data, func(fn, wt, v uint64, _ []byte) bool {
+		if wt != 0 {
+			return true
+		}
+		if fn == 1 && !gotSec {
+			sec = int64(v)
+			gotSec = true
+		} else if fn == 2 && !gotNanos {
+			nanos = int64(v)
+			gotNanos = true
+		}
+		return !(gotSec && gotNanos)
+	})
 	if sec < 0 || nanos < 0 || nanos >= 1_000_000_000 || sec > 86400 {
 		return 0
 	}
@@ -221,6 +233,193 @@ func parseVarint(data []byte, i int) (uint64, int, bool) {
 		}
 	}
 	return val, i, false
+}
+
+// walkProtoFields iterates protobuf wire fields without allocating maps or slices.
+// Returning false from fn stops scanning early.
+func walkProtoFields(data []byte, fn func(fieldNum, wireType, varint uint64, raw []byte) bool) {
+	i := 0
+	n := len(data)
+	for i < n {
+		tag, next, ok := parseVarint(data, i)
+		if !ok || tag == 0 {
+			return
+		}
+		i = next
+		fnum := tag >> 3
+		wt := tag & 7
+		switch wt {
+		case 0:
+			val, nextV, okV := parseVarint(data, i)
+			if !okV {
+				return
+			}
+			i = nextV
+			if !fn(fnum, wt, val, nil) {
+				return
+			}
+		case 1:
+			if i+8 > n {
+				return
+			}
+			raw := data[i : i+8]
+			i += 8
+			if !fn(fnum, wt, 0, raw) {
+				return
+			}
+		case 2:
+			ln, nextL, okL := parseVarint(data, i)
+			if !okL {
+				return
+			}
+			i = nextL
+			if ln > uint64(n-i) {
+				return
+			}
+			end := i + int(ln)
+			raw := data[i:end]
+			i = end
+			if !fn(fnum, wt, 0, raw) {
+				return
+			}
+		case 5:
+			if i+4 > n {
+				return
+			}
+			raw := data[i : i+4]
+			i += 4
+			if !fn(fnum, wt, 0, raw) {
+				return
+			}
+		default:
+			return
+		}
+	}
+}
+
+func protoFirstVarint(data []byte, target uint64) uint64 {
+	var out uint64
+	walkProtoFields(data, func(fn, wt, v uint64, _ []byte) bool {
+		if fn == target {
+			if wt == 0 {
+				out = v
+			}
+			return false
+		}
+		return true
+	})
+	return out
+}
+
+func protoFirstBytes(data []byte, target uint64) []byte {
+	var out []byte
+	walkProtoFields(data, func(fn, wt, _ uint64, raw []byte) bool {
+		if fn == target {
+			if wt == 2 || wt == 1 || wt == 5 {
+				out = raw
+			}
+			return false
+		}
+		return true
+	})
+	return out
+}
+
+func protoFirstString(data []byte, target uint64) string {
+	b := protoFirstBytes(data, target)
+	if len(b) == 0 {
+		return ""
+	}
+	return string(b)
+}
+
+type protoUsageFields struct {
+	modelEnum uint64
+	input     int64
+	output    int64
+	cache     int64
+	botID     string
+	ts        int64
+	thinking  int64
+	resp      int64
+}
+
+func parseUsageProto(data []byte) protoUsageFields {
+	var u protoUsageFields
+	var seen uint16
+	const (
+		bitEnum  = 1 << 0
+		bitIn    = 1 << 1
+		bitOut   = 1 << 2
+		bitCache = 1 << 3
+		bitBot   = 1 << 4
+		bitTS    = 1 << 5
+		bitThink = 1 << 6
+		bitResp  = 1 << 7
+		allBits  = bitEnum | bitIn | bitOut | bitCache | bitBot | bitTS | bitThink | bitResp
+	)
+	walkProtoFields(data, func(fn, wt, v uint64, raw []byte) bool {
+		switch fn {
+		case 1:
+			if seen&bitEnum == 0 {
+				seen |= bitEnum
+				if wt == 0 {
+					u.modelEnum = v
+				}
+			}
+		case 2:
+			if seen&bitIn == 0 {
+				seen |= bitIn
+				if wt == 0 {
+					u.input = int64(v)
+				}
+			}
+		case 3:
+			if seen&bitOut == 0 {
+				seen |= bitOut
+				if wt == 0 {
+					u.output = int64(v)
+				}
+			}
+		case 5:
+			if seen&bitCache == 0 {
+				seen |= bitCache
+				if wt == 0 {
+					u.cache = int64(v)
+				}
+			}
+		case 7:
+			if seen&bitBot == 0 {
+				seen |= bitBot
+				if len(raw) > 0 {
+					u.botID = string(raw)
+				}
+			}
+		case 8:
+			if seen&bitTS == 0 {
+				seen |= bitTS
+				if wt == 0 {
+					u.ts = int64(v)
+				}
+			}
+		case 9:
+			if seen&bitThink == 0 {
+				seen |= bitThink
+				if wt == 0 {
+					u.thinking = int64(v)
+				}
+			}
+		case 10:
+			if seen&bitResp == 0 {
+				seen |= bitResp
+				if wt == 0 {
+					u.resp = int64(v)
+				}
+			}
+		}
+		return seen != allBits
+	})
+	return u
 }
 
 func parseProtoDict(data []byte) protoDict {

@@ -241,8 +241,8 @@
     }
   `;
 
-  // ---- Top Header Toolbar Dock CSS (Tone UI v12 minimal toolbar units) ----
-  const TOPBAR_CSS = THEME_VARS_CSS + `
+  // ---- Top Header Toolbar Dock CSS (Tone UI v1.3 minimal toolbar units) ----
+  const TOPBAR_CSS = `
     :host {
       display: inline-flex;
       align-items: center;
@@ -438,7 +438,7 @@
   `;
 
   // ---- Composer Inline Ring + Pulse Capsule CSS ----
-  const COMPOSER_CSS = THEME_VARS_CSS + `
+  const COMPOSER_CSS = `
     :host {
       display: inline-flex;
       align-items: center;
@@ -524,7 +524,7 @@
   `;
 
   // ---- Overlay Portal CSS: ToneGlass Floating Tooltip + Unified 4-Tab Popover ----
-  const OVERLAY_CSS = THEME_VARS_CSS + `
+  const OVERLAY_CSS = `
     :host {
       position: fixed;
       top: 0;
@@ -1695,7 +1695,9 @@
       }
       const chosen = (lowestAll && lowestAll.pct <= 15) ? lowestAll : (matching5h || lowestAll);
       if (chosen) {
-        const soon = Boolean(chosen.b.exhaustsBeforeReset && chosen.b.hoursUntilEmpty > 0 && (chosen.pct <= 50 || chosen.b.hoursUntilEmpty <= 6));
+        const minsEmpty = Number(chosen.b.minutesUntilEmpty || 0);
+        const hrsEmpty = Number(chosen.b.hoursUntilEmpty || 0);
+        const soon = Boolean(chosen.b.exhaustsBeforeReset && (minsEmpty > 0 || hrsEmpty > 0) && (chosen.pct <= 50 || (minsEmpty > 0 ? minsEmpty <= 360 : hrsEmpty <= 6)));
         return {
           label: zhShortWindow(chosen.b.name, chosen.b.window),
           pct: chosen.pct,
@@ -1747,6 +1749,21 @@
   let tipTimer = null;
   let currentTheme = detectHostTheme();
   let lastPopBodyKey = '';
+  let lastTopbarFp = '';
+  let lastTopbarLang = '';
+  let lastComposerCount = -1;
+  const sharedSheetCache = new Map();
+
+  function getConstructedSheet(cssText) {
+    if (typeof CSSStyleSheet === 'undefined') return null;
+    let sheet = sharedSheetCache.get(cssText);
+    if (!sheet) {
+      sheet = new CSSStyleSheet();
+      sheet.replaceSync(cssText);
+      sharedSheetCache.set(cssText, sheet);
+    }
+    return sheet;
+  }
 
   function createShadowHost(tag, id, css) {
     const host = document.createElement(tag);
@@ -1757,15 +1774,17 @@
     let styled = false;
     try {
       if (typeof CSSStyleSheet !== 'undefined' && shadow.adoptedStyleSheets) {
-        const sheet = new CSSStyleSheet();
-        sheet.replaceSync(css);
-        shadow.adoptedStyleSheets = [sheet];
-        styled = true;
+        const baseSheet = getConstructedSheet(THEME_VARS_CSS);
+        const partSheet = getConstructedSheet(css);
+        if (baseSheet && partSheet) {
+          shadow.adoptedStyleSheets = [baseSheet, partSheet];
+          styled = true;
+        }
       }
     } catch {}
     if (!styled) {
       const st = document.createElement('style');
-      st.textContent = css;
+      st.textContent = THEME_VARS_CSS + css;
       shadow.appendChild(st);
     }
     return { host, shadow };
@@ -2464,15 +2483,32 @@
     if (displayBuckets.length > 0) {
       const ringsHTML = displayBuckets.slice(0, 4).map((b) => {
         const pct = Math.max(0, Math.min(100, Number(b.pct || 0)));
-        const exhaustSoon = Boolean(!b.disabled && b.exhaustsBeforeReset && b.hoursUntilEmpty > 0 && (pct <= 50 || b.hoursUntilEmpty <= 6));
+        const minsEmpty = Number(b.minutesUntilEmpty || 0);
+        const hrsEmpty = Number(b.hoursUntilEmpty || 0);
+        const exhaustSoon = Boolean(!b.disabled && b.exhaustsBeforeReset && (minsEmpty > 0 || hrsEmpty > 0) && (pct <= 50 || (minsEmpty > 0 ? minsEmpty <= 360 : hrsEmpty <= 6)));
         const tier = quotaColorTier(pct, exhaustSoon);
         const resetShort = fmtResetShort(b.resetLeft);
         const resetLong = zhResetLeft(b.resetLeft);
+        let etaShort = '';
+        let etaLong = '';
+        if (exhaustSoon) {
+          if (minsEmpty > 0 && minsEmpty < 90) {
+            etaShort = `余 ~${Math.max(1, Math.round(minsEmpty))}m`;
+            etaLong = `${Math.max(1, Math.round(minsEmpty))}m`;
+          } else if (hrsEmpty > 0 && hrsEmpty < 1.5) {
+            const m = Math.max(1, Math.round(hrsEmpty * 60));
+            etaShort = `余 ~${m}m`;
+            etaLong = `${m}m`;
+          } else {
+            etaShort = `余 ~${hrsEmpty < 10 ? hrsEmpty.toFixed(1) : Math.round(hrsEmpty)}h`;
+            etaLong = `${hrsEmpty.toFixed(1)}h`;
+          }
+        }
         const sub = b.disabled
           ? '受限'
           : exhaustSoon
-            ? `约 ${b.hoursUntilEmpty < 10 ? b.hoursUntilEmpty.toFixed(1) : Math.round(b.hoursUntilEmpty)}h`
-            : (resetShort || (data.cachedQuota ? '缓存' : ''));
+            ? etaShort
+            : (resetShort ? `${resetShort}↻` : (data.cachedQuota ? '缓存' : ''));
         const subCls = b.disabled ? '' : (exhaustSoon ? 'warn' : (pct <= 0.1 ? 'danger' : ''));
         const tipParts = [
           b.name || shortBucketLabel(b),
@@ -2480,7 +2516,15 @@
         ];
         if (resetLong) tipParts.push(resetLong);
         else if (data.cachedQuota) tipParts.push('离线快照');
-        if (exhaustSoon) tipParts.push(`按当前速率预计 ${b.hoursUntilEmpty.toFixed(1)} 小时用完`);
+        if (exhaustSoon && etaLong) {
+          let clock = '';
+          if (Number(b.exhaustAtUnix || 0) > 0) {
+            try {
+              clock = new Date(Number(b.exhaustAtUnix) * 1000).toLocaleTimeString(currentLang === 'en' ? 'en-US' : 'zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+            } catch {}
+          }
+          tipParts.push(`预计 ${etaLong} 后耗尽${clock ? ` (${clock})` : ''}`);
+        }
         return renderRingItem({
           pct,
           label: shortBucketLabel(b),
@@ -3077,15 +3121,34 @@
   // ---- Update Topbar Widgets ----
   function renderTopbar(host, data) {
     const s = host.shadowRoot;
-    if (!s) return;
+    if (!s) return false;
 
     const stCls = zhStateClass(data.state);
+    const badgeTxt = zhBadge(data.badge);
+    const q = pickCapsuleQuota(data);
+    const cid = getUrlCascadeId() || data.activeCascadeId;
+    const c = (cid && data.cascadeContexts?.[cid]) || null;
+    const cMax = Number(c?.max ?? data.contextMax ?? 0);
+    const cPct = cMax > 0 ? Math.max(0, Math.min(100, Number(c?.pct ?? data.contextPct ?? 0))) : 0;
+    const cComp = Boolean(c?.compacted ?? data.compacted);
+    const tps = Number(c?.lastTps || data.lastTps || 0);
+    const costTxt = String(data.todayCostLabel || '$0.00');
+
+    const fp = [
+      stCls, badgeTxt,
+      q ? `${q.label}:${Math.round(q.pct)}:${q.exhausting ? 1 : 0}` : 'none',
+      cMax > 0 ? `${Math.round(cPct)}:${cComp ? 1 : 0}:${data.contextWarnPct || 80}` : 'idle',
+      tps > 0 ? tps.toFixed(1) : '--',
+      costTxt,
+    ].join('|');
+    if (lastTopbarFp === fp) return false;
+    lastTopbarFp = fp;
+
     const dot = s.getElementById('tb-dot');
     dot.className = 'dot' + (stCls ? ' ' + stCls : '');
-    s.getElementById('tb-badge').textContent = zhBadge(data.badge);
+    s.getElementById('tb-badge').textContent = badgeTxt;
 
     // Quota ring
-    const q = pickCapsuleQuota(data);
     const qValEl = s.getElementById('tb-q-val');
     const qLblEl = s.getElementById('tb-q-lbl');
     const qAlert = s.getElementById('tb-q-alert');
@@ -3105,11 +3168,6 @@
     }
 
     // Context ring (isolated per URL conversation)
-    const cid = getUrlCascadeId() || data.activeCascadeId;
-    const c = (cid && data.cascadeContexts?.[cid]) || null;
-    const cMax = Number(c?.max ?? data.contextMax ?? 0);
-    const cPct = cMax > 0 ? Math.max(0, Math.min(100, Number(c?.pct ?? data.contextPct ?? 0))) : 0;
-    const cComp = Boolean(c?.compacted ?? data.compacted);
     const cValEl = s.getElementById('tb-c-val');
     if (cMax > 0) {
       const cTier = contextColorTier(cPct, data.contextWarnPct, cComp);
@@ -3123,9 +3181,9 @@
     }
 
     // Generation Speed & Cost
-    const tps = Number(c?.lastTps || data.lastTps || 0);
     s.getElementById('tb-tps').textContent = tps > 0 ? `${tps.toFixed(1)} t/s` : '-- t/s';
-    s.getElementById('tb-cost').textContent = String(data.todayCostLabel || '$0.00');
+    s.getElementById('tb-cost').textContent = costTxt;
+    return true;
   }
 
   // ---- Global Observers (DOM self-healing, ResizeObserver, Theme sync, Outside Click) ----
@@ -3193,10 +3251,13 @@
       themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'class', 'data-theme'] });
 
       let lastDomRelayoutAt = 0;
+      const liveComposerFooters = typeof document.getElementsByClassName === 'function'
+        ? document.getElementsByClassName('agy-composer-footer')
+        : null;
       domObserver = new MutationObserver(() => {
         // Strict O(1) guard BEFORE any heavy querySelector / findTitlebarAndToolbar():
-        // streaming LLM output fires dozens of childList mutations per second, so all
-        // titlebar/toolbar lookups are deferred into throttled rAF via scheduleRelayout().
+        // streaming LLM output fires dozens of childList mutations per second. Skip relayout
+        // completely unless our HUD detached, URL changed, composer count changed, or popover is open.
         const host = document.getElementById(HOST_ID);
         if (!host || !host.isConnected) {
           if (domRelayoutTimer) {
@@ -3207,13 +3268,19 @@
           scheduleRelayout();
           return;
         }
-        if (relayoutRAF || domRelayoutTimer) return;
         const curUrlCid = getUrlCascadeId();
         const urlChanged = curUrlCid !== lastObservedUrlCid;
         if (urlChanged) lastObservedUrlCid = curUrlCid;
+        const curFooterCount = liveComposerFooters ? liveComposerFooters.length : -1;
+        const footerChanged = curFooterCount !== lastComposerCount;
+        if (footerChanged) lastComposerCount = curFooterCount;
+        if (!urlChanged && !footerChanged && !popoverOpen) {
+          return;
+        }
+        if (relayoutRAF || domRelayoutTimer) return;
         const now = Date.now();
-        const throttleMs = (popoverOpen || urlChanged) ? 280 : 900;
-        if (urlChanged || now - lastDomRelayoutAt >= throttleMs) {
+        const throttleMs = (popoverOpen || urlChanged || footerChanged) ? 280 : 900;
+        if (urlChanged || footerChanged || now - lastDomRelayoutAt >= throttleMs) {
           lastDomRelayoutAt = now;
           scheduleRelayout();
         } else {
@@ -3322,13 +3389,32 @@
   function translateHudText(raw) {
     if (!raw || !/[\u4e00-\u9fff]/.test(raw)) return raw;
     const trimmed = raw.trim();
-    // Exact static-label dictionary lookup only — never run broad single-char regex
-    // substitutions that can corrupt user conversation titles or snippets.
-    const exact = HUD_EN_EXACT[trimmed];
-    if (!exact) return raw;
+    // Exact static-label lookup + strictly anchored dynamic HUD tooltip patterns
+    // (never broad substring substitutions that can corrupt user conversation titles).
+    let translated = HUD_EN_EXACT[trimmed];
+    if (!translated) {
+      translated = trimmed
+        .replace(/^余 ~(\d+m|[\d.]+h)$/, '~$1 left')
+        .replace(/^约 ([\d.]+h)$/, '~$1 left')
+        .replace(/^预计 (\d+m|[\d.]+h) 后耗尽 \(([^)]+)\)$/, 'Empty in ~$1 ($2)')
+        .replace(/^预计 (\d+m|[\d.]+h) 后耗尽$/, 'Empty in ~$1')
+        .replace(/^按当前速率预计 ([\d.]+) 小时用完$/, 'Empty in ~$1h at current pace')
+        .replace(/^上下文 · (.+)$/, 'Context · $1')
+        .replace(/^当前模型$/, 'Active model')
+        .replace(/^已用完$/, 'Exhausted')
+        .replace(/^Gemini 周$/, 'Gemini W')
+        .replace(/^Claude 周$/, 'Claude W')
+        .replace(/^Gemini 日$/, 'Gemini D')
+        .replace(/^Claude 日$/, 'Claude D')
+        .replace(/^最低 (\d+%)$/, 'Lowest $1')
+        .replace(/^(.+)后重置$/, 'Resets in $1')
+        .replace(/^(.*·\s*)?缓存 (\d+%)$/, (_, p, pct) => `${p || ''}Cache ${pct}`)
+        .replace(/^(\d{4}-\d{2}-\d{2}) · (\d+) 次 · (.+)$/, '$1 · $2 calls · $3');
+      if (translated === trimmed) return raw;
+    }
     const lead = raw.match(/^\s*/)[0];
     const trail = raw.match(/\s*$/)[0];
-    return lead + exact + trail;
+    return lead + translated + trail;
   }
 
   function isSkippedI18nNode(el) {
@@ -3363,23 +3449,32 @@
     if (!data) return;
     latestData = data;
     const hudLang = resolveHudLang(data);
+    const langChanged = hudLang !== currentLang;
     currentLang = hudLang;
     ensureGlobalListeners();
-    applyThemeToAllHosts(true);
+    applyThemeToAllHosts(false);
     const topHost = ensureTopbarHost(data.position);
-    renderTopbar(topHost, data);
-    if (topHost && topHost.shadowRoot) localizeShadowTree(topHost.shadowRoot, hudLang);
+    const topChanged = renderTopbar(topHost, data);
+    if (hudLang === 'en' && topHost && topHost.shadowRoot && (topChanged || langChanged || lastTopbarLang !== hudLang)) {
+      localizeShadowTree(topHost.shadowRoot, hudLang);
+      lastTopbarLang = hudLang;
+    } else if (hudLang !== 'en') {
+      lastTopbarLang = hudLang;
+    }
     syncComposerCapsules(data);
-    if (hudLang === 'en') {
+    if (hudLang === 'en' && (topChanged || langChanged)) {
       for (const ch of document.querySelectorAll(`[${COMPOSER_ATTR}]`)) {
         if (ch.shadowRoot) localizeShadowTree(ch.shadowRoot, hudLang);
       }
     }
     if (popoverOpen) {
       rebindDetachedAnchor();
+      const prevPopKey = lastPopBodyKey;
       renderPopover();
-      const ov = document.getElementById(OVERLAY_ID);
-      if (ov && ov.shadowRoot) localizeShadowTree(ov.shadowRoot, hudLang);
+      if (hudLang === 'en' && (lastPopBodyKey !== prevPopKey || langChanged)) {
+        const ov = document.getElementById(OVERLAY_ID);
+        if (ov && ov.shadowRoot) localizeShadowTree(ov.shadowRoot, hudLang);
+      }
     }
   };
 
@@ -3415,6 +3510,9 @@
     tipTargetEl = null;
     latestData = null;
     lastPopBodyKey = '';
+    lastTopbarFp = '';
+    lastTopbarLang = '';
+    lastComposerCount = -1;
     lastObservedUrlCid = '';
     observedTitlebarEl = null;
     observedBodyEl = null;

@@ -155,13 +155,17 @@ func PruneIdlePoolEntries(pool *PoolState, limit int, now time.Time) int {
 }
 
 func (e *Engine) latestTaskUnfinishedConvIDs() map[string]bool {
+	return latestTaskUnfinishedConvIDsFrom(e.ListAllTasks())
+}
+
+func latestTaskUnfinishedConvIDsFrom(tasks []TaskState) map[string]bool {
 	type rec struct {
 		startedTS float64
 		status    string
 		appState  string
 	}
 	latest := map[string]rec{}
-	for _, st := range e.ListAllTasks() {
+	for _, st := range tasks {
 		if st.ConvID == "" {
 			continue
 		}
@@ -308,8 +312,14 @@ func (e *Engine) ReleasePoolLease(ctx context.Context, convID string, ownerPID i
 
 // BuildPoolSummary builds a rich, UI-ready summary of all pool slots without acquiring locks.
 func (e *Engine) BuildPoolSummary(now time.Time) PoolSummary {
+	return e.BuildPoolSummaryWithTasks(now, e.ListAllTasks())
+}
+
+// BuildPoolSummaryWithTasks builds a pool summary reusing a pre-scanned task slice so
+// callers such as Manager.Snapshot avoid scanning tasks/*.json twice.
+func (e *Engine) BuildPoolSummaryWithTasks(now time.Time, tasks []TaskState) PoolSummary {
 	pool := e.LoadPool()
-	unfinished := e.latestTaskUnfinishedConvIDs()
+	unfinished := latestTaskUnfinishedConvIDsFrom(tasks)
 	nowTS := float64(now.UnixNano()) / 1e9
 
 	summary := PoolSummary{

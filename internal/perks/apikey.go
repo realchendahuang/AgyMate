@@ -18,6 +18,8 @@ import (
 
 const defaultGeminiAPIBase = "https://generativelanguage.googleapis.com"
 
+var defaultGeminiAPIHTTPClient = &http.Client{Timeout: 10 * time.Second}
+
 // DefaultKeyFilePath returns the local 0600 file path storing the user's GEMINI_API_KEY.
 func DefaultKeyFilePath() string {
 	return filepath.Join(filepath.Dir(config.ConfigPath()), "gemini_api_key")
@@ -139,7 +141,7 @@ func VerifyAPIKey(ctx context.Context, rawKey, source, envVar, baseURL string, h
 		baseURL = defaultGeminiAPIBase
 	}
 	if hc == nil {
-		hc = &http.Client{Timeout: 10 * time.Second}
+		hc = defaultGeminiAPIHTTPClient
 	}
 
 	endpoint := strings.TrimRight(baseURL, "/") + "/v1beta/models?pageSize=50"

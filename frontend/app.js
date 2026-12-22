@@ -44,6 +44,16 @@
     toneMotion: 'normal',
     defaultChartMeta: '',
     syncMeta: '',
+    recommend: null,
+  };
+  let lastRecommendFetchAt = 0;
+  let recommendInFlight = false;
+  const renderFp = {
+    overviewKpis: '',
+    instanceGrid: '',
+    colabRadar: '',
+    dockRadar: '',
+    recommendStrip: '',
   };
 
   function activeLocale() {
@@ -402,9 +412,47 @@
     const mins = Math.floor(diff / 60);
     const hrs = Math.floor(mins / 60);
     const days = Math.floor(hrs / 24);
-    if (days > 0) return `${days}d`;
-    if (hrs > 0) return `${hrs}h`;
-    return `${Math.max(1, mins)}m`;
+    if (days > 0) return `${days}d↻`;
+    if (hrs > 0) return `${hrs}h↻`;
+    return `${Math.max(1, mins)}m↻`;
+  }
+
+  function fmtExhaustShort(b) {
+    if (!b) return '';
+    const mins = Number(b.minutesUntilEmpty || 0);
+    if (mins > 0 && mins < 90) {
+      return `余 ~${Math.max(1, Math.round(mins))}m`;
+    }
+    const hrs = Number(b.hoursUntilEmpty || 0);
+    if (hrs > 0) {
+      if (hrs < 1.5) return `余 ~${Math.max(1, Math.round(hrs * 60))}m`;
+      return `余 ~${hrs < 10 ? hrs.toFixed(1) : Math.round(hrs)}h`;
+    }
+    return '';
+  }
+
+  function fmtExhaustTip(b) {
+    if (!b) return '';
+    const mins = Number(b.minutesUntilEmpty || 0);
+    const hrs = Number(b.hoursUntilEmpty || 0);
+    const etaUnix = Number(b.exhaustAtUnix || 0);
+    const pace = Number(b.paceRatio || 0);
+    let dur = '';
+    if (mins > 0 && mins < 90) {
+      dur = `${Math.max(1, Math.round(mins))}m`;
+    } else if (hrs > 0) {
+      dur = hrs < 1.5 ? `${Math.max(1, Math.round(hrs * 60))}m` : `${hrs.toFixed(1)}h`;
+    }
+    if (!dur) return '';
+    let clock = '';
+    if (etaUnix > 0) {
+      try {
+        clock = new Date(etaUnix * 1000).toLocaleTimeString(activeLocale(), { hour: '2-digit', minute: '2-digit', hour12: false });
+      } catch {}
+    }
+    const parts = [`预计 ${dur} 后耗尽${clock ? ` (${clock})` : ''}`];
+    if (pace >= 1.15) parts.push(`速率 ${pace.toFixed(1)}×`);
+    return parts.join(' · ');
   }
 
   function localizeQuotaGroupShort(groupRaw) {
@@ -417,13 +465,13 @@
   }
 
   const RING_C = 2 * Math.PI * 23; // ~144.513
-  function renderRingItem({ pct, label, sub = '', subWarn = false, tone = '', tipTitle = '', tip = '' }) {
+  function renderRingItem({ ringKey = '', pct, label, sub = '', subWarn = false, tone = '', tipTitle = '', tip = '' }) {
     const p = Math.max(0, Math.min(100, Number(pct || 0)));
     const offset = (RING_C * (1 - p / 100)).toFixed(2);
     const arcCls = [tone, p <= 0.1 ? 'empty' : ''].filter(Boolean).join(' ');
     const pctCls = (tone === 'danger' || tone === 'warn') ? tone : '';
     return `
-      <div class="ring-item"${tipTitle ? ` data-tip-title="${esc(tipTitle)}"` : ''}${tip ? ` data-tip="${esc(tip)}"` : ''}>
+      <div class="ring-item"${ringKey ? ` data-ring-key="${esc(ringKey)}"` : ''}${tipTitle ? ` data-tip-title="${esc(tipTitle)}"` : ''}${tip ? ` data-tip="${esc(tip)}"` : ''}>
         <div class="ring-wrap">
           <svg class="ring-svg" viewBox="0 0 56 56" aria-hidden="true">
             <circle class="ring-track" cx="28" cy="28" r="23"></circle>
@@ -433,7 +481,7 @@
         </div>
         <div class="ring-meta">
           <span class="ring-lbl">${esc(label)}</span>
-          ${sub ? `<span class="ring-sub${subWarn ? ' warn' : ''}">${esc(sub)}</span>` : ''}
+          <span class="ring-sub${subWarn ? ' warn' : ''}"${sub ? '' : ' hidden'}>${esc(sub)}</span>
         </div>
       </div>`;
   }
@@ -1005,10 +1053,11 @@
     if (!modalEl) return;
     hideTip(true);
     closePop();
+    modalEl.__modalGen = (modalEl.__modalGen || 0) + 1;
     const prevFocus = document.activeElement;
     modalEl.classList.remove('closing');
     modalEl.hidden = false;
-    document.body.classList.add('modal-open');
+    document.body.classList.add('scroll-locked');
 
     const existingIdx = modalStack.findIndex((m) => m.el === modalEl);
     if (existingIdx >= 0) modalStack.splice(existingIdx, 1);
@@ -1018,9 +1067,10 @@
       clearTimeout(openFocusTimer);
       openFocusTimer = null;
     }
+    const openGen = modalEl.__modalGen;
     openFocusTimer = setTimeout(() => {
       openFocusTimer = null;
-      if (modalEl.hidden) return;
+      if (modalEl.hidden || modalEl.__modalGen !== openGen) return;
       const target = focusEl || getFocusableElements(modalEl)[0];
       if (target && typeof target.focus === 'function') {
         target.focus({ preventScroll: true });
@@ -1031,6 +1081,8 @@
   function closeModal(modalEl, immediate = false) {
     if (!modalEl || modalEl.hidden) return;
     if (modalBusy) return;
+    if (!immediate && modalEl.classList.contains('closing')) return;
+    const gen = (modalEl.__modalGen = (modalEl.__modalGen || 0) + 1);
     if (openFocusTimer) {
       clearTimeout(openFocusTimer);
       openFocusTimer = null;
@@ -1040,23 +1092,47 @@
     const idx = modalStack.findIndex((m) => m.el === modalEl);
     const entry = idx >= 0 ? modalStack.splice(idx, 1)[0] : null;
 
+    let finished = false;
     const finish = () => {
+      if (finished || modalEl.__modalGen !== gen) return;
+      finished = true;
       modalEl.classList.remove('closing');
       modalEl.hidden = true;
       if (modalStack.length === 0) {
-        document.body.classList.remove('modal-open');
+        document.body.classList.remove('scroll-locked');
       }
       if (entry && entry.prevFocus && typeof entry.prevFocus.focus === 'function' && entry.prevFocus.isConnected) {
         try { entry.prevFocus.focus({ preventScroll: true }); } catch {}
       }
     };
 
-    const reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reduceMotion = (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+      || document.documentElement.dataset.toneMotion === 'instant';
     if (immediate || reduceMotion) {
       finish();
     } else {
       modalEl.classList.add('closing');
-      setTimeout(finish, 110);
+      const anims = typeof modalEl.getAnimations === 'function'
+        ? modalEl.getAnimations({ subtree: true }).filter((a) => {
+            if (a.playState !== 'running' && a.playState !== 'pending') return false;
+            const timing = a.effect && typeof a.effect.getTiming === 'function' ? a.effect.getTiming() : null;
+            return !timing || timing.iterations !== Infinity;
+          })
+        : [];
+      if (anims.length > 0) {
+        Promise.all(anims.map((a) => a.finished.catch(() => {}))).then(finish);
+        if (document.hidden) {
+          const checkStall = () => {
+            if (finished || modalEl.__modalGen !== gen) return;
+            const advancing = anims.some((a) => a.playState === 'running' && (Number(a.currentTime) || 0) > 0);
+            if (!advancing) finish();
+            else setTimeout(checkStall, 250);
+          };
+          setTimeout(checkStall, 300);
+        }
+      } else {
+        finish();
+      }
     }
   }
 
@@ -1511,10 +1587,15 @@
     const raw = String(location.hash || '').replace(/^#\/?/, '').trim();
     if (!raw) return null;
     const qIdx = raw.indexOf('?');
-    const viewPart = (qIdx >= 0 ? raw.slice(0, qIdx) : raw).toLowerCase();
+    let viewPart = (qIdx >= 0 ? raw.slice(0, qIdx) : raw).toLowerCase();
+    if (viewPart === 'profiles') viewPart = 'overview';
     if (!VALID_VIEWS.has(viewPart)) return null;
     const params = qIdx >= 0 ? new URLSearchParams(raw.slice(qIdx + 1)) : new URLSearchParams();
-    return { view: viewPart, workspace: params.get('workspace') || '' };
+    return {
+      view: viewPart,
+      workspace: params.get('workspace') || '',
+      action: params.get('action') || '',
+    };
   }
 
   function syncHashRoute() {
@@ -1633,37 +1714,51 @@
 
     const subUsd = roi.subUsd || 0;
     const acctCount = accounts.length || instances.length;
-    const roiKpiHtml = subUsd > 0
-      ? `<div class="kpi" data-tip="订阅基准 ${fmtMoney(subUsd)} · ${acctCount} 个账号">
-          <div class="kpi-head"><span class="kpi-label">本月回本</span></div>
-          <div class="kpi-val"><b>${fmtMoney(roi.allMonthUsd)}</b><span class="kpi-pill">${(roi.roiMultiple || 0).toFixed(1)}×</span></div>
-          <span class="kpi-sub">基准 ${fmtMoney(subUsd)}</span>
-        </div>`
-      : `<div class="kpi" data-tip="${acctCount} 个账号 · 在线 ${onlineInstances}/${instances.length}">
-          <div class="kpi-head"><span class="kpi-label">本月累计</span></div>
-          <div class="kpi-val"><b>${fmtMoney(roi.allMonthUsd)}</b></div>
-          <span class="kpi-sub">${acctCount} 个账号</span>
-        </div>`;
+    const burnRateLabel = Number(burn.usdPerHour || 0) >= 0.01 ? ` · ${fmtMoney(burn.usdPerHour)}/h` : '';
+    const kpiFp = [
+      state.currency, state.usdToCny,
+      sum.totalUsd, sum.calls, sum.cacheHitRate, sum.savedByCacheUsd,
+      burn.usdPerHour, burn.tokensPerMin,
+      subUsd, roi.allMonthUsd, roi.roiMultiple,
+      runCount, waitCount, onlineAccounts, acctCount, onlineInstances, instances.length,
+    ].join('|');
 
-    $('overview-kpis').innerHTML = `
-      <div class="kpi" data-tip="15m 速率 ${fmtMoney(burn.usdPerHour)}/h · ${fmtTokens(burn.tokensPerMin)}/m">
-        <div class="kpi-head"><span class="kpi-label">今日消费</span></div>
-        <div class="kpi-val"><b>${fmtMoney(sum.totalUsd)}</b></div>
-        <span class="kpi-sub">${(sum.calls || 0).toLocaleString()} 次调用</span>
-      </div>
-      ${roiKpiHtml}
-      <div class="kpi" data-tip="运行中 ${runCount} · 待确认 ${waitCount}">
-        <div class="kpi-head"><span class="kpi-label">活跃会话</span></div>
-        <div class="kpi-val"><b>${runCount + waitCount}</b>${waitCount > 0 ? `<span class="kpi-pill warn">${waitCount} 待确认</span>` : ''}</div>
-        <span class="kpi-sub">在线 ${onlineAccounts}/${acctCount}</span>
-      </div>
-      <div class="kpi" data-tip="已省 ${fmtMoney(sum.savedByCacheUsd)}">
-        <div class="kpi-head"><span class="kpi-label">缓存命中</span></div>
-        <div class="kpi-val"><b>${(sum.cacheHitRate || 0).toFixed(1)}%</b></div>
-        <span class="kpi-sub">省 ${fmtMoney(sum.savedByCacheUsd)}</span>
-      </div>
-    `;
+    if (renderFp.overviewKpis !== kpiFp) {
+      renderFp.overviewKpis = kpiFp;
+      const roiKpiHtml = subUsd > 0
+        ? `<div class="kpi" data-tip="订阅基准 ${fmtMoney(subUsd)} · ${acctCount} 个账号">
+            <div class="kpi-head"><span class="kpi-label">本月回本</span></div>
+            <div class="kpi-val"><b>${fmtMoney(roi.allMonthUsd)}</b><span class="kpi-pill">${(roi.roiMultiple || 0).toFixed(1)}×</span></div>
+            <span class="kpi-sub">基准 ${fmtMoney(subUsd)}</span>
+          </div>`
+        : `<div class="kpi" data-tip="${acctCount} 个账号 · 在线 ${onlineInstances}/${instances.length}">
+            <div class="kpi-head"><span class="kpi-label">本月累计</span></div>
+            <div class="kpi-val"><b>${fmtMoney(roi.allMonthUsd)}</b></div>
+            <span class="kpi-sub">${acctCount} 个账号</span>
+          </div>`;
 
+      $('overview-kpis').innerHTML = `
+        <div class="kpi" data-tip="15m 速率 ${fmtMoney(burn.usdPerHour)}/h · ${fmtTokens(burn.tokensPerMin)}/m">
+          <div class="kpi-head"><span class="kpi-label">今日消费</span></div>
+          <div class="kpi-val"><b>${fmtMoney(sum.totalUsd)}</b></div>
+          <span class="kpi-sub">${(sum.calls || 0).toLocaleString()} 次调用${burnRateLabel}</span>
+        </div>
+        ${roiKpiHtml}
+        <div class="kpi" data-tip="运行中 ${runCount} · 待确认 ${waitCount}">
+          <div class="kpi-head"><span class="kpi-label">活跃会话</span></div>
+          <div class="kpi-val"><b>${runCount + waitCount}</b>${waitCount > 0 ? `<span class="kpi-pill warn">${waitCount} 待确认</span>` : ''}</div>
+          <span class="kpi-sub">在线 ${onlineAccounts}/${acctCount}</span>
+        </div>
+        <div class="kpi" data-tip="已省 ${fmtMoney(sum.savedByCacheUsd)}">
+          <div class="kpi-head"><span class="kpi-label">缓存命中</span></div>
+          <div class="kpi-val"><b>${(sum.cacheHitRate || 0).toFixed(1)}%</b></div>
+          <span class="kpi-sub">省 ${fmtMoney(sum.savedByCacheUsd)}</span>
+        </div>
+      `;
+    }
+
+    renderRecommendStrip(ov);
+    refreshQuotaRecommend(false);
     renderColabRadar(ov.colab);
     renderDockRadar(ov.dock, accounts);
     renderVersionSyncBanner(ov);
@@ -1709,6 +1804,31 @@
     };
 
     const gridEl = $('instance-grid');
+
+    // Compute lightweight fingerprint so identical SSE ticks skip all DOM & i18n work.
+    const gridFp = JSON.stringify([
+      state.currency,
+      state.usdToCny,
+      accounts.map((a) => [
+        a.key, a.displayName, a.planName, a.onlineCount, a.liveState, a.activeSessions,
+        Math.round((a.todayUsd || 0) * 100), Math.round(a.todayTokens || 0), Math.round(a.todayCacheHitRate || 0),
+        a.cachedQuota ? 1 : 0,
+        (a.buckets || []).filter((b) => !b.disabled).slice(0, 4).map((b) => [
+          b.groupName, b.window, Math.round((b.remainingPct || 0) * 10),
+          Math.floor((b.resetUnix || 0) / 60),
+          b.exhaustsBeforeReset ? 1 : 0,
+          Math.round((b.minutesUntilEmpty || (b.hoursUntilEmpty || 0) * 60)),
+          Math.round((b.paceRatio || 0) * 10),
+        ]),
+        a.context ? [a.context.cascadeId, Math.round((a.context.usagePct || 0) * 10), Math.round((a.context.estimatedTokensUsed || 0) / 100)] : null,
+        (a.instances || []).map((s) => [s.id, s.running ? 1 : 0, s.cdpPort || 0, s.liveState, s.accountMismatch || '', s.hostKeychainLinked ? 1 : 0, s.versionStale ? 1 : 0, s.runtimeStale ? 1 : 0]),
+      ]),
+    ]);
+    if (renderFp.instanceGrid === gridFp) {
+      return;
+    }
+    renderFp.instanceGrid = gridFp;
+
     const openFolds = new Set(
       Array.from(gridEl.querySelectorAll('details.acct-slots-fold[open][data-acct-fold]'))
         .map((d) => d.dataset.acctFold),
@@ -1726,6 +1846,131 @@
       return prefixCounts[p.toLowerCase()] === 1 ? p : s;
     };
 
+    const buildAccountRingsData = (acct) => {
+      const activeBuckets = sortQuotaBuckets(acct.buckets || []).filter((b) => !b.disabled);
+      const list = activeBuckets.slice(0, 4).map((b) => {
+        const pct = Math.max(0, Math.min(100, b.remainingPct || 0));
+        const minsEmpty = Number(b.minutesUntilEmpty || 0);
+        const hrsEmpty = Number(b.hoursUntilEmpty || 0);
+        const exhaustSoon = Boolean(b.exhaustsBeforeReset && (minsEmpty > 0 || hrsEmpty > 0) && (pct <= 50 || (minsEmpty > 0 ? minsEmpty <= 360 : hrsEmpty <= 6)));
+        const tone = pct <= 15 ? 'danger' : (pct <= 35 || exhaustSoon) ? 'warn' : '';
+        const reset = fmtResetLeft(b.resetUnix);
+        const resetShort = fmtResetShort(b.resetUnix);
+        const resetText = reset ? (reset === '即将重置' ? reset : `${reset}后重置`) : (acct.cachedQuota ? '离线快照' : '');
+        const exhaustText = exhaustSoon ? fmtExhaustTip(b) : '';
+        const grp = localizeQuotaGroupShort(b.groupName);
+        const win = localizeQuotaWindow(b);
+        const ringLbl = grp ? `${grp} ${win}` : win;
+        const ringSub = exhaustSoon ? fmtExhaustShort(b) : resetShort;
+        const qName = localizeQuotaName(b);
+        const qTip = [resetText, exhaustText].filter(Boolean).join(' · ') || '配额正常';
+        return {
+          ringKey: `q:${b.groupName || ''}:${b.window || ''}`,
+          pct,
+          label: ringLbl,
+          sub: ringSub,
+          subWarn: exhaustSoon,
+          tone,
+          tipTitle: qName,
+          tip: qTip,
+        };
+      });
+      const ctx = acct.context;
+      if (ctx) {
+        const cpct = Math.max(0, Math.min(100, ctx.usagePct || 0));
+        const cTone = cpct >= 80 ? 'danger' : cpct >= 60 ? 'warn' : 'ctx';
+        const ctxTitle = ctx.title || ctx.cascadeId || '当前会话';
+        list.push({
+          ringKey: 'ctx',
+          pct: cpct,
+          label: '上下文',
+          sub: fmtTokens(ctx.estimatedTokensUsed),
+          subWarn: false,
+          tone: cTone,
+          tipTitle: ctxTitle,
+          tip: `${ctx.model ? `${ctx.model} · ` : ''}${fmtTokens(ctx.estimatedTokensUsed)} / ${fmtTokens(ctx.maxContextTokens)}`,
+        });
+      }
+      return list;
+    };
+
+    // Fast path: zero-flicker in-place SVG & metric patching when card/ring/slot topology is unchanged.
+    const existingCards = Array.from(gridEl.children).filter((el) => el.matches && el.matches('article.subscription-card[data-acct-key]'));
+    const canPatchInPlace = accounts.length > 0 && existingCards.length === accounts.length && accounts.every((acct, idx) => {
+      const card = existingCards[idx];
+      if (!card || card.dataset.acctKey !== String(acct.key || '')) return false;
+      const slots = acct.instances || [];
+      const structSig = [
+        (acct.onlineCount || 0) > 0 ? 1 : 0,
+        acct.liveState || '',
+        acct.activeSessions || 0,
+        acct.planName || '',
+        slots.map((s) => `${s.id}:${s.running ? 1 : 0}:${s.cdpPort ? 1 : 0}:${s.accountMismatch || ''}:${s.hostKeychainLinked ? 1 : 0}:${s.versionStale ? 1 : 0}:${s.runtimeStale ? 1 : 0}`).join(','),
+        buildAccountRingsData(acct).map((r) => r.ringKey).join(','),
+        (Number(acct.todayUsd || 0) > 0 || Number(acct.todayTokens || 0) > 0) ? 1 : 0,
+      ].join('|');
+      return card.dataset.structSig === structSig;
+    });
+
+    if (canPatchInPlace) {
+      accounts.forEach((acct, idx) => {
+        const card = existingCards[idx];
+        const ringsData = buildAccountRingsData(acct);
+        ringsData.forEach((r) => {
+          const itemEl = card.querySelector(`.ring-item[data-ring-key="${CSS.escape(r.ringKey)}"]`);
+          if (!itemEl) return;
+          const p = Math.max(0, Math.min(100, Number(r.pct || 0)));
+          const offset = (RING_C * (1 - p / 100)).toFixed(2);
+          const arcCls = ['ring-arc', r.tone, p <= 0.1 ? 'empty' : ''].filter(Boolean).join(' ');
+          const pctCls = ['ring-pct', (r.tone === 'danger' || r.tone === 'warn') ? r.tone : ''].filter(Boolean).join(' ');
+          const arcEl = itemEl.querySelector('.ring-arc');
+          if (arcEl) {
+            if (arcEl.getAttribute('stroke-dashoffset') !== offset) arcEl.setAttribute('stroke-dashoffset', offset);
+            if (arcEl.getAttribute('class') !== arcCls) arcEl.setAttribute('class', arcCls);
+          }
+          const pctEl = itemEl.querySelector('.ring-pct');
+          const pctTxt = `${p.toFixed(0)}%`;
+          if (pctEl) {
+            if (pctEl.textContent !== pctTxt) pctEl.textContent = pctTxt;
+            if (pctEl.className !== pctCls) pctEl.className = pctCls;
+          }
+          const subEl = itemEl.querySelector('.ring-sub');
+          if (subEl) {
+            const subCls = r.subWarn ? 'ring-sub warn' : 'ring-sub';
+            if (subEl.className !== subCls) subEl.className = subCls;
+            subEl.hidden = !r.sub;
+            if (r.sub && subEl.dataset.rawText !== r.sub) {
+              subEl.dataset.rawText = r.sub;
+              subEl.textContent = r.sub;
+            }
+          }
+          if (r.tipTitle && itemEl.dataset.rawTipTitle !== r.tipTitle) {
+            itemEl.dataset.rawTipTitle = r.tipTitle;
+            itemEl.dataset.tipTitle = r.tipTitle;
+          }
+          if (r.tip && itemEl.dataset.rawTip !== r.tip) {
+            itemEl.dataset.rawTip = r.tip;
+            itemEl.dataset.tip = r.tip;
+          }
+        });
+        const usageEl = card.querySelector('[data-acct-usage]');
+        if (usageEl) {
+          const nextUsage = `今日 ${fmtMoney(acct.todayUsd)}`;
+          const nextTip = `吞吐 ${fmtTokens(acct.todayTokens)} · 命中 ${(acct.todayCacheHitRate || 0).toFixed(0)}%`;
+          if (usageEl.dataset.rawText !== nextUsage) {
+            usageEl.dataset.rawText = nextUsage;
+            usageEl.textContent = nextUsage;
+          }
+          if (usageEl.dataset.rawTip !== nextTip) {
+            usageEl.dataset.rawTip = nextTip;
+            usageEl.dataset.tip = nextTip;
+          }
+        }
+      });
+      syncActiveTipAfterRender();
+      return;
+    }
+
     gridEl.innerHTML = accounts.length ? accounts.map((acct) => {
       const slots = acct.instances || [];
       const isOnline = (acct.onlineCount || 0) > 0;
@@ -1735,7 +1980,6 @@
       const noCdpSlot = slots.find((s) => s.running && !s.cdpPort);
       const restartSlot = slots.find((s) => s.runtimeStale);
       const staleSlot = slots.find((s) => s.versionStale);
-      const versionSlot = restartSlot || staleSlot;
       const isoWarnBadge = mismatchSlot
         ? `<span class="badge pill err" data-tip="${esc(`账号串号：当前读到 ${mismatchSlot.accountMismatch}（期望 ${mismatchSlot.sandboxAccount || acct.displayName}），请勿在该窗口内退出登录，先执行安全修复并重启实例`)}"><i class="b-dot"></i>账号串号</span>`
         : keychainSlot
@@ -1773,52 +2017,12 @@
       const todayDetail = `今日 ${fmtMoney(acct.todayUsd)} · ${fmtTokens(acct.todayTokens)} · 命中 ${(acct.todayCacheHitRate || 0).toFixed(0)}%`;
       const headTip = [acct.displayName, acct.planName || '', subText, todayDetail, acct.cachedQuota ? '离线快照' : ''].filter(Boolean).join(' · ');
 
-      const activeBuckets = sortQuotaBuckets(acct.buckets || []).filter((b) => !b.disabled);
-      const ctx = acct.context;
-      const rings = activeBuckets.slice(0, 4).map((b) => {
-        const pct = Math.max(0, Math.min(100, b.remainingPct || 0));
-        const exhaustSoon = Boolean(b.exhaustsBeforeReset && b.hoursUntilEmpty > 0 && (pct <= 50 || b.hoursUntilEmpty <= 6));
-        const tone = pct <= 15 ? 'danger' : (pct <= 35 || exhaustSoon) ? 'warn' : '';
-        const reset = fmtResetLeft(b.resetUnix);
-        const resetShort = fmtResetShort(b.resetUnix);
-        const resetText = reset ? (reset === '即将重置' ? reset : `${reset}后重置`) : (acct.cachedQuota ? '离线快照' : '');
-        const exhaustText = exhaustSoon ? `预计 ${b.hoursUntilEmpty.toFixed(1)}h 耗尽` : '';
-        const grp = localizeQuotaGroupShort(b.groupName);
-        const win = localizeQuotaWindow(b);
-        const ringLbl = grp ? `${grp} ${win}` : win;
-        const ringSub = exhaustSoon
-          ? `~${b.hoursUntilEmpty < 10 ? b.hoursUntilEmpty.toFixed(1) : Math.round(b.hoursUntilEmpty)}h`
-          : resetShort;
-        const qName = localizeQuotaName(b);
-        const qTip = [resetText, exhaustText].filter(Boolean).join(' · ') || '配额正常';
-        return renderRingItem({
-          pct,
-          label: ringLbl,
-          sub: ringSub,
-          subWarn: exhaustSoon,
-          tone,
-          tipTitle: qName,
-          tip: qTip,
-        });
-      });
-
-      if (ctx) {
-        const cpct = Math.max(0, Math.min(100, ctx.usagePct || 0));
-        const cTone = cpct >= 80 ? 'danger' : cpct >= 60 ? 'warn' : 'ctx';
-        const ctxTitle = ctx.title || ctx.cascadeId || '当前会话';
-        rings.push(renderRingItem({
-          pct: cpct,
-          label: '上下文',
-          sub: fmtTokens(ctx.estimatedTokensUsed),
-          tone: cTone,
-          tipTitle: ctxTitle,
-          tip: `${ctx.model ? `${ctx.model} · ` : ''}${fmtTokens(ctx.estimatedTokensUsed)} / ${fmtTokens(ctx.maxContextTokens)}`,
-        }));
-      }
+      const ringsData = buildAccountRingsData(acct);
+      const rings = ringsData.map(renderRingItem);
 
       const hasUsage = Number(acct.todayUsd || 0) > 0 || Number(acct.todayTokens || 0) > 0;
       const usageSpan = hasUsage
-        ? `<span data-tip="吞吐 ${fmtTokens(acct.todayTokens)} · 命中 ${(acct.todayCacheHitRate || 0).toFixed(0)}%">今日 ${fmtMoney(acct.todayUsd)}</span>`
+        ? `<span data-acct-usage="1" data-tip="吞吐 ${fmtTokens(acct.todayTokens)} · 命中 ${(acct.todayCacheHitRate || 0).toFixed(0)}%">今日 ${fmtMoney(acct.todayUsd)}</span>`
         : '';
 
       const slotsHTML = slots.length > 1
@@ -1869,9 +2073,19 @@
           </div>`
         : '';
 
+      const structSig = [
+        isOnline ? 1 : 0,
+        acct.liveState || '',
+        acct.activeSessions || 0,
+        acct.planName || '',
+        slots.map((s) => `${s.id}:${s.running ? 1 : 0}:${s.cdpPort ? 1 : 0}:${s.accountMismatch || ''}:${s.hostKeychainLinked ? 1 : 0}:${s.versionStale ? 1 : 0}:${s.runtimeStale ? 1 : 0}`).join(','),
+        ringsData.map((r) => r.ringKey).join(','),
+        hasUsage ? 1 : 0,
+      ].join('|');
+
       const cardCls = `subscription-card ${isOnline ? 'is-online' : 'is-offline'}${isWait ? ' waiting' : ''}`;
       return `
-        <article class="${cardCls}">
+        <article class="${cardCls}" data-acct-key="${esc(acct.key || '')}" data-struct-sig="${esc(structSig)}">
           <div class="subscription-head" data-tip-title="${esc(acct.displayName)}" data-tip="${esc(headTip)}">
             <b data-no-i18n>${esc(shortAcctLabel(acct.displayName))}</b>
             <div class="subscription-head-right">
@@ -1890,6 +2104,167 @@
       '<button type="button" class="text primary" data-open-create="1">+ 新建实例</button>',
     )}</div>`;
     syncActiveTipAfterRender();
+  }
+
+  function refreshQuotaRecommend(force = false) {
+    const now = Date.now();
+    if (!force && (recommendInFlight || now - lastRecommendFetchAt < 15000)) return;
+    recommendInFlight = true;
+    api('/api/quota/recommend?pool=auto')
+      .then((rec) => {
+        lastRecommendFetchAt = Date.now();
+        state.recommend = rec;
+        if (state.overview) renderRecommendStrip(state.overview);
+      })
+      .catch(() => {})
+      .finally(() => {
+        recommendInFlight = false;
+      });
+  }
+
+  function pickLatestHandoffTarget(ov) {
+    const live = (ov?.liveSessions || []).find((s) => s.conversationId);
+    if (live) return { cascadeId: live.conversationId, instance: live.instanceId || 'all' };
+    const ctx = (ov?.accounts || []).map((a) => a.context).find((c) => c && c.cascadeId);
+    if (ctx) return { cascadeId: ctx.cascadeId, instance: 'all' };
+    return null;
+  }
+
+  async function copyLatestHandoff(btn) {
+    const target = pickLatestHandoffTarget(state.overview);
+    if (!target) {
+      showStatus('暂无可交接的活跃会话', 'warn');
+      return;
+    }
+    if (btn) setBtnBusy(btn, true, '生成中…');
+    try {
+      const lang = isEnglishUI() ? 'en' : 'zh';
+      const q = new URLSearchParams({
+        cascadeId: target.cascadeId,
+        instance: target.instance || 'all',
+        mode: 'handoff',
+        redact: '1',
+        lang,
+      }).toString();
+      const res = await api('/api/conversation/export?' + q);
+      const md = res?.export?.markdown || '';
+      if (!md) throw new Error('导出内容为空');
+      await copyText(md, '交接简报');
+    } catch (e) {
+      showStatus('生成交接简报失败：' + humanizeError(e), 'err');
+    } finally {
+      if (btn) setBtnBusy(btn, false);
+    }
+  }
+
+  function renderRecommendStrip(ov) {
+    const host = $('recommend-strip-host');
+    if (!host) return;
+    const accounts = ov?.accounts || [];
+    const instances = ov?.instances || [];
+    const rec = state.recommend;
+
+    // Detect if any active account is running low or exhausting soon
+    let hasPressure = false;
+    for (const a of accounts) {
+      if ((a.onlineCount || 0) <= 0) continue;
+      for (const b of a.buckets || []) {
+        if (b.disabled) continue;
+        const pct = Number(b.remainingPct || 0);
+        if (pct <= 35 || b.exhaustsBeforeReset) {
+          hasPressure = true;
+          break;
+        }
+      }
+      if (hasPressure) break;
+    }
+
+    let best = null;
+    let isStandby = false;
+    if (rec && rec.ok && rec.instanceId) {
+      best = {
+        instanceId: rec.instanceId,
+        email: rec.email || rec.instanceId,
+        remainingPct: Number(rec.remainingPct || 0),
+        windowName: rec.windowName || rec.pool || '',
+        running: true,
+      };
+    } else if (rec && Array.isArray(rec.standbyCandidates) && rec.standbyCandidates.length > 0) {
+      const sb = rec.standbyCandidates[0];
+      best = {
+        instanceId: sb.instanceId,
+        email: sb.email || sb.instanceId,
+        remainingPct: Number(sb.remainingPct || 100),
+        windowName: sb.windowName || '',
+        running: false,
+      };
+      isStandby = true;
+    } else if (accounts.length >= 2) {
+      // Pure client-side fallback before /api/quota/recommend returns
+      let topScore = -1;
+      for (const a of accounts) {
+        const slot = (a.instances || []).find((s) => s.running && !s.accountMismatch) || (a.instances || []).find((s) => !s.accountMismatch);
+        if (!slot) continue;
+        const activeB = (a.buckets || []).filter((b) => !b.disabled);
+        if (!activeB.length) continue;
+        const minPct = Math.min(...activeB.map((b) => Number(b.remainingPct || 0)));
+        const score = minPct + (slot.running ? 1 : 0);
+        if (score > topScore) {
+          topScore = score;
+          best = {
+            instanceId: slot.id,
+            email: a.displayName || slot.id,
+            remainingPct: minPct,
+            windowName: '',
+            running: !!slot.running,
+          };
+          isStandby = !slot.running;
+        }
+      }
+    }
+
+    const showStrip = Boolean(best && (accounts.length >= 2 || hasPressure || isStandby));
+    const handoffTarget = pickLatestHandoffTarget(ov);
+    const fp = showStrip
+      ? JSON.stringify([best.instanceId, best.email, Math.round(best.remainingPct), best.windowName, best.running, isStandby, hasPressure, Boolean(handoffTarget)])
+      : 'hidden';
+    if (renderFp.recommendStrip === fp) return;
+    renderFp.recommendStrip = fp;
+
+    if (!showStrip) {
+      host.innerHTML = '';
+      return;
+    }
+
+    const shortLabel = String(best.email || best.instanceId).split('@')[0];
+    const instObj = instances.find((i) => i.id === best.instanceId);
+    const isRunning = instObj ? !!instObj.running : !!best.running;
+    const actBtn = isRunning
+      ? `<button type="button" class="text" data-act="focus" data-id="${esc(best.instanceId)}">聚焦</button>`
+      : `<button type="button" class="text soft-blue" data-act="launch" data-id="${esc(best.instanceId)}">启动</button>`;
+    const handoffBtn = handoffTarget
+      ? `<button type="button" class="text ghost" data-rec-act="handoff" data-tip="导出最近会话脱敏交接简报到剪贴板">复制交接</button>`
+      : '';
+    const standbyTag = isStandby ? '<span class="badge ok">待命已满</span>' : '';
+    const metaParts = [
+      best.windowName || '',
+      `${Math.round(best.remainingPct)}%`,
+    ].filter(Boolean).join(' · ');
+
+    host.innerHTML = `
+      <div class="recommend-strip${hasPressure ? ' is-urgent' : ''}">
+        <div class="recommend-strip-main">
+          <span class="badge pill ${hasPressure ? 'warn' : 'ok'}"><i class="b-dot"></i>推荐切换</span>
+          <strong data-no-i18n>${esc(shortLabel)}</strong>
+          ${standbyTag}
+          <span class="recommend-strip-meta">${esc(metaParts)}</span>
+        </div>
+        <div class="recommend-strip-acts">
+          ${handoffBtn}
+          ${actBtn}
+        </div>
+      </div>
+    `;
   }
 
   // 客户端自动更新后的实例收敛横幅：提示版本变更、已自动同步的实例、以及一键恢复更新前窗口。
@@ -1952,10 +2327,15 @@
   }
 
   function renderColabRadar(colab) {
-    const host = $('colab-radar-host');
-    if (!host) return;
+    const idleHost = $('colab-radar-host');
+    const urgentHost = $('colab-radar-urgent-host');
+    if (!idleHost && !urgentHost) return;
     if (!colab || !colab.enabled) {
-      host.innerHTML = '';
+      if (renderFp.colabRadar !== 'off') {
+        renderFp.colabRadar = 'off';
+        if (idleHost) idleHost.innerHTML = '';
+        if (urgentHost) urgentHost.innerHTML = '';
+      }
       return;
     }
 
@@ -1969,7 +2349,58 @@
     const poolRate = Number(colab.consumptionRateHourly || 0);
     const poolBurning = Number(colab.assignmentsCount || 0) > 0 || poolRate > 0.01;
     const poolOrphan = Number(colab.orphanCount || 0) > 0;
+    const isUrgent = poolBurning || poolOrphan;
 
+    const colabFp = JSON.stringify([
+      isUrgent ? 1 : 0,
+      Math.round(poolBal * 10),
+      Math.round(poolRate * 100),
+      colab.assignmentsCount || 0,
+      colab.orphanCount || 0,
+      colab.status || '',
+      colab.ok ? 1 : 0,
+      cards.map((c) => [c.account, c.ok ? 1 : 0, c.status, Math.round((c.currentBalance || 0) * 10), c.assignmentsCount || 0, c.orphanCount || 0, c.activeMinutes || 0]),
+    ]);
+    if (renderFp.colabRadar === colabFp) return;
+    renderFp.colabRadar = colabFp;
+
+    // Essential First (Tone UI P0-03): When Colab is idle or needs re-auth, collapse into a quiet
+    // 38px hairline bar below accounts so quota rings stay above the fold.
+    if (!isUrgent) {
+      if (urgentHost) urgentHost.innerHTML = '';
+      if (!idleHost) return;
+      const needReauth = cards.find((c) => !c.ok && (c.status === 'unauthenticated' || c.source === 'oauth'));
+      const anyOk = cards.some((c) => c.ok);
+      const statusBadge = needReauth
+        ? '<span class="badge pill warn">需重连</span>'
+        : anyOk
+          ? `<span class="badge pill ok"><i class="b-dot"></i>空闲</span>`
+          : '<span class="badge pill">未绑定</span>';
+      const metaText = anyOk
+        ? `${poolBal.toFixed(1)} CCU · ${cards.length} 账号`
+        : (needReauth ? (needReauth.account || '需重新授权') : '未绑定 Colab 账号');
+      const primaryAct = needReauth
+        ? `<button type="button" class="text ghost" data-colab-act="relogin" data-email="${esc(needReauth.account || '')}">重连</button>`
+        : `<button type="button" class="text ghost" data-colab-act="bind-menu" id="btn-colab-bind">+ 绑定</button>`;
+      idleHost.innerHTML = `
+        <div class="colab-idle-bar">
+          <div class="colab-idle-main">
+            <span class="colab-idle-title">Colab 算力</span>
+            ${statusBadge}
+            <span class="colab-idle-meta">${esc(metaText)}</span>
+          </div>
+          <div class="acts">
+            <button type="button" class="text ghost" data-colab-act="workbench">工作台</button>
+            <button type="button" class="text ghost" data-colab-act="refresh">巡检</button>
+            ${primaryAct}
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (idleHost) idleHost.innerHTML = '';
+    const host = urgentHost || idleHost;
     const poolMetaHtml = cards.length
       ? `<span class="badge mono" data-tip="${poolBurning ? `${poolRate.toFixed(2)} CCU/h` : '当前空闲'}">${poolBal.toFixed(1)} CCU</span>`
       : '';
@@ -2204,6 +2635,28 @@
     `;
 
     renderTelemetryHealthStrip(sum);
+
+    const insightsHost = $('tel-insights-host');
+    if (insightsHost) {
+      const insights = Array.isArray(rep.insights) ? rep.insights : [];
+      insightsHost.innerHTML = insights.length
+        ? `<div class="tel-insights-list">${insights.slice(0, 3).map((ins) => {
+            const sev = String(ins.severity || 'info').toLowerCase();
+            const savedBadge = Number(ins.savedUsd || 0) >= 0.01
+              ? `<span class="badge ${sev === 'critical' || sev === 'error' ? 'err' : 'warn'}">${fmtMoney(ins.savedUsd)}</span>`
+              : '';
+            return `
+              <div class="tel-insight-item ${esc(sev)}">
+                <div class="tel-insight-main">
+                  <strong>${esc(ins.title || '')}</strong>
+                  ${ins.detail ? `<span class="tel-insight-detail">${esc(ins.detail)}</span>` : ''}
+                </div>
+                ${savedBadge}
+              </div>`;
+          }).join('')}</div>`
+        : '';
+    }
+
     renderTrendSVG(rep.trend || []);
     renderHeatmapCard(state.heatmap);
 
@@ -2224,17 +2677,34 @@
           const isActive = state.telWs === val;
           const sharePct = Math.max(2, Math.round(((w.totalUsd || 0) / maxWsUsd) * 100));
           const dispName = val === '__unassigned__' ? '未关联工作区' : (w.name || w.workspace);
+          const eff = Number(w.efficiencyScore || 0);
+          const effBadge = eff > 0
+            ? `<span class="ws-eff-badge ${eff >= 80 ? 'good' : eff >= 55 ? 'warn' : 'bad'}" data-tip="缓存与上下文效率评分 (${eff}/100)">${eff}分</span>`
+            : '';
+          const boundTag = w.boundInstance
+            ? `<span class="ws-bound-tag" data-no-i18n data-tip="已绑定实例 ${esc(w.boundInstance)}">@${esc(w.boundInstance)}</span>`
+            : '';
           const subParts = [
             `${w.sessions || 0} 会话`,
             w.subagentCalls ? `含子代理 ${w.subagentCalls} 次` : '',
             `缓存 ${(w.cacheRate || 0).toFixed(0)}%`,
+            Number(w.wastedUsd || 0) >= 0.01 ? `断崖多花 ${fmtMoney(w.wastedUsd)}` : '',
             w.topModel || '',
           ].filter(Boolean).join(' · ');
-          const wTip = [w.workspace || '未关联工作区', `${w.calls || 0} 次调用`, `已省 ${fmtMoney(w.savedUsd)}`].join(' · ');
+          const wTip = [
+            w.workspace || '未关联工作区',
+            `${w.calls || 0} 次调用`,
+            `已省 ${fmtMoney(w.savedUsd)}`,
+            w.cacheBusts ? `断崖 ${w.cacheBusts} 次` : '',
+          ].filter(Boolean).join(' · ');
           return `
             <div class="row stat clickable${isActive ? ' is-active' : ''}" data-ws-filter="${esc(val)}" data-tip-title="${esc(dispName)}" data-tip="${esc(wTip)}">
               <div class="who">
-                <div class="name" data-no-i18n>${esc(dispName)}</div>
+                <div class="ws-name-row">
+                  <div class="name" data-no-i18n>${esc(dispName)}</div>
+                  ${effBadge}
+                  ${boundTag}
+                </div>
                 <div class="ws-meta">${esc(subParts)}</div>
               </div>
               <div class="share"><i style="width:${sharePct}%"></i></div>
@@ -2904,9 +3374,16 @@
     }
 
     if (!paused && running === 0 && queued === 0 && !(hasLowQuota && idleSlots > 0)) {
-      host.innerHTML = '';
+      if (renderFp.dockRadar !== 'off') {
+        renderFp.dockRadar = 'off';
+        host.innerHTML = '';
+      }
       return;
     }
+
+    const dockFp = [paused ? 1 : 0, running, queued, attn, idleSlots, dockSnap.pool?.total || 0, hasLowQuota ? 1 : 0, dockSnap.health?.pause?.reason || ''].join('|');
+    if (renderFp.dockRadar === dockFp) return;
+    renderFp.dockRadar = dockFp;
 
     let cls = '';
     let pill = `<span class="badge pill ok"><i class="b-dot"></i>空闲 ${idleSlots} 槽</span>`;
@@ -4376,43 +4853,78 @@
 
   function buildQuickFindItems(rawQuery) {
     const q = String(rawQuery || '').trim().toLowerCase();
+    const matchItem = (it) => {
+      if (!q) return true;
+      const hay = [it.label, it.meta, it.id, it.kw].filter(Boolean).join(' ').toLowerCase();
+      return hay.includes(q);
+    };
     const groups = [];
     const views = [
-      { id: 'overview', label: '总览', meta: '视图', run: () => switchView('overview') },
-      { id: 'telemetry', label: '账单', meta: '视图', run: () => switchView('telemetry') },
-      { id: 'sessions', label: '会话', meta: '视图', run: () => switchView('sessions') },
-      { id: 'dock', label: '子代理', meta: '视图', run: () => switchView('dock') },
-      { id: 'colab', label: '算力 · Colab 云模型工作台', meta: '视图', run: () => switchView('colab') },
-      { id: 'perks', label: '权益 · Ultra 全家桶与防反薅', meta: '视图', run: () => switchView('perks') },
-      { id: 'doctor', label: '体检', meta: '视图', run: () => switchView('doctor') },
-      { id: 'storage', label: '缓存', meta: '视图', run: () => switchView('storage') },
-      { id: 'settings', label: '设置', meta: '视图', run: () => switchView('settings') },
-    ].filter((it) => !q || it.label.toLowerCase().includes(q) || it.id.includes(q));
+      { id: 'overview', label: '总览', meta: '视图 · 1', kw: 'overview dashboard home quota accounts', run: () => switchView('overview') },
+      { id: 'telemetry', label: '账单', meta: '视图 · 2', kw: 'billing telemetry spend cost tokens usage', run: () => switchView('telemetry') },
+      { id: 'sessions', label: '会话', meta: '视图 · 3', kw: 'sessions conversations history search context', run: () => switchView('sessions') },
+      { id: 'dock', label: '子代理', meta: '视图 · 4', kw: 'subagents dock gemini background tasks', run: () => switchView('dock') },
+      { id: 'colab', label: '算力 · Colab 云模型工作台', meta: '视图 · 5', kw: 'colab compute gpu gguf workbench vm', run: () => switchView('colab') },
+      { id: 'perks', label: '权益 · Ultra 全家桶与防反薅', meta: '视图 · 6', kw: 'perks ultra gcp credits budget api key', run: () => switchView('perks') },
+      { id: 'doctor', label: '体检', meta: '视图 · 7', kw: 'doctor health check fix cdp diagnostics', run: () => switchView('doctor') },
+      { id: 'storage', label: '缓存', meta: '视图 · 8', kw: 'storage cache disk clean brain', run: () => switchView('storage') },
+      { id: 'settings', label: '设置', meta: '视图 · 9', kw: 'settings config preferences theme language', run: () => switchView('settings') },
+    ].filter(matchItem);
     if (views.length) groups.push({ title: '页面', items: views });
+
+    const instActions = (state.overview?.instances || []).map((inst) => {
+      const acct = (state.overview?.accounts || []).find((a) => (a.instances || []).some((s) => s.id === inst.id));
+      const activeB = (acct?.buckets || []).filter((b) => !b.disabled);
+      const minPct = activeB.length ? Math.round(Math.min(...activeB.map((b) => Number(b.remainingPct || 0)))) : null;
+      const pctHint = minPct !== null ? ` · ${minPct}%` : '';
+      const disp = inst.label || inst.id;
+      const email = inst.account || acct?.displayName || '';
+      if (inst.running) {
+        return {
+          label: `聚焦 ${disp}`,
+          meta: `在线${pctHint}`,
+          kw: `focus window switch ${inst.id} ${disp} ${email}`,
+          run: () => api(`/api/instances/${encodeURIComponent(inst.id)}/focus`, { method: 'POST', body: '{}' })
+            .then(() => showStatus(`已聚焦 ${disp}`, 'ok'))
+            .catch((err) => showStatus('聚焦失败：' + humanizeError(err), 'err')),
+        };
+      }
+      return {
+        label: `启动 ${disp}`,
+        meta: `离线${pctHint}`,
+        kw: `launch start open profile ${inst.id} ${disp} ${email}`,
+        run: () => api(`/api/instances/${encodeURIComponent(inst.id)}/launch`, { method: 'POST', body: '{}' })
+          .then(() => { showStatus(`已启动 ${disp}`, 'ok'); scheduleDeferredOverview(1200); })
+          .catch((err) => showStatus('启动失败：' + humanizeError(err), 'err')),
+      };
+    }).filter(matchItem);
+    if (instActions.length) groups.push({ title: '实例窗口', items: instActions });
 
     const accts = (state.overview?.accounts || [])
       .map((a) => ({
         label: a.displayName || a.email || a.key,
         meta: (a.onlineCount || 0) > 0 ? '在线 · 账单' : '离线 · 账单',
+        kw: `account billing ${a.displayName || ''} ${a.email || ''} ${a.key || ''}`,
         run: () => {
           state.telInst = a.key;
           syncFieldLabel('tel-inst-filter');
           switchView('telemetry');
         },
       }))
-      .filter((it) => !q || it.label.toLowerCase().includes(q));
+      .filter(matchItem);
     if (accts.length) groups.push({ title: '账号', items: accts });
 
     const actions = [
-      { label: '一键部署云端 GGUF 模型', meta: '算力', run: () => { switchView('colab'); $('cw-repo')?.focus(); } },
-      { label: 'Ultra 权益与 GCP 防反薅体检', meta: '权益', run: () => { switchView('perks'); loadPerks(true); } },
-      { label: '派发后台任务', meta: '子代理', run: () => { switchView('dock'); openDockDispatchModal(); } },
-      { label: '新建实例', meta: '操作', run: () => openCreateModal() },
-      { label: '同步窗口浮窗', meta: '操作', run: () => $('btn-cdp-now')?.click() },
-      { label: '刷新数据', meta: '操作', run: () => loadOverview(true) },
-      { label: '切换深浅外观', meta: '外观', run: () => $('btn-theme')?.click() },
-      { label: '切换中 / EN 语言', meta: '语言', run: () => $('btn-lang')?.click() },
-    ].filter((it) => !q || it.label.toLowerCase().includes(q));
+      { label: '复制最新会话交接简报', meta: '交接', kw: 'handoff export copy session markdown redact', run: () => copyLatestHandoff(null) },
+      { label: '一键部署云端 GGUF 模型', meta: '算力', kw: 'deploy gguf huggingface colab gpu model', run: () => { switchView('colab'); $('cw-repo')?.focus(); } },
+      { label: 'Ultra 权益与 GCP 防反薅体检', meta: '权益', kw: 'ultra perks gcp budget guard audit', run: () => { switchView('perks'); loadPerks(true); } },
+      { label: '派发后台任务', meta: '子代理', kw: 'dispatch subagent dock background task', run: () => { switchView('dock'); openDockDispatchModal(); } },
+      { label: '新建实例', meta: '操作', kw: 'new create profile instance sandbox', run: () => openCreateModal() },
+      { label: '同步窗口浮窗', meta: '操作', kw: 'sync hud cdp overlay window', run: () => $('btn-cdp-now')?.click() },
+      { label: '刷新数据', meta: '操作 · R', kw: 'refresh reload sync overview', run: () => loadOverview(true) },
+      { label: '切换深浅外观', meta: '外观', kw: 'theme dark light appearance mode toggle', run: () => $('btn-theme')?.click() },
+      { label: '切换中 / EN 语言', meta: '语言', kw: 'language chinese english zh en i18n toggle', run: () => $('btn-lang')?.click() },
+    ].filter(matchItem);
     if (actions.length) groups.push({ title: '操作', items: actions });
 
     return groups;
@@ -4475,6 +4987,8 @@
     closeModal($('create-modal'));
     $('cp-error').hidden = true;
   }
+  // Desktop companion tray menu contract (race-free quick create)
+  window.__agymateOpenCreateModal = openCreateModal;
 
   // ---- 全局交互事件绑定 ----
   function wireEvents() {
@@ -4715,6 +5229,15 @@
       if (cdpTrigger) {
         const t = state.overview?.cdpTargets?.[Number(cdpTrigger.dataset.cdpIdx)];
         showCDPTargetDetailModal(t);
+        return;
+      }
+
+      // 推荐切换条快捷操作（复制交接简报）
+      const recBtn = e.target.closest('button[data-rec-act]');
+      if (recBtn) {
+        if (recBtn.dataset.recAct === 'handoff') {
+          await copyLatestHandoff(recBtn);
+        }
         return;
       }
 
@@ -5146,6 +5669,38 @@
             e.preventDefault();
             first.focus();
           }
+        }
+        return;
+      }
+
+      // 安全单键快捷操作（仅在无弹窗、无输入焦点、无 IME 组字、无修饰键时生效）
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing || e.keyCode === 229) return;
+      const activeTag = (document.activeElement?.tagName || '').toUpperCase();
+      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT' || document.activeElement?.isContentEditable) return;
+      if (e.key === '/') {
+        e.preventDefault();
+        if (state.view === 'sessions' && $('session-search-input')) {
+          $('session-search-input').focus();
+        } else {
+          openQuickFind();
+        }
+        return;
+      }
+      if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        loadOverview(true);
+        if (state.view === 'telemetry') loadTelemetry();
+        else if (state.view === 'sessions') loadSessions();
+        else if (state.view === 'doctor') loadDoctor();
+        else if (state.view === 'storage') loadCache();
+        return;
+      }
+      const viewShortcutOrder = ['overview', 'telemetry', 'sessions', 'dock', 'colab', 'perks', 'doctor', 'storage', 'settings'];
+      if (e.key >= '1' && e.key <= '9') {
+        const targetView = viewShortcutOrder[Number(e.key) - 1];
+        if (targetView) {
+          e.preventDefault();
+          switchView(targetView);
         }
       }
     });
@@ -6493,17 +7048,25 @@
   if (qs.get('panel') !== '1') {
     api('/api/perks').then((p) => { state.perks = p; syncPerksNavBadge(p); }).catch(() => {});
   }
-  const initialRoute = parseHashRoute();
-  if (initialRoute) {
-    if (initialRoute.view === 'telemetry' && initialRoute.workspace) {
-      state.telWs = initialRoute.workspace;
+  const applyRouteFromHash = () => {
+    const route = parseHashRoute();
+    if (!route) return false;
+    if (route.view === 'telemetry' && route.workspace) {
+      state.telWs = route.workspace;
       syncFieldLabel('tel-ws-filter');
-    } else if (initialRoute.view === 'sessions' && initialRoute.workspace) {
-      state.searchWs = initialRoute.workspace;
+    } else if (route.view === 'sessions' && route.workspace) {
+      state.searchWs = route.workspace;
       syncFieldLabel('session-search-ws');
     }
-    switchView(initialRoute.view, { fromHash: true });
-  } else if (qs.get('mode') === 'sidecar' && qs.get('conversationId')) {
+    switchView(route.view, { fromHash: true });
+    if (route.action === 'create') {
+      openCreateModal();
+      syncHashRoute();
+    }
+    return true;
+  };
+  window.addEventListener('hashchange', applyRouteFromHash);
+  if (!applyRouteFromHash() && qs.get('mode') === 'sidecar' && qs.get('conversationId')) {
     switchView('sessions');
   }
 })();

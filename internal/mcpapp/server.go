@@ -39,8 +39,16 @@ type Server struct {
 func NewServer(cfg config.Config) *Server {
 	rpcCli := rpc.NewClient()
 	return &Server{
-		cfg:       cfg,
-		client:    &http.Client{Timeout: 2500 * time.Millisecond},
+		cfg: cfg,
+		client: &http.Client{
+			Timeout: 2500 * time.Millisecond,
+			Transport: &http.Transport{
+				Proxy:               nil, // loopback Hub requests must never traverse system HTTP_PROXY
+				MaxIdleConns:        8,
+				MaxIdleConnsPerHost: 8,
+				IdleConnTimeout:     30 * time.Second,
+			},
+		},
 		store:     telemetry.NewStore(rpcCli.ModelLabel),
 		rpcClient: rpcCli,
 	}
@@ -294,8 +302,8 @@ func toolDefinitions() []map[string]any {
 				"properties": map[string]any{
 					"tab": map[string]any{
 						"type":        "string",
-						"enum":        []string{"overview", "telemetry", "sessions", "profiles", "doctor"},
-						"description": "可选默认展示页签（overview / telemetry / sessions / profiles / doctor）",
+						"enum":        []string{"overview", "telemetry", "sessions", "profiles", "dock", "colab", "perks", "doctor"},
+						"description": "可选默认展示页签（overview / telemetry / sessions / profiles / dock / colab / perks / doctor）",
 					},
 				},
 			},
@@ -328,7 +336,7 @@ func toolDefinitions() []map[string]any {
 		{
 			"name":        "get_tokens",
 			"title":       "Token 消耗与账单",
-			"description": "从本地 SQLite WAL 只读统计指定时间区间的 Token 消耗、缓存命中率、缓存节省金额、回本倍数与分模型明细。",
+			"description": "从本地 SQLite WAL 与 Gemini CLI 日志只读统计指定时间区间的 Token 消耗、缓存命中率、缓存节省金额、回本倍数、分项目效率与分模型明细。",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -345,6 +353,15 @@ func toolDefinitions() []map[string]any {
 					"instance": map[string]any{
 						"type":        "string",
 						"description": "按实例过滤（all | main | ide | <profile>）",
+					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "按项目工作区绝对路径过滤（默认 all）",
+					},
+					"source": map[string]any{
+						"type":        "string",
+						"enum":        []string{"all", "antigravity", "gemini-cli"},
+						"description": "按只读本地数据源过滤（默认 all）",
 					},
 				},
 			},
@@ -364,9 +381,60 @@ func toolDefinitions() []map[string]any {
 						"type":        "string",
 						"description": "实例过滤（默认 all）",
 					},
+					"workspace": map[string]any{
+						"type":        "string",
+						"description": "按项目工作区绝对路径过滤（默认 all）",
+					},
 					"limit": map[string]any{
 						"type":        "integer",
 						"description": "最大返回条数（默认 20）",
+					},
+				},
+			},
+		},
+		{
+			"name":        "recommend_quota",
+			"title":       "配额最佳实例推荐",
+			"description": "合规只读评估当前所有账号与隔离实例的配额余量、燃尽速率与待命满血状态，推荐最健康的切换目标。",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"pool": map[string]any{
+						"type":        "string",
+						"enum":        []string{"auto", "gemini", "claude"},
+						"description": "目标模型配额池（默认 auto）",
+					},
+				},
+			},
+		},
+		{
+			"name":        "export_session",
+			"title":       "导出会话 / 交接简报",
+			"description": "只读导出本地 Antigravity 会话为精简版、完整版或跨账号交接简报（Handoff）Markdown（默认开启隐私脱敏）。",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"cascadeId": map[string]any{
+						"type":        "string",
+						"description": "会话 Cascade UUID（留空或传 latest 自动选择最近会话）",
+					},
+					"instance": map[string]any{
+						"type":        "string",
+						"description": "实例过滤（默认 all）",
+					},
+					"mode": map[string]any{
+						"type":        "string",
+						"enum":        []string{"digest", "full", "handoff"},
+						"description": "导出模式（默认 handoff）",
+					},
+					"redact": map[string]any{
+						"type":        "boolean",
+						"description": "是否脱敏本机路径、邮箱与常见密钥/Token（默认 true）",
+					},
+					"lang": map[string]any{
+						"type":        "string",
+						"enum":        []string{"zh", "en"},
+						"description": "导出语言（默认跟随配置/系统语言）",
 					},
 				},
 			},
@@ -392,14 +460,17 @@ func toolDefinitions() []map[string]any {
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"section":  map[string]any{"type": "string"},
-					"preset":   map[string]any{"type": "string"},
-					"mode":     map[string]any{"type": "string"},
-					"instance": map[string]any{"type": "string"},
-					"query":    map[string]any{"type": "string"},
-					"limit":    map[string]any{"type": "integer"},
-					"keep":     map[string]any{"type": "integer"},
-					"refresh":  map[string]any{"type": "boolean"},
+					"section":   map[string]any{"type": "string"},
+					"preset":    map[string]any{"type": "string"},
+					"mode":      map[string]any{"type": "string"},
+					"instance":  map[string]any{"type": "string"},
+					"workspace": map[string]any{"type": "string"},
+					"source":    map[string]any{"type": "string"},
+					"pool":      map[string]any{"type": "string"},
+					"query":     map[string]any{"type": "string"},
+					"limit":     map[string]any{"type": "integer"},
+					"keep":      map[string]any{"type": "integer"},
+					"refresh":   map[string]any{"type": "boolean"},
 				},
 			},
 			"_meta": map[string]any{
@@ -418,6 +489,7 @@ func toolDefinitions() []map[string]any {
 					"action":   map[string]any{"type": "string"},
 					"instance": map[string]any{"type": "string"},
 					"currency": map[string]any{"type": "string"},
+					"restart":  map[string]any{"type": "boolean"},
 				},
 			},
 			"_meta": map[string]any{
@@ -471,7 +543,15 @@ func (s *Server) dispatchTool(ctx context.Context, name string, args map[string]
 		if instFilter == "" {
 			instFilter = "all"
 		}
-		rep, online := s.fetchTelemetry(ctx, preset, mode, instFilter)
+		wsFilter := strArg(args, "workspace")
+		if wsFilter == "" {
+			wsFilter = "all"
+		}
+		sourceFilter, err := normalizeMCPSource(strArg(args, "source"))
+		if err != nil {
+			return toolErr(err.Error())
+		}
+		rep, online := s.fetchTelemetry(ctx, preset, mode, instFilter, wsFilter, sourceFilter)
 		return toolOK(formatTelemetryText(rep, s.configCopy().Pricing), map[string]any{
 			"hubUrl":    s.hubURL(),
 			"hubOnline": online,
@@ -484,12 +564,50 @@ func (s *Server) dispatchTool(ctx context.Context, name string, args map[string]
 		if instFilter == "" {
 			instFilter = "all"
 		}
+		wsFilter := strArg(args, "workspace")
+		if wsFilter == "" {
+			wsFilter = "all"
+		}
 		limit := intArg(args, "limit", 20)
-		sessPayload, online := s.fetchSessions(ctx, q, instFilter, limit)
+		sessPayload, online := s.fetchSessions(ctx, q, instFilter, wsFilter, limit)
 		return toolOK(formatSessionsText(sessPayload.Hits), map[string]any{
 			"hubUrl":    s.hubURL(),
 			"hubOnline": online,
 			"sessions":  sessPayload,
+		})
+
+	case "recommend_quota":
+		pool, err := hub.NormalizeRecommendPool(strArg(args, "pool"))
+		if err != nil {
+			return toolErr(err.Error())
+		}
+		rec, online := s.fetchQuotaRecommend(ctx, pool)
+		return toolOK(formatRecommendText(rec), map[string]any{
+			"hubUrl":         s.hubURL(),
+			"hubOnline":      online,
+			"recommendation": rec,
+		})
+
+	case "export_session":
+		cascadeID := strArg(args, "cascadeId")
+		instFilter := strArg(args, "instance")
+		if instFilter == "" {
+			instFilter = "all"
+		}
+		mode := strArg(args, "mode")
+		if mode == "" {
+			mode = "handoff"
+		}
+		redact := boolArgDefault(args, "redact", true)
+		lang := strArg(args, "lang")
+		exp, online, err := s.fetchConversationExport(ctx, instFilter, cascadeID, mode, lang, redact)
+		if err != nil {
+			return toolErr("导出会话失败: " + err.Error())
+		}
+		return toolOK(exp.Markdown, map[string]any{
+			"hubUrl":    s.hubURL(),
+			"hubOnline": online,
+			"export":    exp,
 		})
 
 	case "run_doctor":
@@ -552,7 +670,15 @@ func (s *Server) handleAppQuery(ctx context.Context, args map[string]any) map[st
 		if instFilter == "" {
 			instFilter = "all"
 		}
-		rep, online := s.fetchTelemetry(ctx, preset, mode, instFilter)
+		wsFilter := strArg(args, "workspace")
+		if wsFilter == "" {
+			wsFilter = "all"
+		}
+		sourceFilter, err := normalizeMCPSource(strArg(args, "source"))
+		if err != nil {
+			return toolErr(err.Error())
+		}
+		rep, online := s.fetchTelemetry(ctx, preset, mode, instFilter, wsFilter, sourceFilter)
 		return toolOK("ok", map[string]any{
 			"hubUrl":    s.hubURL(),
 			"hubOnline": online,
@@ -564,12 +690,27 @@ func (s *Server) handleAppQuery(ctx context.Context, args map[string]any) map[st
 		if instFilter == "" {
 			instFilter = "all"
 		}
+		wsFilter := strArg(args, "workspace")
+		if wsFilter == "" {
+			wsFilter = "all"
+		}
 		limit := intArg(args, "limit", 25)
-		sess, online := s.fetchSessions(ctx, q, instFilter, limit)
+		sess, online := s.fetchSessions(ctx, q, instFilter, wsFilter, limit)
 		return toolOK("ok", map[string]any{
 			"hubUrl":    s.hubURL(),
 			"hubOnline": online,
 			"sessions":  sess,
+		})
+	case "recommend":
+		pool, err := hub.NormalizeRecommendPool(strArg(args, "pool"))
+		if err != nil {
+			return toolErr(err.Error())
+		}
+		rec, online := s.fetchQuotaRecommend(ctx, pool)
+		return toolOK("ok", map[string]any{
+			"hubUrl":         s.hubURL(),
+			"hubOnline":      online,
+			"recommendation": rec,
 		})
 	case "doctor":
 		doc, online := s.fetchDoctor(ctx)
@@ -700,6 +841,28 @@ func (s *Server) handleAppAction(ctx context.Context, args map[string]any) map[s
 			"overview":  ov,
 		})
 
+	case "profile_sync":
+		restart := boolArg(args, "restart")
+		var profiles []string
+		if instID != "" {
+			if err := guardProfileLifecycle(instID); err != nil {
+				return toolErr(err.Error())
+			}
+			profiles = []string{instID}
+		}
+		rep, err := s.syncProfiles(ctx, cfg, profiles, restart)
+		if err != nil {
+			return toolErr("同步隔离实例失败: " + err.Error())
+		}
+		ov, online := s.fetchOverview(ctx)
+		msg := fmt.Sprintf("已完成实例版本收敛（检查 %d，同步 %d）", rep.Checked, rep.Synced)
+		return toolOK(msg, map[string]any{
+			"hubUrl":    s.hubURL(),
+			"hubOnline": online,
+			"sync":      rep,
+			"overview":  ov,
+		})
+
 	default:
 		return toolErr("不支持的操作: " + action)
 	}
@@ -791,7 +954,19 @@ func (s *Server) fetchOverview(ctx context.Context) (hub.OverviewPayload, bool) 
 	return direct.BuildOverview(), false
 }
 
-func (s *Server) fetchTelemetry(ctx context.Context, preset, mode, instFilter string) (telemetry.TelemetryReport, bool) {
+func normalizeMCPSource(raw string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" || trimmed == "all" {
+		return "", nil
+	}
+	norm := telemetry.NormalizeSource(trimmed)
+	if norm == "" {
+		return "", fmt.Errorf("无效的 source 参数 %q（可选: all|antigravity|gemini-cli）", raw)
+	}
+	return norm, nil
+}
+
+func (s *Server) fetchTelemetry(ctx context.Context, preset, mode, instFilter, wsFilter, sourceFilter string) (telemetry.TelemetryReport, bool) {
 	q := url.Values{}
 	q.Set("preset", preset)
 	if mode != "" {
@@ -799,6 +974,12 @@ func (s *Server) fetchTelemetry(ctx context.Context, preset, mode, instFilter st
 	}
 	if instFilter != "" {
 		q.Set("instance", instFilter)
+	}
+	if wsFilter != "" && wsFilter != "all" {
+		q.Set("workspace", wsFilter)
+	}
+	if sourceFilter != "" && sourceFilter != "all" {
+		q.Set("source", sourceFilter)
 	}
 	var payload struct {
 		Report telemetry.TelemetryReport `json:"report"`
@@ -835,7 +1016,7 @@ func (s *Server) fetchTelemetry(ctx context.Context, preset, mode, instFilter st
 			subUSD += u
 		}
 	}
-	return s.store.QueryTelemetry(instList, preset, mode, instFilter, subUSD), false
+	return s.store.QueryTelemetryBySource(instList, preset, mode, instFilter, wsFilter, sourceFilter, subUSD), false
 }
 
 type sessionsPayload struct {
@@ -844,13 +1025,16 @@ type sessionsPayload struct {
 	Hits     []telemetry.SearchHit `json:"hits"`
 }
 
-func (s *Server) fetchSessions(ctx context.Context, query, instFilter string, limit int) (sessionsPayload, bool) {
+func (s *Server) fetchSessions(ctx context.Context, query, instFilter, wsFilter string, limit int) (sessionsPayload, bool) {
 	q := url.Values{}
 	if query != "" {
 		q.Set("q", query)
 	}
 	if instFilter != "" {
 		q.Set("instance", instFilter)
+	}
+	if wsFilter != "" && wsFilter != "all" {
+		q.Set("workspace", wsFilter)
 	}
 	if limit > 0 {
 		q.Set("limit", fmt.Sprintf("%d", limit))
@@ -862,11 +1046,106 @@ func (s *Server) fetchSessions(ctx context.Context, query, instFilter string, li
 
 	cfg := s.configCopy()
 	instList := instances.DiscoverAll(cfg)
-	hits := s.store.SearchConversations(ctx, instList, query, instFilter, limit)
+	hits := s.store.SearchConversationsFiltered(ctx, instList, query, instFilter, wsFilter, limit)
 	return sessionsPayload{
 		Live: []any{},
 		Hits: hits,
 	}, false
+}
+
+func (s *Server) fetchQuotaRecommend(ctx context.Context, pool string) (hub.QuotaRecommendation, bool) {
+	q := url.Values{}
+	if pool != "" {
+		q.Set("pool", pool)
+	}
+	var rec hub.QuotaRecommendation
+	if _, err := s.hubDo(ctx, http.MethodGet, "/api/quota/recommend?"+q.Encode(), nil, &rec); err == nil {
+		return rec, true
+	}
+	ov, online := s.fetchOverview(ctx)
+	return hub.RecommendBestInstance(ov, pool), online
+}
+
+func (s *Server) fetchConversationExport(ctx context.Context, instFilter, cascadeID, mode, lang string, redact bool) (telemetry.ConversationExport, bool, error) {
+	cfg := s.configCopy()
+	effLang := strings.TrimSpace(lang)
+	if effLang == "" {
+		effLang = config.EffectiveLanguage(cfg.Language)
+	}
+
+	cid := strings.TrimSpace(cascadeID)
+	if cid == "" || strings.EqualFold(cid, "latest") {
+		sess, _ := s.fetchSessions(ctx, "", instFilter, "all", 1)
+		if len(sess.Hits) == 0 {
+			return telemetry.ConversationExport{}, false, errors.New("未找到可导出的本地会话")
+		}
+		cid = sess.Hits[0].CascadeID
+		if instFilter == "" || instFilter == "all" {
+			instFilter = sess.Hits[0].InstanceID
+		}
+	}
+
+	q := url.Values{}
+	q.Set("cascadeId", cid)
+	if instFilter != "" {
+		q.Set("instance", instFilter)
+	}
+	if mode != "" {
+		q.Set("mode", mode)
+	}
+	if redact {
+		q.Set("redact", "1")
+	} else {
+		q.Set("redact", "0")
+	}
+	if effLang != "" {
+		q.Set("lang", effLang)
+	}
+	q.Set("format", "json")
+
+	var respWrap struct {
+		OK     bool                         `json:"ok"`
+		Export telemetry.ConversationExport `json:"export"`
+	}
+	if status, err := s.hubDo(ctx, http.MethodGet, "/api/conversation/export?"+q.Encode(), nil, &respWrap); err == nil && respWrap.Export.Markdown != "" {
+		return respWrap.Export, true, nil
+	} else if status >= 400 && status < 500 {
+		return telemetry.ConversationExport{}, true, err
+	}
+
+	instList := instances.DiscoverAll(cfg)
+	exp, err := s.store.ExportConversation(ctx, instList, instFilter, cid, cfg.Pricing.Mode, telemetry.ExportOptions{
+		Mode:   mode,
+		Redact: redact,
+		Lang:   effLang,
+	})
+	return exp, false, err
+}
+
+func (s *Server) syncProfiles(ctx context.Context, cfg config.Config, profiles []string, restart bool) (instances.SyncReport, error) {
+	payload := map[string]any{
+		"restart": restart,
+	}
+	if len(profiles) > 0 {
+		payload["profiles"] = profiles
+	}
+	var respWrap struct {
+		OK     bool                 `json:"ok"`
+		Report instances.SyncReport `json:"report"`
+	}
+	if status, err := s.hubDo(ctx, http.MethodPost, "/api/instances/sync", payload, &respWrap); err == nil {
+		return respWrap.Report, nil
+	} else if status >= 400 {
+		return instances.SyncReport{}, err
+	}
+	rep := instances.SyncProfiles(cfg, instances.SyncOptions{
+		Profiles:       profiles,
+		RestartRunning: restart,
+	})
+	if len(rep.Errors) > 0 {
+		return rep, errors.New(strings.Join(rep.Errors, "; "))
+	}
+	return rep, nil
 }
 
 func (s *Server) fetchDoctor(ctx context.Context) (doctor.Report, bool) {
@@ -1116,6 +1395,45 @@ func strArg(args map[string]any, key string) string {
 		return ""
 	}
 	return strings.TrimSpace(s)
+}
+
+func formatRecommendText(rec hub.QuotaRecommendation) string {
+	var b strings.Builder
+	if !rec.OK {
+		if len(rec.StandbyCandidates) > 0 {
+			st := rec.StandbyCandidates[0]
+			fmt.Fprintf(&b, "暂无在线推荐；待命满血实例: %s (%s) · %s %.0f%%（已过重置窗口，可直接启动）",
+				st.InstanceID, st.Email, st.WindowName, st.RemainingPct)
+			return b.String()
+		}
+		return "暂无推荐实例：" + rec.Reason
+	}
+	fmt.Fprintf(&b, "推荐实例: %s (%s) | 目标池: %s | 窗口: %s | 剩余: %.1f%%",
+		rec.InstanceID, rec.Email, rec.Pool, rec.WindowName, rec.RemainingPct)
+	if rec.ResetIn != "" {
+		fmt.Fprintf(&b, " | 重置: %s", rec.ResetIn)
+	}
+	fmt.Fprintf(&b, "\n原因: %s", rec.Reason)
+	if len(rec.StandbyCandidates) > 0 {
+		names := make([]string, 0, len(rec.StandbyCandidates))
+		for _, st := range rec.StandbyCandidates {
+			names = append(names, fmt.Sprintf("%s(%.0f%%)", st.InstanceID, st.RemainingPct))
+		}
+		fmt.Fprintf(&b, "\n待命满血候选: %s", strings.Join(names, ", "))
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func boolArgDefault(args map[string]any, key string, def bool) bool {
+	v, ok := args[key]
+	if !ok || v == nil {
+		return def
+	}
+	b, ok := v.(bool)
+	if !ok {
+		return def
+	}
+	return b
 }
 
 func boolArg(args map[string]any, key string) bool {

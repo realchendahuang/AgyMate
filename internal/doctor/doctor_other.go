@@ -63,7 +63,11 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		var accountMismatches []string
 		for _, inst := range profiles {
 			if inst.BrokenSymlinks > 0 {
-				broken = append(broken, fmt.Sprintf("%s(%d)", inst.ID, inst.BrokenSymlinks))
+				if len(inst.BrokenSymlinkNames) > 0 {
+					broken = append(broken, fmt.Sprintf("%s(%d:%s)", inst.ID, inst.BrokenSymlinks, formatBriefList(inst.BrokenSymlinkNames, 5)))
+				} else {
+					broken = append(broken, fmt.Sprintf("%s(%d)", inst.ID, inst.BrokenSymlinks))
+				}
 			}
 			if inst.AuthState != "ok" {
 				badAuth = append(badAuth, fmt.Sprintf("%s(%s)", inst.ID, localizeAuthState(inst.AuthState)))
@@ -147,10 +151,14 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	}
 	extraDetail += cdpNote
 
-	fixable := installed != total || !sidecarOK
+	fixable := installed != total || !sidecarOK || (!pluginOK && hasEmbeddedPluginFS())
 	var hintParts []string
 	if !pluginOK {
-		hintParts = append(hintParts, "插件请运行 `agymate setup` 安装")
+		if hasEmbeddedPluginFS() {
+			hintParts = append(hintParts, "插件可通过安全修复自动安装")
+		} else {
+			hintParts = append(hintParts, "插件请运行 `agymate setup` 安装")
+		}
 	}
 	if zhNeeded && !zhOK {
 		hintParts = append(hintParts, "汉化引擎请运行 `agymate zh on --builtin` 恢复")
@@ -215,6 +223,13 @@ func FixSafe(cfg config.Config, cliBin string) FixReport {
 		rep.Errors = append(rep.Errors, "安装 Hooks 失败: "+err.Error())
 	} else {
 		rep.Fixed = append(rep.Fixed, fmt.Sprintf("无损更新 Hooks（%d 个目标）", len(updated)))
+	}
+	if hasEmbeddedPluginFS() {
+		if pPaths, err := EnsurePluginForProfiles(cfg, cliBin); err != nil {
+			rep.Errors = append(rep.Errors, "同步原生插件 MCP App 失败: "+err.Error())
+		} else if len(pPaths) > 0 {
+			rep.Fixed = append(rep.Fixed, fmt.Sprintf("已同步原生插件 MCP App（%d 个目标）: %s", len(pPaths), pPaths[0]))
+		}
 	}
 	if paths, err := EnsureSidecarForProfiles(cfg, cliBin); err != nil {
 		rep.Errors = append(rep.Errors, "注册 Sidecar 失败: "+err.Error())

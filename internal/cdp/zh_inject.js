@@ -6047,6 +6047,7 @@
   let disposed = false;
   let isTranslating = false;
   let batchRafHandle = null;
+  let deferredWhileHidden = false;
   let safeScanTimer = null;
   let lastSafeScanAt = 0;
   const pendingAddedNodes = new Set();
@@ -6064,7 +6065,7 @@
   }
 
   const scheduleBatchFrame = (fn) => {
-    if (typeof requestAnimationFrame === 'function' && (typeof document === 'undefined' || document.visibilityState !== 'hidden')) {
+    if (typeof requestAnimationFrame === 'function') {
       requestAnimationFrame(fn);
     } else {
       trackTimeout(fn, 16);
@@ -6073,6 +6074,12 @@
 
   function scheduleBatchTranslation() {
     if (disposed || batchRafHandle !== null) return;
+    // Pause DOM translation completely while the window/tab is hidden (zero background CPU).
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      deferredWhileHidden = true;
+      return;
+    }
+    deferredWhileHidden = false;
     batchRafHandle = true;
     scheduleBatchFrame(processBatchTranslation);
   }
@@ -6267,6 +6274,10 @@
     window.addEventListener('focus', () => scheduleSafeScan(40), listenerOpts);
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
+        if (deferredWhileHidden) {
+          deferredWhileHidden = false;
+          scheduleBatchTranslation();
+        }
         scheduleSafeScan(40);
       }
     }, listenerOpts);

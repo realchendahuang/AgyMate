@@ -113,17 +113,17 @@ func TestHUDOverlayDoesNotBlockWindowDrag(t *testing.T) {
 		t.Errorf("THEME_VARS_CSS must not set -webkit-app-region: no-drag on shared :host")
 	}
 
-	topbarHost := extractBlock("const TOPBAR_CSS = THEME_VARS_CSS + `", "}")
+	topbarHost := extractBlock("const TOPBAR_CSS = `", "}")
 	if !strings.Contains(topbarHost, "-webkit-app-region: no-drag") {
 		t.Errorf("TOPBAR_CSS :host must keep -webkit-app-region: no-drag")
 	}
 
-	composerHost := extractBlock("const COMPOSER_CSS = THEME_VARS_CSS + `", "}")
+	composerHost := extractBlock("const COMPOSER_CSS = `", "}")
 	if !strings.Contains(composerHost, "-webkit-app-region: no-drag") {
 		t.Errorf("COMPOSER_CSS :host must keep -webkit-app-region: no-drag")
 	}
 
-	overlayHost := extractBlock("const OVERLAY_CSS = THEME_VARS_CSS + `", "}")
+	overlayHost := extractBlock("const OVERLAY_CSS = `", "}")
 	if strings.Contains(overlayHost, "inset: 0") {
 		t.Errorf("OVERLAY_CSS :host must not span the full viewport with inset: 0")
 	}
@@ -1334,7 +1334,7 @@ window.__agymateHudUpdate({ badge: '主窗口', account: 'a@b.com', state: 'idle
 assert.strictEqual(resizeObserveCount, obsBeforeSecond, 'ResizeObserver must not re-observe unchanged titlebar');
 assert.strictEqual(resizeDisconnectCount, discBeforeSecond, 'ResizeObserver must not disconnect unchanged titlebar');
 
-// Fire 50 rapid DOM mutations (simulating LLM streaming tokens) and assert 0 synchronous findTitlebarAndToolbar queries!
+// Fire 50 rapid streaming DOM mutations (unchanged URL/composers, host connected) -> 0 queries AND 0 rAFs!
 const domEntry = mutationCallbacks.find((m) => m.target === document.body);
 assert(domEntry, 'domObserver must observe document.body');
 titlebarQueryCount = 0;
@@ -1342,9 +1342,15 @@ for (let i = 0; i < 50; i++) {
   domEntry.cb([{ type: 'childList', addedNodes: [] }]);
 }
 assert.strictEqual(titlebarQueryCount, 0, 'MutationObserver callback must NOT run findTitlebarAndToolbar synchronously before rAF/throttle');
+assert.strictEqual(rafQueue.length, 0, 'Streaming mutations with stable HUD host must schedule 0 rAFs');
 
-// Running the single coalesced rAF performs at most 1 titlebar lookup.
-assert.strictEqual(rafQueue.length, 1, '50 mutations must coalesce into 1 scheduled rAF');
+// Simulate route/cascade change + 50 burst mutations -> must coalesce into exactly 1 rAF and 1 lookup.
+window.location.pathname = '/conversation/11111111-1111-4111-8111-111111111111';
+for (let i = 0; i < 50; i++) {
+  domEntry.cb([{ type: 'childList', addedNodes: [] }]);
+}
+assert.strictEqual(titlebarQueryCount, 0, 'Route-change mutations must remain async behind rAF');
+assert.strictEqual(rafQueue.length, 1, '50 route-change mutations must coalesce into 1 scheduled rAF');
 rafQueue.shift()();
 assert.strictEqual(titlebarQueryCount, 1, 'rAF relayout performs 1 titlebar lookup');
 
@@ -1479,5 +1485,38 @@ assert.strictEqual(rawPushCalls, 1, 'history.pushState restored cleanly');
 	cmd := exec.Command(nodeBin, "-e", harness)
 	if out, cerr := cmd.CombinedOutput(); cerr != nil {
 		t.Fatalf("node zh_inject harness failed: %v\n%s", cerr, string(out))
+	}
+}
+
+func TestWatcherLoopbackIgnoresHTTPProxy(t *testing.T) {
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("ALL_PROXY", "http://127.0.0.1:1")
+	t.Setenv("NO_PROXY", "")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/json/list" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"id":"page-1","type":"page","title":"Antigravity","url":"http://127.0.0.1:43210/workbench","webSocketDebuggerUrl":"ws://127.0.0.1:9222/devtools/page/1"}]`))
+	}))
+	defer srv.Close()
+
+	_, portStr, err := net.SplitHostPort(srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := NewWatcher()
+	targets := w.ScanTargets(context.Background(), []instances.Instance{
+		{ID: "main", Running: true, CDPPort: port},
+	})
+	if len(targets) != 1 || targets[0].TargetID != "page-1" {
+		t.Fatalf("ScanTargets should bypass HTTP_PROXY on loopback, got %+v", targets)
 	}
 }

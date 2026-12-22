@@ -7,6 +7,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -60,6 +61,13 @@ type Snapshot struct {
 	records     []CallRecord
 	images      []ImageEvent
 	summaryMeta map[string]summaryMeta
+	maxRecTS    int64
+
+	// memoMu guards derived-view memoization caches tied to this immutable Snapshot.
+	memoMu     sync.Mutex
+	speedCache map[string]map[string]CascadeSpeedSummary
+	heatCache  map[string][]HeatmapDay
+	savedCache map[string]float64
 }
 
 type cachedDetail struct {
@@ -97,9 +105,10 @@ type Store struct {
 	summaryByDB  map[string][]summaryMeta
 
 	// collectMu serializes conversations/*.db and Gemini CLI session cache updates (outside snapMu).
-	collectMu      sync.Mutex
-	dbCache        map[string]cachedDB
-	geminiCLICache map[string]cachedGeminiFile
+	collectMu        sync.Mutex
+	dbCache          map[string]cachedDB
+	geminiCLICache   map[string]cachedGeminiFile
+	geminiCLIRecords []CallRecord
 
 	// sfMu coalesces concurrent Snapshot/collect requests for the same instance set.
 	sfMu       sync.Mutex
@@ -314,7 +323,7 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 		ts    int64
 		sidx  int
 		stype int
-		u9    protoDict
+		u9    protoUsageFields
 	}
 	stepMap := make(map[string]stepEntry)
 	stepIdxTS := make(map[int]int64)
@@ -331,25 +340,46 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 			if rows.Scan(&idx, &stype, &meta) != nil {
 				continue
 			}
-			d := parseProtoDict(meta)
+			var b1, b4, b9 []byte
+			var got1, got4, got9 bool
+			walkProtoFields(meta, func(fn, wt, _ uint64, raw []byte) bool {
+				if wt != 2 {
+					return true
+				}
+				switch fn {
+				case 1:
+					if !got1 {
+						b1 = raw
+						got1 = true
+					}
+				case 4:
+					if !got4 {
+						b4 = raw
+						got4 = true
+					}
+				case 9:
+					if !got9 {
+						b9 = raw
+						got9 = true
+					}
+				}
+				return !(got1 && got4 && got9)
+			})
 			var ts int64
-			if b := d.firstBytes(1); len(b) > 0 {
-				ts = int64(parseProtoDict(b).firstVarint(1))
+			if len(b1) > 0 {
+				ts = int64(protoFirstVarint(b1, 1))
 			}
 			stepIdxTS[idx] = ts
-			if b4 := d.firstBytes(4); len(b4) > 0 {
-				t4 := parseProtoDict(b4)
-				if t4.firstString(2) == "generate_image" {
-					imgEvents = append(imgEvents, ImageEvent{
-						Timestamp:  ts,
-						InstanceID: instID,
-						CascadeID:  cid,
-					})
-				}
+			if len(b4) > 0 && protoFirstString(b4, 2) == "generate_image" {
+				imgEvents = append(imgEvents, ImageEvent{
+					Timestamp:  ts,
+					InstanceID: instID,
+					CascadeID:  cid,
+				})
 			}
-			if b9 := d.firstBytes(9); len(b9) > 0 {
-				u9 := parseProtoDict(b9)
-				botID := u9.firstString(7)
+			if len(b9) > 0 {
+				u9 := parseUsageProto(b9)
+				botID := u9.botID
 				if botID == "" {
 					botID = fmt.Sprintf("step_%d", idx)
 				}
@@ -375,46 +405,102 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 			if grows.Scan(&gidx, &blob) != nil {
 				continue
 			}
-			d := parseProtoDict(blob)
-			b1 := d.firstBytes(1)
+			b1 := protoFirstBytes(blob, 1)
 			if len(b1) == 0 {
 				continue
 			}
-			m1 := parseProtoDict(b1)
-			var u4 protoDict
-			if b4 := m1.firstBytes(4); len(b4) > 0 {
-				u4 = parseProtoDict(b4)
-			} else {
-				u4 = make(protoDict)
+			var me uint64
+			var b4, b11, b12 []byte
+			var mid, mn, lastStepIdxStr string
+			var gotMe, gotB4, gotB11, gotB12, gotMid, gotMn bool
+			walkProtoFields(b1, func(fn, wt, v uint64, raw []byte) bool {
+				switch fn {
+				case 3:
+					if !gotMe {
+						gotMe = true
+						if wt == 0 {
+							me = v
+						}
+					}
+				case 4:
+					if !gotB4 {
+						gotB4 = true
+						if wt == 2 {
+							b4 = raw
+						}
+					}
+				case 11:
+					if !gotB11 {
+						gotB11 = true
+						if wt == 2 {
+							b11 = raw
+						}
+					}
+				case 12:
+					if !gotB12 {
+						gotB12 = true
+						if wt == 2 {
+							b12 = raw
+						}
+					}
+				case 19:
+					if !gotMid {
+						gotMid = true
+						if wt == 2 && len(raw) > 0 {
+							mid = string(raw)
+						}
+					}
+				case 20:
+					if wt == 2 && len(raw) > 0 {
+						var k, val []byte
+						var gotK, gotV bool
+						walkProtoFields(raw, func(kfn, kwt, _ uint64, kraw []byte) bool {
+							if kwt != 2 {
+								return true
+							}
+							if kfn == 1 && !gotK {
+								k = kraw
+								gotK = true
+							} else if kfn == 2 && !gotV {
+								val = kraw
+								gotV = true
+							}
+							return !(gotK && gotV)
+						})
+						if string(k) == "last_step_index" {
+							lastStepIdxStr = string(val)
+						}
+					}
+				case 21:
+					if !gotMn {
+						gotMn = true
+						if wt == 2 && len(raw) > 0 {
+							mn = string(raw)
+						}
+					}
+				}
+				return true
+			})
+
+			var u4 protoUsageFields
+			if len(b4) > 0 {
+				u4 = parseUsageProto(b4)
 			}
-			botID := u4.firstString(7)
+			botID := u4.botID
 			if botID == "" {
 				botID = fmt.Sprintf("gen_%d", gidx)
 			}
 			seenBots[botID] = true
 
-			me := m1.firstVarint(3)
 			if me == 0 {
-				me = u4.firstVarint(1)
-			}
-			mid := m1.firstString(19)
-			mn := m1.firstString(21)
-
-			kv := make(map[string]string)
-			for _, f := range m1[20] {
-				kvd := parseProtoDict(f.bytes)
-				k := kvd.firstString(1)
-				v := kvd.firstString(2)
-				if k != "" {
-					kv[k] = v
-				}
+				me = u4.modelEnum
 			}
 
 			var ts int64
 			if se, ok := stepMap[botID]; ok {
 				ts = se.ts
-			} else if lsiStr, ok := kv["last_step_index"]; ok {
-				if lsi, err := strconv.Atoi(lsiStr); err == nil {
+			} else if lastStepIdxStr != "" {
+				if lsi, err := strconv.Atoi(lastStepIdxStr); err == nil {
 					if t, ok := stepIdxTS[lsi]; ok {
 						ts = t
 					} else if t, ok := stepIdxTS[lsi+1]; ok {
@@ -423,17 +509,17 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 				}
 			}
 
-			inp := int64(u4.firstVarint(2))
-			out := int64(u4.firstVarint(3))
-			cache := int64(u4.firstVarint(5))
-			think := int64(u4.firstVarint(9))
-			resp := int64(u4.firstVarint(10))
+			inp := u4.input
+			out := u4.output
+			cache := u4.cache
+			think := u4.thinking
+			resp := u4.resp
 			if inp == 0 && cache == 0 && out == 0 {
 				continue
 			}
 
-			ttftMs := parseProtoDurationMs(m1.firstBytes(11))
-			streamMs := parseProtoDurationMs(m1.firstBytes(12))
+			ttftMs := parseProtoDurationMs(b11)
+			streamMs := parseProtoDurationMs(b12)
 
 			records = append(records, CallRecord{
 				Source:      antigravitySource,
@@ -463,12 +549,12 @@ func (s *Store) parseSingleDB(instID, dbPath string) ([]CallRecord, []ImageEvent
 		if seenBots[botID] {
 			continue
 		}
-		me := se.u9.firstVarint(1)
-		inp := int64(se.u9.firstVarint(2))
-		out := int64(se.u9.firstVarint(3))
-		cache := int64(se.u9.firstVarint(5))
-		think := int64(se.u9.firstVarint(9))
-		resp := int64(se.u9.firstVarint(10))
+		me := se.u9.modelEnum
+		inp := se.u9.input
+		out := se.u9.output
+		cache := se.u9.cache
+		think := se.u9.thinking
+		resp := se.u9.resp
 		if inp == 0 && cache == 0 && out == 0 {
 			continue
 		}
@@ -684,12 +770,20 @@ func (s *Store) collectLocked(instList []instances.Instance, instKey, geminiTmpD
 		allRecords = append(allRecords, geminiRecs...)
 	}
 
+	var maxRecTS int64
+	for _, r := range allRecords {
+		if r.Timestamp > maxRecTS {
+			maxRecTS = r.Timestamp
+		}
+	}
+
 	nextSnap := &Snapshot{
 		instKey:     instKey,
 		sumGen:      sumGen,
 		records:     allRecords,
 		images:      allImages,
 		summaryMeta: sumMeta,
+		maxRecTS:    maxRecTS,
 	}
 
 	s.snapMu.Lock()
@@ -725,6 +819,17 @@ type TelemetryReport struct {
 	Trend            []TrendBucket        `json:"trend"`
 	RecentCalls      []RecentCall         `json:"recentCalls"`
 	MonthROI         MonthlyROI           `json:"monthRoi"`
+	Insights         []EfficiencyInsight  `json:"insights,omitempty"`
+}
+
+// EfficiencyInsight surfaces a deterministic, actionable cost or cache hygiene finding.
+type EfficiencyInsight struct {
+	ID        string  `json:"id"`
+	Severity  string  `json:"severity"` // info | warn | high
+	Workspace string  `json:"workspace,omitempty"`
+	Title     string  `json:"title"`
+	Detail    string  `json:"detail"`
+	SavedUSD  float64 `json:"savedUsd,omitempty"`
 }
 
 // TelemetrySummary totals for the selected time window.
@@ -799,21 +904,27 @@ type AccountAggregate struct {
 
 // WorkspaceAggregate aggregates token, cost, cache efficiency, and subagent rollup per project workspace.
 type WorkspaceAggregate struct {
-	Workspace     string  `json:"workspace"`
-	Name          string  `json:"name"`
-	Calls         int     `json:"calls"`
-	Sessions      int     `json:"sessions"`
-	SubagentCalls int     `json:"subagentCalls,omitempty"`
-	Input         int64   `json:"inputTokens"`
-	Cache         int64   `json:"cacheTokens"`
-	Output        int64   `json:"outputTokens"`
-	Total         int64   `json:"totalTokens"`
-	CacheRate     float64 `json:"cacheRate"`
-	TotalUSD      float64 `json:"totalUsd"`
-	SavedUSD      float64 `json:"savedUsd"`
-	SharePct      float64 `json:"sharePct"`
-	TopModel      string  `json:"topModel,omitempty"`
-	LastActiveAt  int64   `json:"lastActiveAt,omitempty"`
+	Workspace       string  `json:"workspace"`
+	Name            string  `json:"name"`
+	Calls           int     `json:"calls"`
+	Sessions        int     `json:"sessions"`
+	SubagentCalls   int     `json:"subagentCalls,omitempty"`
+	Input           int64   `json:"inputTokens"`
+	Cache           int64   `json:"cacheTokens"`
+	Output          int64   `json:"outputTokens"`
+	Total           int64   `json:"totalTokens"`
+	CacheRate       float64 `json:"cacheRate"`
+	TotalUSD        float64 `json:"totalUsd"`
+	SavedUSD        float64 `json:"savedUsd"`
+	SharePct        float64 `json:"sharePct"`
+	TopModel        string  `json:"topModel,omitempty"`
+	LastActiveAt    int64   `json:"lastActiveAt,omitempty"`
+	CacheBusts      int     `json:"cacheBusts,omitempty"`
+	WastedUSD       float64 `json:"wastedUsd,omitempty"`
+	CompactedTurns  int     `json:"compactedTurns,omitempty"`
+	SubagentCostUSD float64 `json:"subagentCostUsd,omitempty"`
+	EfficiencyScore int     `json:"efficiencyScore,omitempty"`
+	BoundInstance   string  `json:"boundInstance,omitempty"`
 }
 
 // TrendBucket represents one chart bar in the selected time preset.
@@ -958,6 +1069,19 @@ func estimateCacheBustWasteUSDWithPricing(p ModelPricing, inp, cache int64, mode
 	return waste
 }
 
+func buildAccountFilterCacheKey(instList []instances.Instance, instFilter string) string {
+	f := strings.TrimSpace(instFilter)
+	if !strings.HasPrefix(f, "acct:") {
+		return f
+	}
+	pairs := make([]string, 0, len(instList))
+	for _, inst := range instList {
+		pairs = append(pairs, inst.ID+"="+strings.ToLower(strings.TrimSpace(inst.Account)))
+	}
+	sort.Strings(pairs)
+	return f + "\x1e" + strings.Join(pairs, "\x1f")
+}
+
 // TodaySavedByCacheUSD computes today's cache savings for instFilter directly from
 // an immutable Snapshot without building a full TelemetryReport.
 func (snap *Snapshot) TodaySavedByCacheUSD(instList []instances.Instance, mode, instFilter string, now time.Time) float64 {
@@ -971,8 +1095,22 @@ func (snap *Snapshot) TodaySavedByCacheUSD(instList []instances.Instance, mode, 
 		return 0
 	}
 	startTS, endTS, _, _ := resolveBounds("today", now)
-	acctByInst, _ := buildAccountLookup(instList)
 	pr := newPricingResolver()
+
+	var cacheKey string
+	if endTS >= snap.maxRecTS {
+		_, tzOff := now.Zone()
+		cacheKey = mode + "\x1d" + buildAccountFilterCacheKey(instList, instFilter) + "\x1d" +
+			strconv.FormatInt(startTS, 10) + ":" + strconv.Itoa(tzOff) + "\x1d" + strconv.FormatUint(pr.gen, 10)
+		snap.memoMu.Lock()
+		if cached, ok := snap.savedCache[cacheKey]; ok {
+			snap.memoMu.Unlock()
+			return cached
+		}
+		snap.memoMu.Unlock()
+	}
+
+	acctByInst, _ := buildAccountLookup(instList)
 
 	var totalSaved float64
 	for _, r := range snap.records {
@@ -988,6 +1126,15 @@ func (snap *Snapshot) TodaySavedByCacheUSD(instList []instances.Instance, mode, 
 		if saved > 0 {
 			totalSaved += saved
 		}
+	}
+
+	if cacheKey != "" {
+		snap.memoMu.Lock()
+		if snap.savedCache == nil {
+			snap.savedCache = make(map[string]float64)
+		}
+		snap.savedCache[cacheKey] = totalSaved
+		snap.memoMu.Unlock()
 	}
 	return totalSaved
 }
@@ -1085,9 +1232,14 @@ func (s *Store) QueryTelemetryBySource(instList []instances.Instance, preset, mo
 	trendMap := make(map[string]*TrendBucket)
 	acctByInst, labelByInst := buildAccountLookup(instList)
 
+	type windowRec struct {
+		rec     CallRecord
+		effWS   string
+		wsMatch bool
+	}
 	var summary TelemetrySummary
 	var recentCands []recentCandidate
-	var windowFilteredRecords []CallRecord
+	var windowAllRecords []windowRec
 	var totalWorkspaceUSD float64
 
 	for _, r := range records {
@@ -1160,6 +1312,7 @@ func (s *Store) QueryTelemetryBySource(instList []instances.Instance, preset, mo
 		wb.agg.Calls++
 		if isSubagent {
 			wb.agg.SubagentCalls++
+			wb.agg.SubagentCostUSD += cc.TotalUSD
 		}
 		wb.agg.Input += r.Input
 		wb.agg.Cache += r.CacheRead
@@ -1179,11 +1332,11 @@ func (s *Store) QueryTelemetryBySource(instList []instances.Instance, preset, mo
 		wb.modelCost[r.ModelName] += cc.TotalUSD
 		totalWorkspaceUSD += cc.TotalUSD
 
+		windowAllRecords = append(windowAllRecords, windowRec{rec: r, effWS: effWS, wsMatch: wsMatch})
+
 		if !wsMatch {
 			continue
 		}
-
-		windowFilteredRecords = append(windowFilteredRecords, r)
 
 		summary.Calls++
 		summary.InputTokens += r.Input
@@ -1269,10 +1422,10 @@ func (s *Store) QueryTelemetryBySource(instList []instances.Instance, preset, mo
 		})
 	}
 
-	// Compute window-level compaction & cache-bust health metrics from chronological per-cascade turns.
-	if len(windowFilteredRecords) > 0 {
-		sort.Slice(windowFilteredRecords, func(i, j int) bool {
-			a, b := windowFilteredRecords[i], windowFilteredRecords[j]
+	// Compute window-level and per-workspace compaction & cache-bust health metrics from chronological per-cascade turns.
+	if len(windowAllRecords) > 0 {
+		sort.Slice(windowAllRecords, func(i, j int) bool {
+			a, b := windowAllRecords[i].rec, windowAllRecords[j].rec
 			if a.InstanceID != b.InstanceID {
 				return a.InstanceID < b.InstanceID
 			}
@@ -1287,7 +1440,8 @@ func (s *Store) QueryTelemetryBySource(instList []instances.Instance, preset, mo
 		var prevKey, prevModel string
 		var prevPrompt int64
 		var prevCachePct float64
-		for _, r := range windowFilteredRecords {
+		for _, wr := range windowAllRecords {
+			r := wr.rec
 			ckey := r.InstanceID + ":" + r.CascadeID
 			if ckey != prevKey {
 				prevKey = ckey
@@ -1302,11 +1456,23 @@ func (s *Store) QueryTelemetryBySource(instList []instances.Instance, preset, mo
 			}
 			compacted := prevPrompt > 0 && prevPrompt-prompt > 5000 && float64(prompt) <= float64(prevPrompt)*0.75
 			if compacted {
-				summary.CompactedTurns++
+				if wb := wsMap[wr.effWS]; wb != nil {
+					wb.agg.CompactedTurns++
+				}
+				if wr.wsMatch {
+					summary.CompactedTurns++
+				}
 			}
 			if !compacted && prevPrompt >= 15000 && prompt >= 15000 && cachePct < 40.0 && (prevCachePct >= 70.0 || (prevModel != "" && prevModel != r.ModelName)) {
-				summary.CacheBustCount++
-				summary.EstimatedWastedUSD += estimateCacheBustWasteUSDWithPricing(pr.PricingForModel(r.ModelName, r.ModelID), r.Input, r.CacheRead, mode)
+				waste := estimateCacheBustWasteUSDWithPricing(pr.PricingForModel(r.ModelName, r.ModelID), r.Input, r.CacheRead, mode)
+				if wb := wsMap[wr.effWS]; wb != nil {
+					wb.agg.CacheBusts++
+					wb.agg.WastedUSD += waste
+				}
+				if wr.wsMatch {
+					summary.CacheBustCount++
+					summary.EstimatedWastedUSD += waste
+				}
 			}
 			prevPrompt = prompt
 			prevCachePct = cachePct
@@ -1321,20 +1487,24 @@ func (s *Store) QueryTelemetryBySource(instList []instances.Instance, preset, mo
 		if !matchesFilter(img.InstanceID, acctByInst[img.InstanceID], instanceFilter) {
 			continue
 		}
-		if img.Timestamp >= monthStart && img.Timestamp <= now.Unix() {
+		if img.Timestamp >= monthStart && img.Timestamp <= nowUnix {
 			allMonthUSD += imageGenUnitCost
 			if img.InstanceID == "main" {
 				mainMonthUSD += imageGenUnitCost
 			}
 		}
-		if workspaceFilter != "all" {
-			continue
-		}
 		if img.Timestamp >= startTS && img.Timestamp <= endTS {
-			summary.ImageCalls++
-			summary.ImageUSD += imageGenUnitCost
-			summary.TotalUSD += imageGenUnitCost
-			summary.CostBreakdown.TotalUSD += imageGenUnitCost
+			imgWS, _ := resolveEffectiveWorkspace(metas, img.InstanceID, img.CascadeID)
+			if wb := wsMap[imgWS]; wb != nil {
+				wb.agg.TotalUSD += imageGenUnitCost
+				totalWorkspaceUSD += imageGenUnitCost
+			}
+			if matchesWorkspaceFilter(imgWS, workspaceFilter) {
+				summary.ImageCalls++
+				summary.ImageUSD += imageGenUnitCost
+				summary.TotalUSD += imageGenUnitCost
+				summary.CostBreakdown.TotalUSD += imageGenUnitCost
+			}
 		}
 	}
 
@@ -1405,6 +1575,7 @@ func (s *Store) QueryTelemetryBySource(instList []instances.Instance, preset, mo
 			}
 		}
 		wb.agg.TopModel = topModel
+		wb.agg.EfficiencyScore = computeWorkspaceEfficiencyScore(wb.agg)
 		byWS = append(byWS, wb.agg)
 	}
 	sort.Slice(byWS, func(i, j int) bool {
@@ -1413,6 +1584,7 @@ func (s *Store) QueryTelemetryBySource(instList []instances.Instance, preset, mo
 		}
 		return byWS[i].TotalUSD > byWS[j].TotalUSD
 	})
+	insights := buildEfficiencyInsights(summary, byWS, workspaceFilter)
 
 	trend := make([]TrendBucket, 0, len(trendMap))
 	for _, tb := range trendMap {
@@ -1507,7 +1679,187 @@ func (s *Store) QueryTelemetryBySource(instList []instances.Instance, preset, mo
 				ROIMultiple:  roiMult,
 			}
 		}(),
+		Insights: insights,
 	}
+}
+
+func computeWorkspaceEfficiencyScore(ws WorkspaceAggregate) int {
+	if ws.Calls <= 0 {
+		return 0
+	}
+	prompt := ws.Input + ws.Cache
+	if prompt <= 0 {
+		return 80
+	}
+	wasteRatio := 0.0
+	if ws.TotalUSD > 0 && ws.WastedUSD > 0 {
+		wasteRatio = ws.WastedUSD / ws.TotalUSD
+		if wasteRatio > 1 {
+			wasteRatio = 1
+		}
+	}
+	bustRate := float64(ws.CacheBusts) / float64(ws.Calls)
+	if bustRate > 1 {
+		bustRate = 1
+	}
+	raw := ws.CacheRate*0.75 + (1.0-wasteRatio)*25.0 - bustRate*20.0
+	score := int(math.Round(raw))
+	if score < 1 {
+		score = 1
+	}
+	if score > 100 {
+		score = 100
+	}
+	return score
+}
+
+func buildEfficiencyInsights(summary TelemetrySummary, byWS []WorkspaceAggregate, workspaceFilter string) []EfficiencyInsight {
+	var insights []EfficiencyInsight
+
+	// 1. Top cache-bust waste workspace (or overall summary fallback)
+	var worstBust *WorkspaceAggregate
+	for i := range byWS {
+		ws := &byWS[i]
+		if !matchesWorkspaceFilter(ws.Workspace, workspaceFilter) {
+			continue
+		}
+		if ws.CacheBusts <= 0 {
+			continue
+		}
+		if worstBust == nil || ws.WastedUSD > worstBust.WastedUSD || (ws.WastedUSD == worstBust.WastedUSD && ws.CacheBusts > worstBust.CacheBusts) {
+			worstBust = ws
+		}
+	}
+	if worstBust != nil && (worstBust.CacheBusts >= 2 || worstBust.WastedUSD >= 0.05) {
+		sev := "warn"
+		if worstBust.WastedUSD >= 1.0 || worstBust.CacheBusts >= 4 {
+			sev = "high"
+		}
+		insights = append(insights, EfficiencyInsight{
+			ID:        "cache_bust:" + worstBust.Name,
+			Severity:  sev,
+			Workspace: worstBust.Workspace,
+			Title:     fmt.Sprintf("%s 发生 %d 次缓存击穿", worstBust.Name, worstBust.CacheBusts),
+			Detail:    fmt.Sprintf("中途切模型或大上下文失效额外花费约 $%.2f；建议单任务固定同一模型或及时开启新对话。", worstBust.WastedUSD),
+			SavedUSD:  worstBust.WastedUSD,
+		})
+	} else if summary.CacheBustCount > 0 && summary.EstimatedWastedUSD >= 0.05 {
+		sev := "warn"
+		if summary.EstimatedWastedUSD >= 1.0 || summary.CacheBustCount >= 4 {
+			sev = "high"
+		}
+		insights = append(insights, EfficiencyInsight{
+			ID:       "cache_bust:summary",
+			Severity: sev,
+			Title:    fmt.Sprintf("当前窗口检测到 %d 次缓存击穿", summary.CacheBustCount),
+			Detail:   fmt.Sprintf("估算可避免开销约 $%.2f；避免在长对话中途切换模型以保持前缀缓存命中。", summary.EstimatedWastedUSD),
+			SavedUSD: summary.EstimatedWastedUSD,
+		})
+	}
+
+	// 2. Low cache hit rate workspace with meaningful spend
+	var lowCacheWS *WorkspaceAggregate
+	for i := range byWS {
+		ws := &byWS[i]
+		if !matchesWorkspaceFilter(ws.Workspace, workspaceFilter) {
+			continue
+		}
+		if ws.Calls < 4 || ws.Input+ws.Cache < 40_000 || ws.CacheRate >= 55.0 || ws.TotalUSD < 0.05 {
+			continue
+		}
+		if lowCacheWS == nil || ws.TotalUSD > lowCacheWS.TotalUSD {
+			lowCacheWS = ws
+		}
+	}
+	if lowCacheWS != nil {
+		potential := lowCacheWS.TotalUSD * ((75.0 - lowCacheWS.CacheRate) / 100.0) * 0.65
+		if potential < 0 {
+			potential = 0
+		}
+		insights = append(insights, EfficiencyInsight{
+			ID:        "low_cache:" + lowCacheWS.Name,
+			Severity:  "warn",
+			Workspace: lowCacheWS.Workspace,
+			Title:     fmt.Sprintf("%s 缓存命中率偏低 (%.0f%%)", lowCacheWS.Name, lowCacheWS.CacheRate),
+			Detail:    fmt.Sprintf("共 %d 次调用、花费 $%.2f；将规则收敛到固定前缀并减少频繁改动系统提示词可显著省额。", lowCacheWS.Calls, lowCacheWS.TotalUSD),
+			SavedUSD:  potential,
+		})
+	}
+
+	// 3. Heavy subagent cost share
+	var heavySubWS *WorkspaceAggregate
+	for i := range byWS {
+		ws := &byWS[i]
+		if !matchesWorkspaceFilter(ws.Workspace, workspaceFilter) {
+			continue
+		}
+		if ws.SubagentCalls < 3 || ws.TotalUSD < 0.20 || ws.SubagentCostUSD <= 0 {
+			continue
+		}
+		if ws.SubagentCostUSD/ws.TotalUSD < 0.35 {
+			continue
+		}
+		if heavySubWS == nil || ws.SubagentCostUSD > heavySubWS.SubagentCostUSD {
+			heavySubWS = ws
+		}
+	}
+	if heavySubWS != nil {
+		share := heavySubWS.SubagentCostUSD * 100.0 / heavySubWS.TotalUSD
+		sev := "info"
+		if share >= 60.0 {
+			sev = "warn"
+		}
+		insights = append(insights, EfficiencyInsight{
+			ID:        "subagent_share:" + heavySubWS.Name,
+			Severity:  sev,
+			Workspace: heavySubWS.Workspace,
+			Title:     fmt.Sprintf("%s 子代理占比 %.0f%% ($%.2f)", heavySubWS.Name, share, heavySubWS.SubagentCostUSD),
+			Detail:    fmt.Sprintf("子代理产生 %d 次调用；将只读探索/搜索子任务路由到 Flash 档模型可进一步降本。", heavySubWS.SubagentCalls),
+		})
+	}
+
+	// 4. Frequent context compaction
+	if summary.CompactedTurns >= 3 {
+		insights = append(insights, EfficiencyInsight{
+			ID:       "compaction_pressure",
+			Severity: "info",
+			Title:    fmt.Sprintf("触发 %d 次上下文压缩", summary.CompactedTurns),
+			Detail:   "长会话反复压缩会重置前缀缓存并拉高首字延迟，建议按子任务拆分为独立会话。",
+		})
+	}
+
+	// 5. Positive cache savings highlight
+	if summary.SavedByCacheUSD >= 0.50 && summary.CacheHitRate >= 70.0 {
+		insights = append(insights, EfficiencyInsight{
+			ID:       "cache_savings_win",
+			Severity: "info",
+			Title:    fmt.Sprintf("前缀缓存已省下 $%.2f (命中 %.0f%%)", summary.SavedByCacheUSD, summary.CacheHitRate),
+			Detail:   "当前窗口提示词缓存复用良好，持续保持模型稳定即可维持高性价比。",
+			SavedUSD: summary.SavedByCacheUSD,
+		})
+	}
+
+	sevRank := func(s string) int {
+		switch s {
+		case "high":
+			return 3
+		case "warn":
+			return 2
+		default:
+			return 1
+		}
+	}
+	sort.SliceStable(insights, func(i, j int) bool {
+		ri, rj := sevRank(insights[i].Severity), sevRank(insights[j].Severity)
+		if ri != rj {
+			return ri > rj
+		}
+		return insights[i].SavedUSD > insights[j].SavedUSD
+	})
+	if len(insights) > 5 {
+		insights = insights[:5]
+	}
+	return insights
 }
 
 func csvSafeCell(s string) string {

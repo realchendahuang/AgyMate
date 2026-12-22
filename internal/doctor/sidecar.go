@@ -339,35 +339,7 @@ func RunSidecarProxy(ctx context.Context, hubListenAddr string) error {
 		_, _ = w.Write([]byte(renderSidecarOfflineHTML(hubListenAddr, perr)))
 	}
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/preload.js" {
-			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-			if b, err := os.ReadFile(preloadPath); err == nil {
-				_, _ = w.Write(bytes.TrimSpace(b))
-				return
-			}
-			_, _ = w.Write([]byte("// agymate sidecar preload\n"))
-			return
-		}
-
-		provided := r.Header.Get("x-sidecar-token")
-		if provided == "" {
-			provided = r.URL.Query().Get("token")
-		}
-		sidecarAuthed := uiToken != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(uiToken)) == 1
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && uiToken != "" && !sidecarAuthed {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
-			return
-		}
-		if sidecarAuthed {
-			r = r.WithContext(context.WithValue(r.Context(), sidecarAuthedKey, true))
-		}
-
-		proxy.ServeHTTP(w, r)
-	})
+	mux := newSidecarProxyHandler(proxy, preloadPath, uiToken)
 
 	addr := net.JoinHostPort("127.0.0.1", port)
 	srv := &http.Server{
@@ -397,6 +369,120 @@ func RunSidecarProxy(ctx context.Context, hubListenAddr string) error {
 }
 
 const maxSidecarRetryBodyBytes = 2 << 20
+
+func isLoopbackRemote(remoteAddr string) bool {
+	if strings.TrimSpace(remoteAddr) == "" {
+		return true
+	}
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = strings.Trim(remoteAddr, "[]")
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isAllowedSidecarHost(hostHeader string) bool {
+	h := strings.TrimSpace(hostHeader)
+	if h == "" {
+		return true
+	}
+	host := h
+	if parsedHost, _, err := net.SplitHostPort(h); err == nil {
+		host = parsedHost
+	} else {
+		host = strings.Trim(h, "[]")
+	}
+	host = strings.ToLower(strings.TrimSpace(host))
+	if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func isAllowedSidecarOrigin(origin string) bool {
+	o := strings.TrimSpace(origin)
+	if o == "" {
+		return true
+	}
+	if o == "null" {
+		return true
+	}
+	u, err := url.Parse(o)
+	if err != nil || u.Scheme == "" {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "wails", "magpie", "app", "tauri", "vscode-webview", "antigravity", "file":
+		return true
+	case "http", "https":
+		host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+		if host == "localhost" || host == "127.0.0.1" || host == "::1" {
+			return true
+		}
+		ip := net.ParseIP(host)
+		return ip != nil && ip.IsLoopback()
+	default:
+		return false
+	}
+}
+
+func newSidecarProxyHandler(proxy http.Handler, preloadPath, uiToken string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackRemote(r.RemoteAddr) || !isAllowedSidecarHost(r.Host) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"forbidden host or remote"}`))
+			return
+		}
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin != "" && !isAllowedSidecarOrigin(origin) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"forbidden origin"}`))
+			return
+		}
+
+		if r.URL.Path == "/preload.js" {
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			if b, err := os.ReadFile(preloadPath); err == nil {
+				_, _ = w.Write(bytes.TrimSpace(b))
+				return
+			}
+			_, _ = w.Write([]byte("// agymate sidecar preload\n"))
+			return
+		}
+
+		provided := r.Header.Get("x-sidecar-token")
+		if provided == "" {
+			provided = r.URL.Query().Get("token")
+		}
+		sidecarAuthed := uiToken != "" && subtle.ConstantTimeCompare([]byte(provided), []byte(uiToken)) == 1
+		if origin == "null" && strings.HasPrefix(r.URL.Path, "/api/") && uiToken != "" && !sidecarAuthed {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"forbidden null origin"}`))
+			return
+		}
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && uiToken != "" && !sidecarAuthed {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+			return
+		}
+		if sidecarAuthed {
+			r = r.WithContext(context.WithValue(r.Context(), sidecarAuthedKey, true))
+		}
+
+		proxy.ServeHTTP(w, r)
+	})
+	return mux
+}
 
 type sidecarTokenTransport struct {
 	base  http.RoundTripper

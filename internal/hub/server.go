@@ -101,7 +101,12 @@ type OverviewPayload struct {
 	PendingRestart []string `json:"pendingRestart,omitempty"`
 	// VersionUpdate is present when an auto-update was detected and not yet acknowledged.
 	VersionUpdate *VersionUpdateView `json:"versionUpdate,omitempty"`
+	// WorkspaceBindings exposes configured workspace path -> instance ID bindings.
+	WorkspaceBindings map[string]string `json:"workspaceBindings,omitempty"`
 }
+
+// OverviewResponse is an alias for OverviewPayload for cross-package API callers.
+type OverviewResponse = OverviewPayload
 
 // ContextEntry pairs one running instance ID with its active ContextWindow.
 type ContextEntry struct {

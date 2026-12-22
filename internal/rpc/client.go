@@ -36,6 +36,10 @@ type QuotaBucket struct {
 	BurnPctPerHour      float64 `json:"burnPctPerHour"`
 	HoursUntilEmpty     float64 `json:"hoursUntilEmpty"`
 	ExhaustsBeforeReset bool    `json:"exhaustsBeforeReset"`
+	MinutesUntilEmpty   int     `json:"minutesUntilEmpty,omitempty"`
+	ExhaustAtUnix       int64   `json:"exhaustAtUnix,omitempty"`
+	SafeBurnPctPerHour  float64 `json:"safeBurnPctPerHour,omitempty"`
+	PaceRatio           float64 `json:"paceRatio,omitempty"`
 }
 
 // ModelQuota captures per-model remaining quota from GetUserStatus.
@@ -252,9 +256,26 @@ func (c *Client) FetchInstanceForSandbox(ctx context.Context, instID string, hub
 	}
 
 	var subErrs []string
-	var qsResp retrieveQuotaSummaryResp
-	if _, err := c.call(ctx, hub, "RetrieveUserQuotaSummary", nil, &qsResp); err != nil {
-		subErrs = append(subErrs, err.Error())
+	var (
+		qsResp retrieveQuotaSummaryResp
+		qsErr  error
+		trResp getAllTrajectoriesResp
+		trErr  error
+		subWG  sync.WaitGroup
+	)
+	subWG.Add(2)
+	go func() {
+		defer subWG.Done()
+		_, qsErr = c.call(ctx, hub, "RetrieveUserQuotaSummary", nil, &qsResp)
+	}()
+	go func() {
+		defer subWG.Done()
+		_, trErr = c.call(ctx, hub, "GetAllCascadeTrajectories", nil, &trResp)
+	}()
+	subWG.Wait()
+
+	if qsErr != nil {
+		subErrs = append(subErrs, qsErr.Error())
 	} else {
 		now := time.Now()
 		for _, grp := range qsResp.Response.Groups {
@@ -281,6 +302,10 @@ func (c *Client) FetchInstanceForSandbox(ctx context.Context, instID string, hub
 					BurnPctPerHour:      runway.BurnPctPerHour,
 					HoursUntilEmpty:     runway.HoursUntilEmpty,
 					ExhaustsBeforeReset: runway.ExhaustsBeforeReset,
+					MinutesUntilEmpty:   runway.MinutesUntilEmpty,
+					ExhaustAtUnix:       runway.ExhaustAtUnix,
+					SafeBurnPctPerHour:  runway.SafeBurnPctPerHour,
+					PaceRatio:           runway.PaceRatio,
 				})
 			}
 			sort.SliceStable(grpBuckets, func(i, j int) bool {
@@ -290,9 +315,8 @@ func (c *Client) FetchInstanceForSandbox(ctx context.Context, instID string, hub
 		}
 	}
 
-	var trResp getAllTrajectoriesResp
-	if _, err := c.call(ctx, hub, "GetAllCascadeTrajectories", nil, &trResp); err != nil {
-		subErrs = append(subErrs, err.Error())
+	if trErr != nil {
+		subErrs = append(subErrs, trErr.Error())
 	} else {
 		var list []TrajectoryInfo
 		for cid, s := range trResp.TrajectorySummaries {
@@ -335,12 +359,38 @@ func (c *Client) FetchInstanceForSandbox(ctx context.Context, instID string, hub
 			if limit > 6 {
 				limit = 6
 			}
+			results := make([]*ContextWindow, limit)
+			if limit == 1 {
+				if ctx.Err() == nil {
+					results[0] = c.fetchContextWindow(ctx, instID, hub, list[0])
+				}
+			} else {
+				var ctxWG sync.WaitGroup
+				sem := make(chan struct{}, 4)
+				for i := 0; i < limit; i++ {
+					if ctx.Err() != nil {
+						break
+					}
+					ctxWG.Add(1)
+					go func(idx int, tr TrajectoryInfo) {
+						defer ctxWG.Done()
+						select {
+						case sem <- struct{}{}:
+							defer func() { <-sem }()
+						case <-ctx.Done():
+							return
+						}
+						if ctx.Err() != nil {
+							return
+						}
+						results[idx] = c.fetchContextWindow(ctx, instID, hub, tr)
+					}(i, list[i])
+				}
+				ctxWG.Wait()
+			}
 			trajCtxs := make(map[string]*ContextWindow, limit)
 			for i := 0; i < limit; i++ {
-				if ctx.Err() != nil {
-					break
-				}
-				if cw := c.fetchContextWindow(ctx, instID, hub, list[i]); cw != nil {
+				if cw := results[i]; cw != nil {
 					trajCtxs[list[i].CascadeID] = cw
 					if snap.Context == nil {
 						snap.Context = cw

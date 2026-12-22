@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -221,6 +222,18 @@ func (snap *Snapshot) SummarizeLatestByCascade(instList []instances.Instance, in
 	if snap == nil || len(snap.records) == 0 {
 		return make(map[string]CascadeSpeedSummary)
 	}
+	cacheKey := buildAccountFilterCacheKey(instList, instFilter)
+	snap.memoMu.Lock()
+	if cached, ok := snap.speedCache[cacheKey]; ok {
+		out := make(map[string]CascadeSpeedSummary, len(cached))
+		for k, v := range cached {
+			out[k] = v
+		}
+		snap.memoMu.Unlock()
+		return out
+	}
+	snap.memoMu.Unlock()
+
 	records := snap.records
 	acctByInst, _ := buildAccountLookup(instList)
 
@@ -234,7 +247,8 @@ func (snap *Snapshot) SummarizeLatestByCascade(instList []instances.Instance, in
 	}
 	byCID := make(map[string]*accum)
 
-	// Sort chronologically by Timestamp then GenIndex so context drops & latest turns are deterministic.
+	// Sort chronologically by InstanceID, CascadeID, Timestamp, then GenIndex
+	// so context drops & latest turns match QueryTelemetryBySource deterministically.
 	filtered := make([]CallRecord, 0, len(records))
 	for _, r := range records {
 		if matchesFilter(r.InstanceID, acctByInst[r.InstanceID], instFilter) {
@@ -242,13 +256,17 @@ func (snap *Snapshot) SummarizeLatestByCascade(instList []instances.Instance, in
 		}
 	}
 	sort.SliceStable(filtered, func(i, j int) bool {
-		if filtered[i].CascadeID != filtered[j].CascadeID {
-			return filtered[i].CascadeID < filtered[j].CascadeID
+		a, b := filtered[i], filtered[j]
+		if a.InstanceID != b.InstanceID {
+			return a.InstanceID < b.InstanceID
 		}
-		if filtered[i].GenIndex != filtered[j].GenIndex {
-			return filtered[i].GenIndex < filtered[j].GenIndex
+		if a.CascadeID != b.CascadeID {
+			return a.CascadeID < b.CascadeID
 		}
-		return filtered[i].Timestamp < filtered[j].Timestamp
+		if a.Timestamp != b.Timestamp {
+			return a.Timestamp < b.Timestamp
+		}
+		return a.GenIndex < b.GenIndex
 	})
 
 	for _, r := range filtered {
@@ -304,6 +322,16 @@ func (snap *Snapshot) SummarizeLatestByCascade(instList []instances.Instance, in
 			outTS[cid] = a.lastTS
 		}
 	}
+	snap.memoMu.Lock()
+	if snap.speedCache == nil {
+		snap.speedCache = make(map[string]map[string]CascadeSpeedSummary)
+	}
+	cachedCopy := make(map[string]CascadeSpeedSummary, len(out))
+	for k, v := range out {
+		cachedCopy[k] = v
+	}
+	snap.speedCache[cacheKey] = cachedCopy
+	snap.memoMu.Unlock()
 	return out
 }
 
@@ -325,14 +353,7 @@ func (snap *Snapshot) BuildHeatmap(instList []instances.Instance, instFilter, mo
 		mode = "std"
 	}
 
-	var records []CallRecord
-	var imgs []ImageEvent
-	if snap != nil {
-		records = snap.records
-		imgs = snap.images
-	}
 	pr := newPricingResolver()
-	acctByInst, _ := buildAccountLookup(instList)
 	loc := time.Now().Location()
 	now := time.Now().In(loc)
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
@@ -340,12 +361,57 @@ func (snap *Snapshot) BuildHeatmap(instList []instances.Instance, instFilter, mo
 	startDay := today.AddDate(0, 0, -(totalDays - 1))
 	startTS := startDay.Unix()
 
-	type dayAgg struct {
-		calls  int
-		tokens int64
-		usd    float64
+	var cacheKey string
+	if snap != nil {
+		_, tzOff := now.Zone()
+		cacheKey = mode + "\x1d" + buildAccountFilterCacheKey(instList, instFilter) + "\x1d" +
+			strconv.Itoa(weeks) + "\x1d" + strconv.FormatInt(startTS, 10) + ":" + strconv.Itoa(tzOff) + "\x1d" +
+			strconv.FormatUint(pr.gen, 10)
+		snap.memoMu.Lock()
+		if cached, ok := snap.heatCache[cacheKey]; ok {
+			out := make([]HeatmapDay, len(cached))
+			copy(out, cached)
+			snap.memoMu.Unlock()
+			return out
+		}
+		snap.memoMu.Unlock()
 	}
-	buckets := make(map[string]*dayAgg)
+
+	var records []CallRecord
+	var imgs []ImageEvent
+	if snap != nil {
+		records = snap.records
+		imgs = snap.images
+	}
+	acctByInst, _ := buildAccountLookup(instList)
+
+	// Precompute local-midnight boundaries once so record bucketing uses O(log N)
+	// binary search instead of formatting a timestamp string per record.
+	dayStarts := make([]int64, totalDays+1)
+	days := make([]HeatmapDay, totalDays)
+	for i := 0; i < totalDays; i++ {
+		d := startDay.AddDate(0, 0, i)
+		dayStarts[i] = d.Unix()
+		days[i].Date = d.Format("2006-01-02")
+	}
+	dayStarts[totalDays] = today.AddDate(0, 0, 1).Unix()
+
+	dayIndex := func(ts int64) int {
+		if ts < dayStarts[0] || ts >= dayStarts[totalDays] {
+			return -1
+		}
+		// Fast O(1) guess with exact boundary verification (handles DST transitions accurately).
+		guess := int((ts - dayStarts[0]) / 86400)
+		if guess >= 0 && guess < totalDays && ts >= dayStarts[guess] && ts < dayStarts[guess+1] {
+			return guess
+		}
+		idx := sort.Search(totalDays, func(i int) bool { return dayStarts[i+1] > ts })
+		if idx < 0 || idx >= totalDays {
+			return -1
+		}
+		return idx
+	}
+
 	for _, r := range records {
 		if r.Timestamp < startTS {
 			continue
@@ -353,16 +419,14 @@ func (snap *Snapshot) BuildHeatmap(instList []instances.Instance, instFilter, mo
 		if !matchesFilter(r.InstanceID, acctByInst[r.InstanceID], instFilter) {
 			continue
 		}
-		dateKey := time.Unix(r.Timestamp, 0).In(loc).Format("2006-01-02")
-		d := buckets[dateKey]
-		if d == nil {
-			d = &dayAgg{}
-			buckets[dateKey] = d
+		idx := dayIndex(r.Timestamp)
+		if idx < 0 {
+			continue
 		}
 		cc := computeCallCostWithPricing(pr.PricingForModel(r.ModelName, r.ModelID), r.Input, r.CacheRead, r.Output, r.Thinking, r.ResponseOut, mode)
-		d.calls++
-		d.tokens += r.Input + r.CacheRead + r.Output
-		d.usd += cc.TotalUSD
+		days[idx].Calls++
+		days[idx].Tokens += r.Input + r.CacheRead + r.Output
+		days[idx].CostUSD += cc.TotalUSD
 	}
 	for _, img := range imgs {
 		if img.Timestamp < startTS {
@@ -371,48 +435,48 @@ func (snap *Snapshot) BuildHeatmap(instList []instances.Instance, instFilter, mo
 		if !matchesFilter(img.InstanceID, acctByInst[img.InstanceID], instFilter) {
 			continue
 		}
-		dateKey := time.Unix(img.Timestamp, 0).In(loc).Format("2006-01-02")
-		d := buckets[dateKey]
-		if d == nil {
-			d = &dayAgg{}
-			buckets[dateKey] = d
+		idx := dayIndex(img.Timestamp)
+		if idx < 0 {
+			continue
 		}
-		d.calls++
-		d.usd += imageGenUnitCost
+		days[idx].Calls++
+		days[idx].CostUSD += imageGenUnitCost
 	}
 
 	var maxTokens int64
-	for _, d := range buckets {
-		if d.tokens > maxTokens {
-			maxTokens = d.tokens
+	for i := range days {
+		if days[i].Tokens > maxTokens {
+			maxTokens = days[i].Tokens
 		}
 	}
 
-	days := make([]HeatmapDay, 0, totalDays)
-	for i := 0; i < totalDays; i++ {
-		dt := startDay.AddDate(0, 0, i).Format("2006-01-02")
-		hd := HeatmapDay{Date: dt}
-		if agg, ok := buckets[dt]; ok {
-			hd.Calls = agg.calls
-			hd.Tokens = agg.tokens
-			hd.CostUSD = agg.usd
-			if agg.tokens > 0 && maxTokens > 0 {
-				ratio := float64(agg.tokens) / float64(maxTokens)
-				switch {
-				case ratio >= 0.75:
-					hd.Level = 4
-				case ratio >= 0.45:
-					hd.Level = 3
-				case ratio >= 0.18:
-					hd.Level = 2
-				default:
-					hd.Level = 1
-				}
-			} else if agg.calls > 0 {
-				hd.Level = 1
+	for i := range days {
+		if days[i].Tokens > 0 && maxTokens > 0 {
+			ratio := float64(days[i].Tokens) / float64(maxTokens)
+			switch {
+			case ratio >= 0.75:
+				days[i].Level = 4
+			case ratio >= 0.45:
+				days[i].Level = 3
+			case ratio >= 0.18:
+				days[i].Level = 2
+			default:
+				days[i].Level = 1
 			}
+		} else if days[i].Calls > 0 {
+			days[i].Level = 1
 		}
-		days = append(days, hd)
+	}
+
+	if snap != nil && cacheKey != "" {
+		snap.memoMu.Lock()
+		if snap.heatCache == nil {
+			snap.heatCache = make(map[string][]HeatmapDay)
+		}
+		cachedCopy := make([]HeatmapDay, len(days))
+		copy(cachedCopy, days)
+		snap.heatCache[cacheKey] = cachedCopy
+		snap.memoMu.Unlock()
 	}
 	return days
 }
@@ -619,49 +683,108 @@ func parseGenMetadataRows(
 		if grows.Scan(&gidx, &blob) != nil {
 			continue
 		}
-		d := parseProtoDict(blob)
-		b1 := d.firstBytes(1)
+		b1 := protoFirstBytes(blob, 1)
 		if len(b1) == 0 {
 			continue
 		}
-		m1 := parseProtoDict(b1)
-		u4 := parseProtoDict(m1.firstBytes(4))
-		inp := int64(u4.firstVarint(2))
-		out := int64(u4.firstVarint(3))
-		cache := int64(u4.firstVarint(5))
-		think := int64(u4.firstVarint(9))
-		resp := int64(u4.firstVarint(10))
+		var me uint64
+		var b4, b11, b12 []byte
+		var mid, mn string
+		var ts int64
+		var gotMe, gotB4, gotB11, gotB12, gotMid, gotMn bool
+		walkProtoFields(b1, func(fn, wt, v uint64, raw []byte) bool {
+			switch fn {
+			case 3:
+				if !gotMe {
+					gotMe = true
+					if wt == 0 {
+						me = v
+					}
+				}
+			case 4:
+				if !gotB4 {
+					gotB4 = true
+					if wt == 2 {
+						b4 = raw
+					}
+				}
+			case 11:
+				if !gotB11 {
+					gotB11 = true
+					if wt == 2 {
+						b11 = raw
+					}
+				}
+			case 12:
+				if !gotB12 {
+					gotB12 = true
+					if wt == 2 {
+						b12 = raw
+					}
+				}
+			case 19:
+				if !gotMid {
+					gotMid = true
+					if wt == 2 && len(raw) > 0 {
+						mid = string(raw)
+					}
+				}
+			case 20:
+				if wt == 2 && len(raw) > 0 {
+					var k, val []byte
+					var gotK, gotV bool
+					walkProtoFields(raw, func(kfn, kwt, _ uint64, kraw []byte) bool {
+						if kwt != 2 {
+							return true
+						}
+						if kfn == 1 && !gotK {
+							k = kraw
+							gotK = true
+						} else if kfn == 2 && !gotV {
+							val = kraw
+							gotV = true
+						}
+						return !(gotK && gotV)
+					})
+					if string(k) == "last_step_index" {
+						if stepNo, ok := parsePositiveInt(string(val)); ok {
+							if t, found := tsByStep[stepNo]; found {
+								ts = t
+							} else if t, found := tsByStep[stepNo+1]; found {
+								ts = t
+							}
+						}
+					}
+				}
+			case 21:
+				if !gotMn {
+					gotMn = true
+					if wt == 2 && len(raw) > 0 {
+						mn = string(raw)
+					}
+				}
+			}
+			return true
+		})
+
+		u4 := parseUsageProto(b4)
+		inp := u4.input
+		out := u4.output
+		cache := u4.cache
+		think := u4.thinking
+		resp := u4.resp
 		if resp <= 0 && out > think {
 			resp = out - think
 		}
 		if inp == 0 && cache == 0 && out == 0 {
 			continue
 		}
-		me := m1.firstVarint(3)
 		if me == 0 {
-			me = u4.firstVarint(1)
+			me = u4.modelEnum
 		}
-		mid := m1.firstString(19)
-		mn := m1.firstString(21)
 		modelName := resolveModelNameWithEnums(me, mid, mn, labelFn, enumOverrides)
-
-		var ts int64
-		for _, f := range m1[20] {
-			kvd := parseProtoDict(f.bytes)
-			if kvd.firstString(1) == "last_step_index" {
-				if stepNo, ok := parsePositiveInt(kvd.firstString(2)); ok {
-					if t, found := tsByStep[stepNo]; found {
-						ts = t
-					} else if t, found := tsByStep[stepNo+1]; found {
-						ts = t
-					}
-				}
-			}
-		}
-		if ts == 0 {
-			if u4Ts := int64(u4.firstVarint(8)); u4Ts > 1_000_000_000 {
-				ts = u4Ts
-			}
+		if ts == 0 && u4.ts > 1_000_000_000 {
+			ts = u4.ts
 		}
 		rows = append(rows, parsedGenRow{
 			gidx:      gidx,
@@ -673,8 +796,8 @@ func parseGenMetadataRows(
 			cache:     cache,
 			think:     think,
 			resp:      resp,
-			ttftMs:    parseProtoDurationMs(m1.firstBytes(11)),
-			streamMs:  parseProtoDurationMs(m1.firstBytes(12)),
+			ttftMs:    parseProtoDurationMs(b11),
+			streamMs:  parseProtoDurationMs(b12),
 		})
 	}
 	return rows, grows.Err() == nil

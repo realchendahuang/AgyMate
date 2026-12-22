@@ -135,6 +135,7 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	next.CDP.ZhScriptPath = strings.TrimSpace(next.CDP.ZhScriptPath)
 	next.CDP.HUDPosition = config.NormalizeHUDPosition(next.CDP.HUDPosition)
+	next.Desktop.MenuBarMode = config.NormalizeMenuBarMode(next.Desktop.MenuBarMode)
 	next.Pricing.Mode = config.NormalizePricingMode(next.Pricing.Mode)
 	next.Pricing.Currency = config.NormalizeCurrency(next.Pricing.Currency)
 	next.Webhook.Format = config.NormalizeWebhookFormat(next.Webhook.Format)

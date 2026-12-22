@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const managerSnapshotCacheTTL = 2500 * time.Millisecond
+
 // Manager coordinates background GeminiDock tasks, low-overhead cached snapshots,
 // cancellation, mid-flight steering, and result inspection for AgyMate Hub.
 type Manager struct {
@@ -21,6 +23,8 @@ type Manager struct {
 	lastCheckAt     time.Time
 	lastCheckResp   *HelperResponse
 	lastCheckErr    string
+	cachedSnap      *Snapshot
+	cachedSnapAt    time.Time
 	runningCancels  map[string]context.CancelFunc
 	runningSteerMap map[string]string
 }
@@ -33,8 +37,27 @@ func NewManager(cfg EngineConfig) *Manager {
 		runningCancels:  map[string]context.CancelFunc{},
 		runningSteerMap: map[string]string{},
 	}
-	m.engine = NewEngine(cfg)
+	m.engine = NewEngine(m.wrapEngineConfig(cfg))
 	return m
+}
+
+func (m *Manager) wrapEngineConfig(cfg EngineConfig) EngineConfig {
+	origOnEvent := cfg.OnEvent
+	cfg.OnEvent = func(ev Event) {
+		m.InvalidateSnapshot()
+		if origOnEvent != nil {
+			origOnEvent(ev)
+		}
+	}
+	return cfg
+}
+
+// InvalidateSnapshot drops the short-lived cached Snapshot so the next read refreshes from disk.
+func (m *Manager) InvalidateSnapshot() {
+	m.mu.Lock()
+	m.cachedSnap = nil
+	m.cachedSnapAt = time.Time{}
+	m.mu.Unlock()
 }
 
 // Engine returns the underlying scheduling Engine.
@@ -58,7 +81,9 @@ func (m *Manager) Configure(enabled bool, cfg EngineConfig) {
 	stateChanged := DefaultStateDir(cfg.StateDir) != DefaultStateDir(m.cfg.StateDir) ||
 		strings.TrimSpace(cfg.HelperBin) != strings.TrimSpace(m.cfg.HelperBin)
 	m.cfg = cfg
-	m.engine = NewEngine(cfg)
+	m.engine = NewEngine(m.wrapEngineConfig(cfg))
+	m.cachedSnap = nil
+	m.cachedSnapAt = time.Time{}
 	if stateChanged {
 		m.lastCheckAt = time.Time{}
 		m.lastCheckResp = nil
@@ -78,23 +103,29 @@ func (m *Manager) Enabled() bool {
 // When probeHelper is true (or on explicit UI refresh), it invokes `gemini-ax-helper check`
 // to refresh TCC trust status and connected folders.
 func (m *Manager) Snapshot(ctx context.Context, probeHelper bool) Snapshot {
+	now := time.Now()
 	m.mu.RLock()
 	enabled := m.enabled
 	eng := m.engine
 	helperOverride := m.cfg.HelperBin
 	lastCheck := m.lastCheckResp
 	lastCheckErr := m.lastCheckErr
+	if !probeHelper && m.cachedSnap != nil && now.Sub(m.cachedSnapAt) < managerSnapshotCacheTTL {
+		cp := *m.cachedSnap
+		m.mu.RUnlock()
+		return cp
+	}
 	m.mu.RUnlock()
 
-	now := time.Now()
 	plat := ProbePlatform(helperOverride)
+	allTasks := eng.ListAllTasks()
 	snap := Snapshot{
 		Enabled:         enabled,
 		StateDir:        eng.StateDir(),
 		CheckedAt:       now.Unix(),
 		Platform:        plat,
 		ActiveUserAlias: ResolveActiveUserAlias(),
-		Pool:            eng.BuildPoolSummary(now),
+		Pool:            eng.BuildPoolSummaryWithTasks(now, allTasks),
 		RunningTasks:    []TaskState{},
 		QueuedTasks:     []TaskState{},
 		RecentTasks:     []TaskState{},
@@ -141,7 +172,6 @@ func (m *Manager) Snapshot(ctx context.Context, probeHelper bool) Snapshot {
 	snap.LastCheckError = lastCheckErr
 
 	// Partition tasks into queued, running, and recent history (reaping crashed PIDs).
-	allTasks := eng.ListAllTasks()
 	var active []TaskState
 	for i := range allTasks {
 		st := allTasks[i]
@@ -177,6 +207,13 @@ func (m *Manager) Snapshot(ctx context.Context, probeHelper bool) Snapshot {
 	if len(snap.RecentTasks) > 40 {
 		snap.RecentTasks = snap.RecentTasks[:40]
 	}
+	cp := snap
+	m.mu.Lock()
+	if m.engine == eng {
+		m.cachedSnap = &cp
+		m.cachedSnapAt = time.Now()
+	}
+	m.mu.Unlock()
 	return snap
 }
 
@@ -213,6 +250,8 @@ func (m *Manager) StartAsyncTask(parentCtx context.Context, opts RunOptions) (st
 	launchKey := fmt.Sprintf("launch-%d", time.Now().UnixNano())
 	m.mu.Lock()
 	m.runningCancels[launchKey] = cancel
+	m.cachedSnap = nil
+	m.cachedSnapAt = time.Time{}
 	m.mu.Unlock()
 
 	var trackedTaskID string
@@ -221,6 +260,7 @@ func (m *Manager) StartAsyncTask(parentCtx context.Context, opts RunOptions) (st
 	origOnEvent := eng.cfg.OnEvent
 	subCfg := eng.cfg
 	subCfg.OnEvent = func(ev Event) {
+		m.InvalidateSnapshot()
 		if ev.TaskID != "" {
 			trackMu.Lock()
 			if trackedTaskID == "" {
@@ -258,6 +298,8 @@ func (m *Manager) StartAsyncTask(parentCtx context.Context, opts RunOptions) (st
 				delete(m.runningCancels, tid)
 				delete(m.runningSteerMap, tid)
 			}
+			m.cachedSnap = nil
+			m.cachedSnapAt = time.Time{}
 			m.mu.Unlock()
 		}()
 		_ = subEng.Run(runCtx, opts)
@@ -294,6 +336,7 @@ func (m *Manager) StopTask(ctx context.Context, taskID, convID string) (bool, er
 	m.mu.RUnlock()
 	if cancelFn != nil {
 		cancelFn()
+		m.InvalidateSnapshot()
 		return true, nil
 	}
 
@@ -310,6 +353,7 @@ func (m *Manager) StopTask(ctx context.Context, taskID, convID string) (bool, er
 		return false, fmt.Errorf("未找到运行中的任务或会话 ID")
 	}
 	stopped := eng.StopActiveConversation(ctx, convID)
+	m.InvalidateSnapshot()
 	return stopped, nil
 }
 
@@ -340,6 +384,7 @@ func (m *Manager) SteerTask(ctx context.Context, taskID, convID, message string)
 	}
 	if steerFile != "" {
 		if err := AtomicWriteFile(steerFile, []byte(message+"\n"), 0o600); err == nil {
+			m.InvalidateSnapshot()
 			return nil
 		}
 	}
@@ -355,6 +400,7 @@ func (m *Manager) SteerTask(ctx context.Context, taskID, convID, message string)
 	if !ok {
 		return fmt.Errorf("%s", errMsg)
 	}
+	m.InvalidateSnapshot()
 	return nil
 }
 

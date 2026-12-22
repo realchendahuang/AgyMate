@@ -160,6 +160,14 @@ func (s *Server) BuildOverview() OverviewPayload {
 		dockSnapPtr = &ds
 	}
 
+	var wsBindings map[string]string
+	if len(cfg.WorkspaceBindings) > 0 {
+		wsBindings = make(map[string]string, len(cfg.WorkspaceBindings))
+		for k, v := range cfg.WorkspaceBindings {
+			wsBindings[k] = v
+		}
+	}
+
 	return OverviewPayload{
 		Version:      version.Version,
 		Language:     config.NormalizeLanguage(cfg.Language),
@@ -183,81 +191,11 @@ func (s *Server) BuildOverview() OverviewPayload {
 		ColabAccounts: colabSnap.Accounts,
 		Dock:          dockSnapPtr,
 
-		AppVersion:     appVersion,
-		PendingRestart: pendingRestart,
-		VersionUpdate:  versionUpdate,
+		AppVersion:        appVersion,
+		PendingRestart:    pendingRestart,
+		VersionUpdate:     versionUpdate,
+		WorkspaceBindings: wsBindings,
 	}
-}
-
-// MenuBarSummary builds a compact macOS Menu Bar label + tooltip from the current state.
-func (s *Server) MenuBarSummary() (string, string) {
-	ov := s.BuildOverview()
-	quotaStr := "--%"
-	fallbackQuota := ""
-	for _, acct := range ov.Accounts {
-		if len(acct.Buckets) == 0 {
-			continue
-		}
-		picked := acct.Buckets[0]
-		for _, b := range acct.Buckets {
-			if !b.Disabled {
-				picked = b
-				break
-			}
-		}
-		pctStr := fmt.Sprintf("%.0f%%", picked.RemainingPct)
-		if acct.OnlineCount > 0 {
-			quotaStr = pctStr
-			break
-		}
-		if fallbackQuota == "" {
-			fallbackQuota = pctStr
-		}
-	}
-	if quotaStr == "--%" && fallbackQuota != "" {
-		quotaStr = fallbackQuota
-	}
-
-	var tipParts []string
-	for _, iv := range ov.Instances {
-		if iv.Running {
-			tipParts = append(tipParts, fmt.Sprintf("%s(%s)", firstNonEmpty(iv.Label, iv.ID), localizeLiveState(iv.LiveState)))
-		}
-	}
-	label := fmt.Sprintf("配额 %s · %s", quotaStr, formatMoney(ov.TodaySummary.TotalUSD, ov.Pricing))
-	tooltip := "AgyMate"
-	if len(tipParts) > 0 {
-		tooltip += " | 在线: " + strings.Join(tipParts, ", ")
-	}
-	if ov.Colab.OK {
-		if ov.Colab.AssignmentsCount > 0 || ov.Colab.ConsumptionRateHourly > 0.01 {
-			label += fmt.Sprintf(" · 🔥%d台", ov.Colab.AssignmentsCount)
-			tooltip += fmt.Sprintf(" | Colab: 🔥%d台 %.2f CCU/小时", ov.Colab.AssignmentsCount, ov.Colab.ConsumptionRateHourly)
-		} else {
-			tooltip += fmt.Sprintf(" | Colab: %.0f CCU", ov.Colab.CurrentBalance)
-		}
-	}
-	if ov.Dock != nil && (len(ov.Dock.RunningTasks) > 0 || ov.Dock.Health.Paused) {
-		if ov.Dock.Health.Paused {
-			label += " · ⏸Dock熔断"
-			tooltip += " | Dock: 停工熔断"
-		} else {
-			attn := 0
-			for _, t := range ov.Dock.RunningTasks {
-				if t.AppState == "needs_attention" {
-					attn++
-				}
-			}
-			if attn > 0 {
-				label += fmt.Sprintf(" · 🟡Dock待确认(%d)", attn)
-				tooltip += fmt.Sprintf(" | Dock: %d 跑中 (%d 待确认)", len(ov.Dock.RunningTasks), attn)
-			} else {
-				label += fmt.Sprintf(" · ⚡Dock %d", len(ov.Dock.RunningTasks))
-				tooltip += fmt.Sprintf(" | Dock: %d 任务运行中 / %d 空闲槽位", len(ov.Dock.RunningTasks), ov.Dock.Pool.Idle)
-			}
-		}
-	}
-	return label, tooltip
 }
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {

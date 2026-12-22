@@ -1,7 +1,11 @@
-/* AgyMate MCP App — Tone UI v12.0 (TN-BRAND-111 Radix Sand × Pure Ink)
+/* AgyMate MCP App — Tone UI v1.3 (TN-BRAND-111 Radix Sand × Pure Ink)
  * Built directly from ../frontend/tokens.css (single source of truth; tree-shaken in build.mjs).
  * Zero hardcoded color literals; offline system CJK/Latin font stack via data-tone-font="system".
  */
+
+:root {
+  --brand-dot: var(--tone-danger);
+}
 
 html,
 body {
@@ -462,6 +466,48 @@ strong {
 
 .mcp-toast[data-tone="destructive"] .mcp-toast-body {
   color: var(--tone-danger-ink);
+}
+
+.mcp-slot:empty {
+  display: none;
+}
+
+.mcp-rec-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 8px 14px;
+}
+
+.mcp-rec-main {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
+  font-size: var(--tone-text-sm);
+  color: var(--tone-ink-secondary);
+}
+
+.mcp-rec-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.mcp-select {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--tone-radius-md);
+  border: 1px solid var(--tone-border-control);
+  background: var(--tone-bg-surface);
+  color: var(--tone-ink);
+  font-family: var(--tone-font-sans);
+  font-size: var(--tone-text-sm);
+  max-width: 180px;
 }
 
 @media (prefers-reduced-motion: reduce) {

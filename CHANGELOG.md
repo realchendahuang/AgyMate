@@ -2,6 +2,35 @@
 
 All notable changes to AgyMate are documented in this file.
 
+## [0.9.0] - 2026-12-23
+
+### Added
+- **Quota Flight-Computer & 1-Click Switch + Handoff (`agymate handoff`)**:
+  - Upgraded `EstimateRunway` with adaptive recent-sprint + cycle burn estimation, exposing `minutesUntilEmpty`, `exhaustAtUnix`, `safeBurnPctPerHour`, and `paceRatio` alongside `hoursUntilEmpty`.
+  - Enhanced `GET /api/quota/recommend` with burn-runway scoring and `standbyCandidates` (offline profiles whose cached reset window has rolled over to 100%, ready to launch).
+  - Added `agymate handoff [--pool auto|gemini|claude] [--copy] [--focus|--launch]` to generate a redacted session handoff prompt, copy it to the clipboard, and focus/launch the healthiest account in one command.
+- **Native macOS Menu Bar Superpower Upgrade (`AgyMate.app`)**:
+  - Upgraded `AgyMate.app` tray menu with live per-account quota rows (click-to-focus online / click-to-launch offline), dynamic recommended-switch shortcut, 1-click **Copy Latest Handoff**, conditional **Doctor Fix** item when issues exist, and SSE-driven near-real-time tray updates via `/api/events`.
+  - Persisted `desktop.menuBarMode` (`quota_eta` | `quota` | `cost` | `off`) in `config.json` with urgent minute-level ETA glance (`G5h 18% · 42m`) and today-cost display.
+- **Per-Workspace Efficiency Forensics & Actionable Insights**:
+  - Extended `TelemetryReport.ByWorkspace` with `cacheBusts`, `wastedUsd`, `compactedTurns`, `subagentCostUsd`, `efficiencyScore`, and joined `boundInstance`, plus deterministic `TelemetryReport.Insights` and `OverviewPayload.WorkspaceBindings`.
+- **Zero-Friction Daily CLI & Native MCP App Parity**:
+  - Added `agymate open [view]`, `agymate status --watch [--interval 5s]`, `agymate tokens --workspace / --cwd / --by-workspace`, `agymate search --cwd`, and `agymate export --copy`.
+  - Upgraded `agymate_hub` MCP Server (`internal/mcpapp`) with `recommend_quota` and `export_session` (default `redact: true`), `source`/`workspace` filters on `get_tokens`/`search_sessions`, `profile_sync` in `app_action`, `dock`/`colab`/`perks` tabs in `open_dashboard`, and loopback `Proxy: nil` transport.
+  - Added `release-macos-app` job in `.github/workflows/release.yml` to build and attach `AgyMate_<ver>_darwin_<arch>.zip` + `.sha256` to GitHub Releases.
+
+### Changed
+- **Backend Performance, Concurrency & Security Hardening**:
+  - Eliminated subprocess spawning and redundant task-dir scans on `GET /api/overview` (caching `sw_vers`, `swiftc`, `GetGeminiAppPIDs`, single-pass pool summary, and short TTL Dock snapshots).
+  - Eliminated 3-second full-history telemetry rescans & `WalkDir` churn in `SyncCDPOnce` (cached deduplicated Gemini CLI records, immutable `*Snapshot` memoization, zero-alloc protobuf wire scanner on cold SQLite scans).
+  - Parallelized Connect-RPC sub-calls and independent `doctor.RunChecks` probes; added semantic dirty-checking to `RecordAccountSnapshot` and mtime/TTL caches to instance discovery; enforced loopback `Proxy: nil` on CDP/Colab tunnels, strict loopback/Host/Origin checks on Sidecar proxy, and dial-time SSRF guard on Webhooks.
+  - Wired embedded `antigravity-plugin` FS into `doctor.FixSafe` so `agymate doctor --fix` auto-installs/updates missing plugins, synced embedded plugin/hooks/sidecar during `make install-app`, and surfaced `brokenSymlinkNames` in `doctor`.
+- **True 100/100 Tone UI v1.3, Zero-Flicker Rendering & Asset Slimming**:
+  - Fixed 390px/404px header collision, balanced font weights for `100/100` live Tone inspector, and resolved `TONE-MOT-010` modal Escape timing; moved Accounts above collapsed idle Colab bar, surfaced 15m burn rate & Recommended Switch pill, added keyed DOM patching on SSE ticks, bilingual `⌘K` actions + keyboard shortcuts, streaming-safe `hud.js` + shared Shadow CSS, hidden-tab pause in `zh_inject.js`, and tree-shook `magpie-plugin/page/tone.css`.
+
+### Fixed
+- Fixed 4 invalid `agymate dock` CLI examples in `antigravity-plugin/skills/agymate/SKILL.md` (guarded by `TestSkillDocCLICommandsMatchCobra`), removed dead `MenuBarSummary()` in `internal/hub/overview.go`, fixed `SummarizeLatestByCascade` sort key and workspace-filtered `ImageEvent` attribution, and fixed racy "New Profile" tray action in `AgyMate.app`.
+
 ## [0.8.0] - 2026-12-20
 
 ### Added

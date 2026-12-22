@@ -109,6 +109,15 @@ func (s *Store) effectiveGeminiCLITmpDir() string {
 	return filepath.Join(home, ".gemini", "tmp")
 }
 
+func isSkippedGeminiCLIDir(name string) bool {
+	switch name {
+	case "node_modules", ".git", ".cache", "dist", "build", "__pycache__", "vendor", ".venv", "venv":
+		return true
+	default:
+		return false
+	}
+}
+
 // collectGeminiCLIRecords scans <tmpDir>/**/chats/session-*.json in strictly read-only mode,
 // caching parsed results by (mtimeNano, size). Caller must hold s.collectMu.
 func (s *Store) collectGeminiCLIRecords(tmpDir string) ([]CallRecord, bool) {
@@ -116,18 +125,20 @@ func (s *Store) collectGeminiCLIRecords(tmpDir string) ([]CallRecord, bool) {
 		s.geminiCLICache = make(map[string]cachedGeminiFile)
 	}
 	if tmpDir == "" {
-		if len(s.geminiCLICache) == 0 {
+		if len(s.geminiCLICache) == 0 && len(s.geminiCLIRecords) == 0 {
 			return nil, false
 		}
 		clear(s.geminiCLICache)
+		s.geminiCLIRecords = nil
 		return nil, true
 	}
 	st, err := os.Stat(tmpDir)
 	if err != nil || !st.IsDir() {
-		if len(s.geminiCLICache) == 0 {
+		if len(s.geminiCLICache) == 0 && len(s.geminiCLIRecords) == 0 {
 			return nil, false
 		}
 		clear(s.geminiCLICache)
+		s.geminiCLIRecords = nil
 		return nil, true
 	}
 
@@ -138,8 +149,9 @@ func (s *Store) collectGeminiCLIRecords(tmpDir string) ([]CallRecord, bool) {
 	}
 	var targets []fileTarget
 	seenPaths := make(map[string]bool)
+	cleanRoot := filepath.Clean(tmpDir)
 
-	_ = filepath.WalkDir(tmpDir, func(path string, d fs.DirEntry, walkErr error) error {
+	_ = filepath.WalkDir(cleanRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
 		}
@@ -147,6 +159,20 @@ func (s *Store) collectGeminiCLIRecords(tmpDir string) ([]CallRecord, bool) {
 			return nil
 		}
 		if d.IsDir() {
+			if path == cleanRoot {
+				return nil
+			}
+			if isSkippedGeminiCLIDir(d.Name()) {
+				return filepath.SkipDir
+			}
+			if filepath.Base(filepath.Dir(path)) == "chats" {
+				return filepath.SkipDir
+			}
+			if rel, rerr := filepath.Rel(cleanRoot, path); rerr == nil {
+				if strings.Count(filepath.ToSlash(rel), "/") >= 3 {
+					return filepath.SkipDir
+				}
+			}
 			return nil
 		}
 		name := d.Name()
@@ -181,6 +207,10 @@ func (s *Store) collectGeminiCLIRecords(tmpDir string) ([]CallRecord, bool) {
 		}
 	}
 	if len(targets) == 0 {
+		if len(s.geminiCLIRecords) > 0 {
+			s.geminiCLIRecords = nil
+			changed = true
+		}
 		return nil, changed
 	}
 
@@ -202,7 +232,14 @@ func (s *Store) collectGeminiCLIRecords(tmpDir string) ([]CallRecord, bool) {
 		total += len(c.records)
 	}
 	if total == 0 {
+		if len(s.geminiCLIRecords) > 0 {
+			s.geminiCLIRecords = nil
+			changed = true
+		}
 		return nil, changed
+	}
+	if !changed && len(s.geminiCLIRecords) > 0 {
+		return s.geminiCLIRecords, false
 	}
 
 	out := make([]CallRecord, 0, total)
@@ -216,6 +253,7 @@ func (s *Store) collectGeminiCLIRecords(tmpDir string) ([]CallRecord, bool) {
 			out = append(out, item.rec)
 		}
 	}
+	s.geminiCLIRecords = out
 	return out, changed
 }
 

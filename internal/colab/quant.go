@@ -436,6 +436,8 @@ func normalizeHFRepo(raw string) (string, error) {
 	return owner + "/" + name, nil
 }
 
+var defaultHFHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
 // InspectHFRepo queries the Hugging Face tree API for GGUF files and computes fit previews
 // across Colab's standard GPU VRAM tiers (T4 16GB, L4 24GB, A100 40GB, A100/H100 80GB).
 func InspectHFRepo(ctx context.Context, repo, hfToken, apiBase string, hc *http.Client) (*HFRepoInspection, error) {
@@ -448,7 +450,7 @@ func InspectHFRepo(ctx context.Context, repo, hfToken, apiBase string, hc *http.
 		apiBase = hfDefaultAPIBase
 	}
 	if hc == nil {
-		hc = &http.Client{Timeout: 15 * time.Second}
+		hc = defaultHFHTTPClient
 	}
 
 	base := strings.TrimRight(apiBase, "/")

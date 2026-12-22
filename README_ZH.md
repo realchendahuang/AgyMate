@@ -29,7 +29,7 @@
 - **多形态轻量入口**
   - **Antigravity 原生插件 & MCP App（v2.34+）**：左侧栏 **Plugins > AgyMate**、右侧辅助栏与对话内联卡片（`agymate_hub`）；
   - **独立 Web 控制台**：`http://127.0.0.1:3778`（浏览器直开、无需桌面壳，Tone UI 风格 + `⌘K` 快速跳转）；
-  - **macOS 原生桌面伴侣（`AgyMate.app`）**：可选 Wails v3 轻量伴侣应用（`cmd/agymate-desktop`，通过 `make build-app` / `make install-app` 构建安装），提供 Dock 图标、菜单栏一眼余量托盘与 4 核心 Tab 快速状态面板；
+  - **macOS 原生桌面伴侣（`AgyMate.app`）**：可选 Wails v3 轻量伴侣应用（`cmd/agymate-desktop`，支持 `make build-app` / `make install-app` 或直接从 GitHub Releases 下载），提供 Dock 图标、SSE 实时驱动的菜单栏托盘（支持 `quota_eta` / `quota` / `cost` / `off` 四种显示模式）、分账号点击置前/启动、一键复制 Handoff 交接简报、体检异常一键自愈与 4 核心 Tab 快速状态面板；
   - **Shadow-DOM 悬浮窗（HUD）与可选内置客户端汉化**：中文系统环境首次安装自动开启内置动态汉化引擎（英文环境默认关闭，可随时通过 `agymate zh on|off` 切换），通过 `agymate launch`（或 macOS `agymate launch --install-app`）无损挂载；
   - **多账号 Google Colab 云算力与模型部署工作台（`agymate colab`）**：内置 PKCE OAuth2 绑定与 CCU 监控，并吸收 [colab-playground](https://github.com/scarletkc/colab-playground)（MIT）升级选卡开 VM（含 A100 80GB 显存抽卡）、VM 端独立看门狗防偷跑、带 `proxy_guard` 防误开的 `127.0.0.1` SSH 端口挂载、一键将 Hugging Face GGUF 大模型部署成 OpenAI 本地 API、以及离线 Notebook 无头执行；
   - **Google AI Ultra 全家桶权益宝库与 GCP/API 防反薅工作台（`agymate perks`）**：建立 $200 订阅 7 大独立不竞争权益池综合回本总账、每月 GCP/API 开发者赠金领券 4 步向导、`gcloud` 结算与 $95 预算护栏体检、`GEMINI_API_KEY` 本地 `0600` 安全验活与全工具导出、以及第三方编程代理试点池本地扫描；
@@ -133,12 +133,14 @@ agymate config path | show [--unmasked] | set <key> <value> | reset --yes
 agymate service status | install | restart | uninstall
 agymate serve [--addr 127.0.0.1:3778]
 
-# 账号总览、配额、账单、全文检索与会话导出
-agymate status [--json]
+# 账号总览、配额、交接、账单、全文检索与会话导出
+agymate open [overview|telemetry|sessions|dock|colab|perks|doctor|storage|settings] [--web]
+agymate status [--watch] [--interval 5s] [--json]
 agymate quota [--best] [--pool auto|gemini|claude] [--json]
-agymate tokens --preset last_7d [--mode std|promo|nc_std|nc_promo] [--source all|antigravity|gemini-cli] [--instance main] [--csv | --json]
-agymate search <关键词> [--workspace <路径>] [--limit 25]
-agymate export [cascade-id|latest] [--mode digest|full|handoff] [--redact] [--out recap.md]
+agymate handoff [--pool auto|gemini|claude] [--copy] [--focus | --launch] [--no-redact] [--json]
+agymate tokens --preset last_7d [--mode std|promo|nc_std|nc_promo] [--source all|antigravity|gemini-cli] [--instance main] [--workspace <路径> | --cwd] [--by-workspace] [--csv | --json]
+agymate search <关键词> [--workspace <路径> | --cwd] [--limit 25]
+agymate export [cascade-id|latest] [--mode digest|full|handoff] [--redact] [--copy] [--out recap.md]
 
 # 隔离多开实例沙盒管理（main 与 ide 严格受只读保护）
 agymate profile list

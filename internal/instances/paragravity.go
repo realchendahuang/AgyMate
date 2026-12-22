@@ -300,24 +300,91 @@ func extractAccountFromGeminiRoot(geminiDir string) AccountInfo {
 	return info
 }
 
+type fileSig struct {
+	exists    bool
+	mtimeNano int64
+	size      int64
+}
+
+func statFileSig(path string) fileSig {
+	if strings.TrimSpace(path) == "" {
+		return fileSig{}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileSig{}
+	}
+	return fileSig{
+		exists:    true,
+		mtimeNano: info.ModTime().UnixNano(),
+		size:      info.Size(),
+	}
+}
+
+type emailCacheKey struct {
+	appStorage fileSig
+	vscdb      fileSig
+	vscdbWAL   fileSig
+}
+
+type emailCacheEntry struct {
+	key   emailCacheKey
+	email string
+}
+
+type appVersionCacheEntry struct {
+	sig     fileSig
+	version string
+}
+
+var (
+	emailCacheMu  sync.Mutex
+	emailCache    = make(map[string]emailCacheEntry)
+	appVerCacheMu sync.Mutex
+	appVerCache   = make(map[string]appVersionCacheEntry)
+)
+
 // extractEmailFromUserDataDir inspects an Antigravity user-data-dir for cached login email
 // via app_storage.json or read-only User/globalStorage/state.vscdb.
 func extractEmailFromUserDataDir(userDataDir string) string {
 	if strings.TrimSpace(userDataDir) == "" {
 		return ""
 	}
-	appStoragePath := filepath.Join(userDataDir, "app_storage.json")
-	if raw, err := os.ReadFile(appStoragePath); err == nil {
-		var m map[string]any
-		if json.Unmarshal(raw, &m) == nil {
-			if email := pickLoginEmailFromMap(m); email != "" {
-				return email
+	cleanDir := filepath.Clean(userDataDir)
+	appStoragePath := filepath.Join(cleanDir, "app_storage.json")
+	vscdbPath := filepath.Join(cleanDir, "User", "globalStorage", "state.vscdb")
+	cacheKey := emailCacheKey{
+		appStorage: statFileSig(appStoragePath),
+		vscdb:      statFileSig(vscdbPath),
+		vscdbWAL:   statFileSig(vscdbPath + "-wal"),
+	}
+	emailCacheMu.Lock()
+	if ent, ok := emailCache[cleanDir]; ok && ent.key == cacheKey {
+		emailCacheMu.Unlock()
+		return ent.email
+	}
+	emailCacheMu.Unlock()
+
+	email := extractEmailFromUserDataDirUncached(appStoragePath, vscdbPath, cacheKey)
+	emailCacheMu.Lock()
+	emailCache[cleanDir] = emailCacheEntry{key: cacheKey, email: email}
+	emailCacheMu.Unlock()
+	return email
+}
+
+func extractEmailFromUserDataDirUncached(appStoragePath, vscdbPath string, sigs emailCacheKey) string {
+	if sigs.appStorage.exists {
+		if raw, err := os.ReadFile(appStoragePath); err == nil {
+			var m map[string]any
+			if json.Unmarshal(raw, &m) == nil {
+				if email := pickLoginEmailFromMap(m); email != "" {
+					return email
+				}
 			}
 		}
 	}
 
-	vscdbPath := filepath.Join(userDataDir, "User", "globalStorage", "state.vscdb")
-	if !fileExists(vscdbPath) {
+	if !sigs.vscdb.exists {
 		return ""
 	}
 	uriPath := filepath.ToSlash(vscdbPath)
@@ -428,16 +495,28 @@ func ReadAppBundleVersion(appPath string) string {
 		return ""
 	}
 	plist := filepath.Join(appPath, "Contents", "Info.plist")
-	if !fileExists(plist) {
+	sig := statFileSig(plist)
+	if !sig.exists {
 		return ""
 	}
+	appVerCacheMu.Lock()
+	if ent, ok := appVerCache[plist]; ok && ent.sig == sig {
+		appVerCacheMu.Unlock()
+		return ent.version
+	}
+	appVerCacheMu.Unlock()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "/usr/libexec/PlistBuddy", "-c", "Print :CFBundleShortVersionString", plist).Output()
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(out))
+	ver := strings.TrimSpace(string(out))
+	appVerCacheMu.Lock()
+	appVerCache[plist] = appVersionCacheEntry{sig: sig, version: ver}
+	appVerCacheMu.Unlock()
+	return ver
 }
 
 // ResolveHostHome returns the host user's real home directory.
@@ -699,6 +778,7 @@ func healProfileUnlocked(cfg config.Config, name string, opts HealOptions, procs
 	if !dirExists(profileDir) {
 		return HealReport{}, fmt.Errorf("未找到隔离实例 %q (%s)", name, profileDir)
 	}
+	defer invalidateProfileInspectCache(profileDir)
 	if opts.UpgradePolicy != "" && !isValidSymlinkPolicy(opts.UpgradePolicy) {
 		return HealReport{}, fmt.Errorf("无效的符号链接策略 %q（可选: full / minimal / none）", opts.UpgradePolicy)
 	}
@@ -1480,6 +1560,7 @@ func DeleteProfile(cfg config.Config, name string, forceStop bool) error {
 	if err := os.RemoveAll(profileDir); err != nil {
 		return err
 	}
+	invalidateProfileInspectCache(profileDir)
 	if runtime.GOOS == "darwin" {
 		realHome := ResolveHostHome()
 		appsDir := filepath.Join(realHome, "Applications")
@@ -1548,6 +1629,7 @@ func CreateProfile(cfg config.Config, opts CreateProfileOpts) (ProfileMeta, erro
 		return ProfileMeta{}, err
 	}
 	hardenProfilePerms(profileDir)
+	invalidateProfileInspectCache(profileDir)
 	return meta, nil
 }
 

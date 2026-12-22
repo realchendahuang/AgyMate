@@ -2,10 +2,14 @@ package gui
 
 import (
 	"math"
+	"strings"
 	"testing"
 
+	"github.com/realchendahuang/AgyMate/internal/config"
 	"github.com/realchendahuang/AgyMate/internal/hub"
+	"github.com/realchendahuang/AgyMate/internal/instances"
 	"github.com/realchendahuang/AgyMate/internal/rpc"
+	"github.com/realchendahuang/AgyMate/internal/telemetry"
 )
 
 func TestFormatMenuBarQuotaLabel(t *testing.T) {
@@ -95,5 +99,99 @@ func TestFormatMenuBarQuotaLabel(t *testing.T) {
 				t.Fatalf("FormatMenuBarQuotaLabel() = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestFormatMenuBarLabelModes(t *testing.T) {
+	ov := hub.OverviewPayload{
+		Pricing: config.PricingConfig{Currency: "USD", USDToCNY: 7.2},
+		TodaySummary: telemetry.TelemetrySummary{
+			TotalUSD: 14.25,
+		},
+		Accounts: []hub.AccountView{{
+			DisplayName: "alice@example.com",
+			Instances:   []hub.InstanceView{{Instance: instances.Instance{ID: "main", Running: true}}},
+			Buckets: []rpc.QuotaBucket{{
+				GroupName:           "Gemini",
+				Window:              "5h",
+				RemainingPct:        18.2,
+				HoursUntilEmpty:     0.7, // 42m
+				ExhaustsBeforeReset: true,
+			}},
+		}},
+	}
+
+	if got := FormatMenuBarLabel(ov, MenuBarModeQuotaETA); got != "G5h 18% · 42m" {
+		t.Fatalf("quota_eta = %q, want %q", got, "G5h 18% · 42m")
+	}
+	if got := FormatMenuBarLabel(ov, MenuBarModeQuota); got != "G5h 18%" {
+		t.Fatalf("quota = %q, want %q", got, "G5h 18%")
+	}
+	if got := FormatMenuBarLabel(ov, MenuBarModeCost); got != "$14.25" {
+		t.Fatalf("cost = %q, want %q", got, "$14.25")
+	}
+	if got := FormatMenuBarLabel(ov, MenuBarModeOff); got != "" {
+		t.Fatalf("off = %q, want empty", got)
+	}
+}
+
+func TestBuildTrayAccountRecommendAndDoctorActions(t *testing.T) {
+	ov := hub.OverviewPayload{
+		Accounts: []hub.AccountView{
+			{
+				DisplayName: "alice@example.com",
+				Instances:   []hub.InstanceView{{Instance: instances.Instance{ID: "main", Running: true}}},
+				Buckets: []rpc.QuotaBucket{{
+					GroupName: "Gemini", Window: "5h", RemainingPct: 62,
+				}},
+			},
+			{
+				DisplayName: "bob@example.com",
+				CachedQuota: true,
+				Instances:   []hub.InstanceView{{Instance: instances.Instance{ID: "work", Running: false}}},
+				Buckets: []rpc.QuotaBucket{{
+					GroupName: "Gemini", Window: "5h", RemainingPct: 100,
+				}},
+			},
+		},
+	}
+
+	acts := BuildTrayAccountActions(ov)
+	if len(acts) != 2 {
+		t.Fatalf("len(acts) = %d, want 2", len(acts))
+	}
+	if acts[0].Action != "focus" || acts[0].InstanceID != "main" || !strings.Contains(acts[0].Label, "G5h 62%") {
+		t.Fatalf("acts[0] unexpected: %+v", acts[0])
+	}
+	if acts[1].Action != "launch" || acts[1].InstanceID != "work" || !strings.Contains(acts[1].Label, "G5h 100%") {
+		t.Fatalf("acts[1] unexpected: %+v", acts[1])
+	}
+
+	recAct, ok := BuildTrayRecommendAction(hub.QuotaRecommendation{
+		OK: true, InstanceID: "work", RemainingPct: 92.4, ResetIn: "2h",
+	})
+	if !ok || recAct.InstanceID != "work" || recAct.Action != "focus" || !strings.Contains(recAct.Label, "92%") {
+		t.Fatalf("BuildTrayRecommendAction unexpected: %+v ok=%v", recAct, ok)
+	}
+
+	standbyAct, ok := BuildTrayRecommendAction(hub.QuotaRecommendation{
+		OK: false,
+		StandbyCandidates: []hub.QuotaCandidate{{
+			InstanceID:   "p4",
+			RemainingPct: 100,
+		}},
+	})
+	if !ok || standbyAct.InstanceID != "p4" || standbyAct.Action != "launch" || !strings.Contains(standbyAct.Label, "待命满血") {
+		t.Fatalf("BuildTrayRecommendAction(standby) unexpected: %+v ok=%v", standbyAct, ok)
+	}
+
+	if lbl, ok := FormatTrayDoctorLabel(map[string]int{"ok": 8, "warn": 0, "error": 0}); ok || lbl != "" {
+		t.Fatalf("healthy doctor should not show action: %q %v", lbl, ok)
+	}
+	if lbl, ok := FormatTrayDoctorLabel(map[string]int{"ok": 6, "warn": 2, "error": 1}); !ok || !strings.Contains(lbl, "(3)") {
+		t.Fatalf("unhealthy doctor label unexpected: %q %v", lbl, ok)
+	}
+	if js := buildOpenCreateProfileJS(); !strings.Contains(js, "__agymateOpenCreateModal") || !strings.Contains(js, "#profiles?action=create") {
+		t.Fatalf("buildOpenCreateProfileJS missing contract hooks: %s", js)
 	}
 }

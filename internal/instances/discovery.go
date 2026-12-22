@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/realchendahuang/AgyMate/internal/config"
@@ -35,26 +36,27 @@ type HubInfo struct {
 
 // Instance represents one discovered Antigravity desktop/IDE/sandbox slot.
 type Instance struct {
-	ID                string   `json:"id"`
-	Label             string   `json:"label"`
-	Kind              string   `json:"kind"` // main | ide | profile | custom
-	ReadOnlyLifecycle bool     `json:"readOnlyLifecycle"`
-	AppPath           string   `json:"appPath"`
-	UserDataDir       string   `json:"userDataDir"`
-	HomeDir           string   `json:"homeDir"`
-	GeminiDirs        []string `json:"geminiDirs"`
-	PrimaryGeminiDir  string   `json:"primaryGeminiDir"`
-	ProfileDir        string   `json:"profileDir,omitempty"`
-	Description       string   `json:"description,omitempty"`
-	Running           bool     `json:"running"`
-	MainPID           int      `json:"mainPid,omitempty"`
-	Hub               *HubInfo `json:"hub,omitempty"`
-	CDPPort           int      `json:"cdpPort,omitempty"`
-	Account           string   `json:"account,omitempty"`
-	AuthState         string   `json:"authState"` // ok | expired | missing | keychain_managed | no_refresh_token
-	AccessTokenExp    string   `json:"accessTokenExp,omitempty"`
-	HasRefreshToken   bool     `json:"hasRefreshToken"`
-	BrokenSymlinks    int      `json:"brokenSymlinks"`
+	ID                 string   `json:"id"`
+	Label              string   `json:"label"`
+	Kind               string   `json:"kind"` // main | ide | profile | custom
+	ReadOnlyLifecycle  bool     `json:"readOnlyLifecycle"`
+	AppPath            string   `json:"appPath"`
+	UserDataDir        string   `json:"userDataDir"`
+	HomeDir            string   `json:"homeDir"`
+	GeminiDirs         []string `json:"geminiDirs"`
+	PrimaryGeminiDir   string   `json:"primaryGeminiDir"`
+	ProfileDir         string   `json:"profileDir,omitempty"`
+	Description        string   `json:"description,omitempty"`
+	Running            bool     `json:"running"`
+	MainPID            int      `json:"mainPid,omitempty"`
+	Hub                *HubInfo `json:"hub,omitempty"`
+	CDPPort            int      `json:"cdpPort,omitempty"`
+	Account            string   `json:"account,omitempty"`
+	AuthState          string   `json:"authState"` // ok | expired | missing | keychain_managed | no_refresh_token
+	AccessTokenExp     string   `json:"accessTokenExp,omitempty"`
+	HasRefreshToken    bool     `json:"hasRefreshToken"`
+	BrokenSymlinks     int      `json:"brokenSymlinks"`
+	BrokenSymlinkNames []string `json:"brokenSymlinkNames,omitempty"`
 	// SandboxAccount is the identity embedded in the sandbox's own OAuth token file.
 	// It is authoritative for isolated profiles: a mismatch with the live RPC email
 	// means Antigravity read the host keychain instead of the sandbox token.
@@ -296,7 +298,8 @@ func discoverProfileWithAppVersion(profileDir, name, appPath, appVersion string,
 	}
 
 	realHome := ResolveHostHome()
-	missingDev, shadowedDev := inspectProfileDevSync(realHome, homeDir, meta.SymlinkPolicy, runtime.GOOS)
+	inspect := inspectProfileCached(profileDir, realHome, homeDir, meta.SymlinkPolicy, runtime.GOOS)
+	missingDev, shadowedDev := inspect.missingDev, inspect.shadowedDev
 
 	runtimeVersion := ""
 	if hub != nil {
@@ -329,13 +332,14 @@ func discoverProfileWithAppVersion(profileDir, name, appPath, appVersion string,
 		AuthState:          authState,
 		AccessTokenExp:     acc.TokenExp,
 		HasRefreshToken:    acc.HasRefreshToken,
-		BrokenSymlinks:     countBrokenSymlinks(homeDir),
+		BrokenSymlinks:     inspect.brokenCount,
+		BrokenSymlinkNames: inspect.brokenNames,
 		HostKeychainLinked: hostKeychainLinked(homeDir),
 		SymlinkPolicy:      meta.SymlinkPolicy,
 		MissingDevSymlinks: missingDev,
 		ShadowedDevDirs:    shadowedDev,
 		EnvDriftCount:      len(missingDev) + len(shadowedDev),
-		ShellBridgeMissing: isShellBridgeMissing(realHome, homeDir, meta.SymlinkPolicy, runtime.GOOS),
+		ShellBridgeMissing: inspect.shellBridgeMissing,
 		AppVersion:         appVersion,
 		RecordedAppVersion: strings.TrimSpace(meta.LastAppVersion),
 		VersionStale:       versionStale,
@@ -1024,12 +1028,122 @@ func isTCCProtectedSymlink(name, target string) bool {
 	return false
 }
 
+const profileInspectCacheTTL = 30 * time.Second
+
+type profileInspectKey struct {
+	realHome   string
+	policy     string
+	goos       string
+	realSig    fileSig
+	homeSig    fileSig
+	homeLibSig fileSig
+	metaSig    fileSig
+}
+
+type profileInspectResult struct {
+	missingDev         []string
+	shadowedDev        []string
+	brokenCount        int
+	brokenNames        []string
+	shellBridgeMissing bool
+}
+
+type profileInspectCacheEntry struct {
+	key      profileInspectKey
+	res      profileInspectResult
+	cachedAt time.Time
+}
+
+var (
+	profileInspectMu    sync.Mutex
+	profileInspectCache = make(map[string]profileInspectCacheEntry)
+)
+
+func cloneStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, len(in))
+	copy(out, in)
+	return out
+}
+
+func invalidateProfileInspectCache(profileDir string) {
+	if strings.TrimSpace(profileDir) == "" {
+		return
+	}
+	clean := filepath.Clean(profileDir)
+	profileInspectMu.Lock()
+	delete(profileInspectCache, clean)
+	profileInspectMu.Unlock()
+}
+
+func inspectProfileCached(profileDir, realHome, homeDir, policy, goos string) profileInspectResult {
+	cleanDir := filepath.Clean(profileDir)
+	key := profileInspectKey{
+		realHome:   realHome,
+		policy:     policy,
+		goos:       goos,
+		realSig:    statFileSig(realHome),
+		homeSig:    statFileSig(homeDir),
+		homeLibSig: statFileSig(filepath.Join(homeDir, "Library")),
+		metaSig:    statFileSig(filepath.Join(profileDir, "profile.json")),
+	}
+	now := time.Now()
+	profileInspectMu.Lock()
+	if ent, ok := profileInspectCache[cleanDir]; ok && ent.key == key && now.Sub(ent.cachedAt) < profileInspectCacheTTL {
+		res := profileInspectResult{
+			missingDev:         cloneStrings(ent.res.missingDev),
+			shadowedDev:        cloneStrings(ent.res.shadowedDev),
+			brokenCount:        ent.res.brokenCount,
+			brokenNames:        cloneStrings(ent.res.brokenNames),
+			shellBridgeMissing: ent.res.shellBridgeMissing,
+		}
+		profileInspectMu.Unlock()
+		return res
+	}
+	profileInspectMu.Unlock()
+
+	missingDev, shadowedDev := inspectProfileDevSync(realHome, homeDir, policy, goos)
+	brokenCount, brokenNames := inspectBrokenSymlinks(homeDir)
+	shellMissing := isShellBridgeMissing(realHome, homeDir, policy, goos)
+	res := profileInspectResult{
+		missingDev:         missingDev,
+		shadowedDev:        shadowedDev,
+		brokenCount:        brokenCount,
+		brokenNames:        brokenNames,
+		shellBridgeMissing: shellMissing,
+	}
+
+	profileInspectMu.Lock()
+	profileInspectCache[cleanDir] = profileInspectCacheEntry{
+		key: key,
+		res: profileInspectResult{
+			missingDev:         cloneStrings(missingDev),
+			shadowedDev:        cloneStrings(shadowedDev),
+			brokenCount:        brokenCount,
+			brokenNames:        cloneStrings(brokenNames),
+			shellBridgeMissing: shellMissing,
+		},
+		cachedAt: now,
+	}
+	profileInspectMu.Unlock()
+	return res
+}
+
 func countBrokenSymlinks(dir string) int {
+	n, _ := inspectBrokenSymlinks(dir)
+	return n
+}
+
+const maxBrokenSymlinkNames = 5
+
+func inspectBrokenSymlinks(dir string) (int, []string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return 0
+		return 0, nil
 	}
-	broken := 0
+	var names []string
 	for _, ent := range entries {
 		full := filepath.Join(dir, ent.Name())
 		linfo, err := os.Lstat(full)
@@ -1038,14 +1152,14 @@ func countBrokenSymlinks(dir string) int {
 		}
 		target, rerr := os.Readlink(full)
 		if rerr != nil || strings.TrimSpace(target) == "" {
-			broken++
+			names = append(names, ent.Name())
 			continue
 		}
 		if isTCCProtectedSymlink(ent.Name(), target) {
 			continue
 		}
 		if _, err := os.Stat(full); err != nil {
-			broken++
+			names = append(names, ent.Name())
 		}
 	}
 	if runtime.GOOS == "darwin" {
@@ -1061,22 +1175,31 @@ func countBrokenSymlinks(dir string) int {
 					if ferr != nil || fi.Mode()&os.ModeSymlink == 0 {
 						continue
 					}
+					rel := "Library/" + ent.Name()
 					target, rerr := os.Readlink(full)
 					if rerr != nil || strings.TrimSpace(target) == "" {
-						broken++
+						names = append(names, rel)
 						continue
 					}
 					if isTCCProtectedSymlink(filepath.Join("Library", ent.Name()), target) {
 						continue
 					}
 					if _, err := os.Stat(full); err != nil {
-						broken++
+						names = append(names, rel)
 					}
 				}
 			}
 		}
 	}
-	return broken
+	total := len(names)
+	if total == 0 {
+		return 0, nil
+	}
+	sort.Strings(names)
+	if len(names) > maxBrokenSymlinkNames {
+		names = names[:maxBrokenSymlinkNames]
+	}
+	return total, names
 }
 
 func tokenIsExpired(expStr string) bool {

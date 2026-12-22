@@ -161,6 +161,18 @@
         "notifyOnFailure": { "type": "boolean", "default": true }
       }
     },
+    "desktop": {
+      "type": "object",
+      "description": "macOS Desktop Companion (AgyMate.app) menu bar preferences.",
+      "properties": {
+        "menuBarMode": {
+          "type": "string",
+          "enum": ["quota", "quota_eta", "cost", "off"],
+          "default": "quota_eta",
+          "description": "Controls what the macOS menu bar tray displays next to the icon."
+        }
+      }
+    },
     "workspaceBindings": {
       "type": "object",
       "description": "Optional mapping from local workspace directory path to preferred AgyMate instance ID (longest path-boundary prefix match). Used by `agymate launch <workspace>`.",

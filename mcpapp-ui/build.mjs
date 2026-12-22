@@ -195,7 +195,12 @@ function splitDeclarations(body) {
   return decls;
 }
 
-function keepSelector(sel, usedClasses) {
+function keepSelector(sel, usedClasses, minimalBoot = false) {
+  if (minimalBoot) {
+    if (/::view-transition|\[data-tone-(?:accent|density|surface|motion)=|@media\s+print/i.test(sel)) {
+      return false;
+    }
+  }
   const matches = sel.match(/\.tone-[a-zA-Z0-9_-]+/g);
   if (!matches) return true;
   return matches.every((m) => usedClasses.has(m.slice(1)));
@@ -226,7 +231,7 @@ function collectTokenDefs(nodes, map) {
   }
 }
 
-function filterRules(nodes, usedClasses, usedVars, keptKeyframes) {
+function filterRules(nodes, usedClasses, usedVars, keptKeyframes, minimalBoot = false) {
   const out = [];
   for (const n of nodes) {
     if (n.type === "stmt") {
@@ -247,13 +252,14 @@ function filterRules(nodes, usedClasses, usedVars, keptKeyframes) {
       continue;
     }
     if (n.prelude.startsWith("@")) {
-      const inner = filterRules(parseCSSNodes(n.body), usedClasses, usedVars, keptKeyframes);
+      if (minimalBoot && /^@media\s+print\b/i.test(n.prelude)) continue;
+      const inner = filterRules(parseCSSNodes(n.body), usedClasses, usedVars, keptKeyframes, minimalBoot);
       if (inner.length > 0) {
         out.push(`${n.prelude}{${inner.join("")}}`);
       }
       continue;
     }
-    const keptSels = splitSelectors(n.prelude).filter((s) => keepSelector(s, usedClasses));
+    const keptSels = splitSelectors(n.prelude).filter((s) => keepSelector(s, usedClasses, minimalBoot));
     if (keptSels.length === 0) continue;
     const body = n.body.trim();
     if (!body) continue;
@@ -263,7 +269,7 @@ function filterRules(nodes, usedClasses, usedVars, keptKeyframes) {
   return out;
 }
 
-function filterTokensLayer(nodes, usedVars) {
+function filterTokensLayer(nodes, usedVars, minimalBoot = false) {
   const out = [];
   for (const n of nodes) {
     if (n.type === "stmt") {
@@ -271,10 +277,13 @@ function filterTokensLayer(nodes, usedVars) {
       continue;
     }
     if (n.prelude.startsWith("@")) {
-      const inner = filterTokensLayer(parseCSSNodes(n.body), usedVars);
+      const inner = filterTokensLayer(parseCSSNodes(n.body), usedVars, minimalBoot);
       if (inner.length > 0) {
         out.push(`${n.prelude}{${inner.join("")}}`);
       }
+      continue;
+    }
+    if (minimalBoot && /\[data-tone-(?:accent|density|surface|motion)=/i.test(n.prelude)) {
       continue;
     }
     const decls = splitDeclarations(n.body).filter((d) => {
@@ -341,8 +350,10 @@ function minifyCSS(css) {
   return out.replace(/;}/g, "}").trim();
 }
 
-function treeShakeToneCSS(rawTone, appCSS, mainJS) {
-  const sourceText = `${SHELL_HTML}\n${appCSS}\n${mainJS}`;
+function treeShakeToneCSS(rawTone, appCSS, mainJS, opts = {}) {
+  const shellHTML = opts.shellHTML !== undefined ? opts.shellHTML : SHELL_HTML;
+  const minimalBoot = Boolean(opts.minimalBoot);
+  const sourceText = `${shellHTML}\n${appCSS}\n${mainJS}`;
   const usedClasses = new Set();
   for (const m of sourceText.matchAll(/\btone-[a-zA-Z0-9_-]+/g)) {
     usedClasses.add(m[0]);
@@ -368,9 +379,9 @@ function treeShakeToneCSS(rawTone, appCSS, mainJS) {
   for (const n of topNodes) {
     if (n.type === "block" && n.prelude === "@layer tone.tokens") continue;
     if (n.type === "block" && n.prelude.startsWith("@layer ")) {
-      nonTokenDraft.push(...filterRules(parseCSSNodes(n.body), usedClasses, usedVars, null));
+      nonTokenDraft.push(...filterRules(parseCSSNodes(n.body), usedClasses, usedVars, null, minimalBoot));
     } else if (n.type === "block") {
-      nonTokenDraft.push(...filterRules([n], usedClasses, usedVars, null));
+      nonTokenDraft.push(...filterRules([n], usedClasses, usedVars, null, minimalBoot));
     }
   }
   const combinedNonToken = `${appCSS}\n${nonTokenDraft.join("")}`;
@@ -395,11 +406,11 @@ function treeShakeToneCSS(rawTone, appCSS, mainJS) {
       continue;
     }
     if (n.prelude.startsWith("@layer ")) {
-      const inner = filterRules(parseCSSNodes(n.body), usedClasses, finalVars, keptKeyframes);
+      const inner = filterRules(parseCSSNodes(n.body), usedClasses, finalVars, keptKeyframes, minimalBoot);
       if (inner.length > 0) rebuilt.push(`${n.prelude}{${inner.join("")}}`);
       continue;
     }
-    const inner = filterRules([n], usedClasses, finalVars, keptKeyframes);
+    const inner = filterRules([n], usedClasses, finalVars, keptKeyframes, minimalBoot);
     if (inner.length > 0) rebuilt.push(...inner);
   }
 
@@ -427,7 +438,7 @@ function treeShakeToneCSS(rawTone, appCSS, mainJS) {
     }
   }
   for (const n of tokenLayerNodes) {
-    const inner = filterTokensLayer(parseCSSNodes(n.body), finalVars);
+    const inner = filterTokensLayer(parseCSSNodes(n.body), finalVars, minimalBoot);
     if (inner.length > 0) out.push(`${n.prelude}{${inner.join("")}}`);
   }
   for (const chunk of rebuilt) {
@@ -484,6 +495,22 @@ const html = `<!DOCTYPE html><html lang="zh-CN" data-tone-font="system"><head><m
 
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, html, "utf-8");
+
+// Tree-shake magpie-plugin/page/tone.css from the same single-source frontend/tokens.css
+const magpieDir = resolve(here, "../magpie-plugin/page");
+const magpieHTML = readFileSync(resolve(magpieDir, "index.html"), "utf-8");
+const magpieBoot = readFileSync(resolve(magpieDir, "boot.js"), "utf-8");
+const magpieTone = treeShakeToneCSS(toneCSSRaw, magpieHTML, magpieBoot, {
+  shellHTML: "",
+  minimalBoot: true,
+});
+const magpieOutPath = resolve(magpieDir, "tone.css");
+writeFileSync(
+  magpieOutPath,
+  `/* AgyMate Magpie Sidecar Tone UI v1.3 (tree-shaken from frontend/tokens.css by mcpapp-ui/build.mjs) */\n${magpieTone}\n`,
+  "utf-8"
+);
+
 console.log(
   `Built ${outPath} (${Buffer.byteLength(html, "utf-8")} bytes; css=${Buffer.byteLength(
     safeCSS,
@@ -491,5 +518,5 @@ console.log(
   )}B from ${Buffer.byteLength(toneCSSRaw, "utf-8")}B tone.css, js=${Buffer.byteLength(
     safeJS,
     "utf-8"
-  )}B)`
+  )}B) + ${magpieOutPath} (${Buffer.byteLength(magpieTone, "utf-8")}B)`
 );

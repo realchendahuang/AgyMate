@@ -488,6 +488,13 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 			return err
 		}
 		cfg.Dock.NotifyOnFailure = b
+	case "desktop.menubarmode":
+		switch strings.ToLower(val) {
+		case "quota", "quota_eta", "cost", "off":
+			cfg.Desktop.MenuBarMode = config.NormalizeMenuBarMode(val)
+		default:
+			return fmt.Errorf("desktop.menuBarMode 无效: %q（可选: quota|quota_eta|cost|off）", val)
+		}
 	case "paths.mainapppath":
 		cfg.Paths.MainAppPath = val
 	case "paths.ideapppath":

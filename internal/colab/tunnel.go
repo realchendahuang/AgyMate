@@ -363,7 +363,15 @@ func (tm *TunnelManager) supervise(ctx context.Context, mt *managedTunnel, sshBi
 }
 
 func (tm *TunnelManager) pollLocalPort(ctx context.Context, mt *managedTunnel) {
-	hc := &http.Client{Timeout: 2 * time.Second}
+	hc := &http.Client{
+		Timeout: 2 * time.Second,
+		Transport: &http.Transport{
+			Proxy:               nil, // Loopback tunnel health checks must bypass HTTP_PROXY/ALL_PROXY
+			MaxIdleConns:        4,
+			MaxIdleConnsPerHost: 2,
+			IdleConnTimeout:     30 * time.Second,
+		},
+	}
 	addr := fmt.Sprintf("127.0.0.1:%d", mt.spec.LocalPort)
 	interval := 1 * time.Second
 

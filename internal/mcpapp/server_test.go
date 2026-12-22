@@ -25,7 +25,7 @@ func isolateMCPEnv(t *testing.T) config.Config {
 	mockHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/overview" {
-			_, _ = w.Write([]byte(`{"version":"0.8.0","accounts":[],"instances":[],"todaySummary":{},"burnRate15m":{},"monthRoi":{}}`))
+			_, _ = w.Write([]byte(`{"version":"0.9.0","accounts":[],"instances":[],"todaySummary":{},"burnRate15m":{},"monthRoi":{}}`))
 			return
 		}
 		_, _ = w.Write([]byte(`{"ok":true}`))
@@ -155,5 +155,95 @@ func TestMCPInitializeToolsResourcesAndGuardrails(t *testing.T) {
 		if isErr, _ := r["isError"].(bool); !isErr {
 			t.Fatalf("expected isError=true when attempting to stop protected slot (id=%d), got %+v", id, r)
 		}
+	}
+}
+
+func TestMCPLoopbackIgnoresHTTPProxyAndSupportsNewTools(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("AGYMATE_STATE", filepath.Join(dir, "state.json"))
+	t.Setenv("AGYMATE_CONFIG", filepath.Join(dir, "config.json"))
+	t.Setenv("AGYMATE_HUB_TOKEN", filepath.Join(dir, "hub.token"))
+	t.Setenv("AGYMATE_COLAB_ACCOUNTS", filepath.Join(dir, "colab.json"))
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("http_proxy", "http://127.0.0.1:1")
+
+	var gotTelemetrySource, gotTelemetryWS, gotSessionsWS, gotExportRedact, gotExportMode string
+	var gotSyncHit bool
+
+	mockHub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/overview":
+			_, _ = w.Write([]byte(`{"version":"0.9.0","accounts":[],"instances":[],"todaySummary":{},"burnRate15m":{},"monthRoi":{}}`))
+		case "/api/telemetry":
+			gotTelemetrySource = r.URL.Query().Get("source")
+			gotTelemetryWS = r.URL.Query().Get("workspace")
+			_, _ = w.Write([]byte(`{"report":{"presetLabel":"最近7天","source":"gemini-cli","summary":{"calls":3,"totalTokens":1200,"totalUsd":0.5}}}`))
+		case "/api/sessions":
+			if r.URL.Query().Get("q") == "auth" {
+				gotSessionsWS = r.URL.Query().Get("workspace")
+			}
+			_, _ = w.Write([]byte(`{"live":[],"hits":[{"instanceId":"main","cascadeId":"11111111-1111-1111-1111-111111111111","title":"Test Session","workspace":"/repo/a","stepCount":4,"modifiedAt":"2026-12-22"}]}`))
+		case "/api/quota/recommend":
+			_, _ = w.Write([]byte(`{"ok":true,"pool":"gemini","instanceId":"work","email":"work@example.com","remainingPct":91.5,"windowName":"Gemini · 5小时限额","reason":"在线健康且余量最高"}`))
+		case "/api/conversation/export":
+			gotExportRedact = r.URL.Query().Get("redact")
+			gotExportMode = r.URL.Query().Get("mode")
+			_, _ = w.Write([]byte(`{"ok":true,"export":{"cascadeId":"11111111-1111-1111-1111-111111111111","mode":"handoff","redacted":true,"markdown":"# Handoff\nSafe summary"}}`))
+		case "/api/instances/sync":
+			gotSyncHit = true
+			_, _ = w.Write([]byte(`{"ok":true,"report":{"checked":2,"synced":1}}`))
+		default:
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		}
+	}))
+	defer mockHub.Close()
+
+	cfg := config.DefaultConfig()
+	cfg.ListenAddr = strings.TrimPrefix(mockHub.URL, "http://")
+	cfg.Paths.ProfilesDir = filepath.Join(dir, "profiles")
+	srv := NewServer(cfg)
+
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_tokens","arguments":{"preset":"last_7d","source":"gemini-cli","workspace":"/repo/a"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_sessions","arguments":{"query":"auth","workspace":"/repo/a","limit":5}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"recommend_quota","arguments":{"pool":"gemini"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"export_session","arguments":{"cascadeId":"latest"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"app_action","arguments":{"action":"profile_sync","restart":false}}}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	if err := srv.ServeStream(context.Background(), strings.NewReader(input), &out); err != nil {
+		t.Fatalf("ServeStream failed: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("expected 5 responses, got %d:\n%s", len(lines), out.String())
+	}
+	if gotTelemetrySource != "gemini-cli" || gotTelemetryWS != "/repo/a" {
+		t.Fatalf("get_tokens did not forward source/workspace: source=%q ws=%q", gotTelemetrySource, gotTelemetryWS)
+	}
+	if gotSessionsWS != "/repo/a" {
+		t.Fatalf("search_sessions did not forward workspace: %q", gotSessionsWS)
+	}
+	if gotExportRedact != "1" || gotExportMode != "handoff" {
+		t.Fatalf("export_session defaults wrong: redact=%q mode=%q", gotExportRedact, gotExportMode)
+	}
+	if !gotSyncHit {
+		t.Fatalf("app_action profile_sync did not call /api/instances/sync")
+	}
+
+	// Verify recommend_quota and export_session responses came from hubOnline=true despite broken HTTP_PROXY
+	var r3, r4 map[string]any
+	_ = json.Unmarshal([]byte(lines[2]), &r3)
+	_ = json.Unmarshal([]byte(lines[3]), &r4)
+	sc3 := r3["result"].(map[string]any)["structuredContent"].(map[string]any)
+	if online, _ := sc3["hubOnline"].(bool); !online {
+		t.Fatalf("expected hubOnline=true despite HTTP_PROXY, got %+v", sc3)
+	}
+	sc4 := r4["result"].(map[string]any)["structuredContent"].(map[string]any)
+	if online, _ := sc4["hubOnline"].(bool); !online {
+		t.Fatalf("expected export_session hubOnline=true despite HTTP_PROXY, got %+v", sc4)
 	}
 }

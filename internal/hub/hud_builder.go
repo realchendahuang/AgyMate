@@ -74,7 +74,10 @@ func (c *hudSyncCache) getOrBuildHUD(instID string, fn func() *cdp.HUDData) *cdp
 
 func (c *hudSyncCache) getOrLoadTelemetry(store *telemetry.Store) (*telemetry.Snapshot, map[string]telemetry.CascadeSpeedSummary) {
 	c.telOnce.Do(func() {
-		c.telSnap = store.Snapshot(c.instList)
+		c.telSnap = store.LatestSnapshot()
+		if c.telSnap == nil {
+			c.telSnap = store.Snapshot(c.instList)
+		}
 		c.speedByCID = c.telSnap.SummarizeLatestByCascade(c.instList, "all")
 	})
 	return c.telSnap, c.speedByCID
@@ -388,6 +391,10 @@ func (s *Server) buildHUDDataWithCache(
 				BurnHint:            formatBucketBurnHint(b, resetLeft),
 				BurnPctPerHour:      b.BurnPctPerHour,
 				HoursUntilEmpty:     b.HoursUntilEmpty,
+				MinutesUntilEmpty:   b.MinutesUntilEmpty,
+				ExhaustAtUnix:       b.ExhaustAtUnix,
+				SafeBurnPctPerHour:  b.SafeBurnPctPerHour,
+				PaceRatio:           b.PaceRatio,
 				ExhaustsBeforeReset: b.ExhaustsBeforeReset,
 				Trend:               trend,
 			})
@@ -873,6 +880,19 @@ func formatHoursCN(hours float64) string {
 	return fmt.Sprintf("约 %.1f 小时", hours)
 }
 
+func formatRunwayETA(b rpc.QuotaBucket) string {
+	var dur string
+	if b.MinutesUntilEmpty > 0 && b.MinutesUntilEmpty < 120 {
+		dur = fmt.Sprintf("约 %d 分钟", b.MinutesUntilEmpty)
+	} else {
+		dur = formatHoursCN(b.HoursUntilEmpty)
+	}
+	if b.ExhaustAtUnix > 0 {
+		return fmt.Sprintf("%s（%s）", dur, time.Unix(b.ExhaustAtUnix, 0).Local().Format("15:04"))
+	}
+	return dur
+}
+
 func formatBucketBurnHint(b rpc.QuotaBucket, resetLeft string) string {
 	if b.Disabled {
 		if strings.TrimSpace(b.Description) != "" {
@@ -887,7 +907,7 @@ func formatBucketBurnHint(b rpc.QuotaBucket, resetLeft string) string {
 		return "当前窗口额度已耗尽，等待重置"
 	}
 	if b.ExhaustsBeforeReset && b.HoursUntilEmpty > 0 {
-		return fmt.Sprintf("按当前消耗（%.0f%%/小时）预计 %s耗尽", b.BurnPctPerHour, formatHoursCN(b.HoursUntilEmpty))
+		return fmt.Sprintf("按当前消耗（%.0f%%/小时）预计 %s耗尽", b.BurnPctPerHour, formatRunwayETA(b))
 	}
 	return ""
 }
@@ -1010,7 +1030,7 @@ func pickTopBurnHintForHUD(buckets []rpc.QuotaBucket) string {
 	}
 	if fastestBurn != nil {
 		name := rpc.FormatBucketDisplayName(fastestBurn.GroupName, fastestBurn.DisplayName, fastestBurn.Window, fastestBurn.BucketID)
-		return fmt.Sprintf("%s预计 %s耗尽（%.0f%%/小时）", name, formatHoursCN(fastestBurn.HoursUntilEmpty), fastestBurn.BurnPctPerHour)
+		return fmt.Sprintf("%s预计 %s耗尽（%.0f%%/小时）", name, formatRunwayETA(*fastestBurn), fastestBurn.BurnPctPerHour)
 	}
 	return ""
 }

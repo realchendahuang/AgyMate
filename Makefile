@@ -108,6 +108,7 @@ install-app: build build-app
 			sleep 0.5; i=$$((i + 1)); \
 		done; \
 		if [ $$ready -ne 1 ]; then echo "warn: io.agymate.hub not ready on http://$${HEALTH_ADDR} after 14s; launching AgyMate.app anyway" >&2; fi
+	@"$$HOME/.local/bin/$(BINARY)" setup --bin "$$HOME/.local/bin/$(BINARY)" --no-service --no-wait >/dev/null || echo "warn: agymate setup plugin/hooks/sidecar sync failed" >&2
 	@TMP_APP="/Applications/.AgyMate.app.new.$$$$"; \
 		OLD_APP="/Applications/.AgyMate.app.old.$$$$"; \
 		rm -rf "$$TMP_APP" "$$OLD_APP" && \

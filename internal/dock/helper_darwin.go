@@ -35,7 +35,59 @@ var (
 	helperBuildMu     sync.Mutex
 	embeddedHelperSum string
 	helperCache       verifiedHelperCache
+
+	macOSVerOnce   sync.Once
+	macOSVerCached string
+
+	swiftcCacheMu sync.Mutex
+	swiftcPathVal string
+	swiftcAt      time.Time
+
+	geminiPIDCacheMu sync.Mutex
+	geminiPIDVal     []geminiProc
+	geminiPIDAt      time.Time
 )
+
+const (
+	swiftcCacheTTL    = 5 * time.Minute
+	geminiPIDCacheTTL = 3 * time.Second
+)
+
+func cachedMacOSVersion() string {
+	macOSVerOnce.Do(func() {
+		swCtx, swCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer swCancel()
+		if out, err := exec.CommandContext(swCtx, "/usr/bin/sw_vers", "-productVersion").Output(); err == nil {
+			macOSVerCached = strings.TrimSpace(string(out))
+		}
+	})
+	return macOSVerCached
+}
+
+func cachedSwiftcPath() string {
+	now := time.Now()
+	swiftcCacheMu.Lock()
+	if !swiftcAt.IsZero() && now.Sub(swiftcAt) < swiftcCacheTTL {
+		v := swiftcPathVal
+		swiftcCacheMu.Unlock()
+		return v
+	}
+	swiftcCacheMu.Unlock()
+
+	p, _ := exec.LookPath("swiftc")
+	swiftcCacheMu.Lock()
+	swiftcPathVal = p
+	swiftcAt = time.Now()
+	swiftcCacheMu.Unlock()
+	return p
+}
+
+func invalidateGeminiPIDCache() {
+	geminiPIDCacheMu.Lock()
+	geminiPIDAt = time.Time{}
+	geminiPIDVal = nil
+	geminiPIDCacheMu.Unlock()
+}
 
 func init() {
 	sum := sha256.Sum256(embeddedAXHelperSwift)
@@ -50,11 +102,7 @@ func ProbePlatform(helperBinOverride string) PlatformInfo {
 		GOARCH:  runtime.GOARCH,
 		AppPath: defaultGeminiAppPath,
 	}
-	swCtx, swCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	if out, err := exec.CommandContext(swCtx, "/usr/bin/sw_vers", "-productVersion").Output(); err == nil {
-		info.MacOSVersion = strings.TrimSpace(string(out))
-	}
-	swCancel()
+	info.MacOSVersion = cachedMacOSVersion()
 	major := parseMajorVersion(info.MacOSVersion)
 	switch {
 	case runtime.GOARCH != "arm64":
@@ -70,19 +118,19 @@ func ProbePlatform(helperBinOverride string) PlatformInfo {
 	if st, err := os.Stat(defaultGeminiAppPath); err == nil && st.IsDir() {
 		info.AppInstalled = true
 	}
-	if pids := GetGeminiAppPIDs(); len(pids) > 0 {
-		info.AppRunning = true
-		var maxUp float64
-		for _, p := range pids {
-			if p.UptimeSec > maxUp {
-				maxUp = p.UptimeSec
+	if info.AppInstalled {
+		if pids := GetGeminiAppPIDs(); len(pids) > 0 {
+			info.AppRunning = true
+			var maxUp float64
+			for _, p := range pids {
+				if p.UptimeSec > maxUp {
+					maxUp = p.UptimeSec
+				}
 			}
+			info.AppUptimeSec = maxUp
 		}
-		info.AppUptimeSec = maxUp
 	}
-	if swiftc, err := exec.LookPath("swiftc"); err == nil {
-		info.SwiftcPath = swiftc
-	}
+	info.SwiftcPath = cachedSwiftcPath()
 	hp := strings.TrimSpace(helperBinOverride)
 	isExplicit := hp != ""
 	if !isExplicit {
@@ -125,8 +173,23 @@ type geminiProc struct {
 	UptimeSec float64
 }
 
-// GetGeminiAppPIDs returns running /Applications/Gemini.app/Contents/MacOS/Gemini processes.
+// GetGeminiAppPIDs returns running /Applications/Gemini.app/Contents/MacOS/Gemini processes
+// using a short TTL cache so repeated overview/UI reads avoid spawning `ps`.
 func GetGeminiAppPIDs() []geminiProc {
+	now := time.Now()
+	geminiPIDCacheMu.Lock()
+	if !geminiPIDAt.IsZero() && now.Sub(geminiPIDAt) < geminiPIDCacheTTL {
+		out := make([]geminiProc, len(geminiPIDVal))
+		copy(out, geminiPIDVal)
+		geminiPIDCacheMu.Unlock()
+		return out
+	}
+	geminiPIDCacheMu.Unlock()
+
+	return getGeminiAppPIDsFresh()
+}
+
+func getGeminiAppPIDsFresh() []geminiProc {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "ps", "-eo", "pid=,etime=,comm=").Output()
@@ -156,6 +219,12 @@ func GetGeminiAppPIDs() []geminiProc {
 			})
 		}
 	}
+	cached := make([]geminiProc, len(procs))
+	copy(cached, procs)
+	geminiPIDCacheMu.Lock()
+	geminiPIDVal = cached
+	geminiPIDAt = time.Now()
+	geminiPIDCacheMu.Unlock()
 	return procs
 }
 
@@ -343,6 +412,8 @@ func (e *Engine) RestartGeminiAppProcess(ctx context.Context, probeConvID string
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	invalidateGeminiPIDCache()
+	defer invalidateGeminiPIDCache()
 
 	qctx, qcancel := context.WithTimeout(ctx, time.Duration(AppQuitCmdTimeoutSec*float64(time.Second)))
 	_ = exec.CommandContext(qctx, "osascript", "-e", `tell application "Gemini" to quit`).Run()
@@ -351,7 +422,7 @@ func (e *Engine) RestartGeminiAppProcess(ctx context.Context, probeConvID string
 	quitDeadline := time.Now().Add(time.Duration(AppQuitWaitSec * float64(time.Second)))
 	pollDur := time.Duration(AppRestartPollSec * float64(time.Second))
 	for time.Now().Before(quitDeadline) {
-		if len(GetGeminiAppPIDs()) == 0 {
+		if len(getGeminiAppPIDsFresh()) == 0 {
 			break
 		}
 		if !sleepCtx(ctx, pollDur) {
@@ -359,13 +430,13 @@ func (e *Engine) RestartGeminiAppProcess(ctx context.Context, probeConvID string
 		}
 	}
 
-	if remaining := GetGeminiAppPIDs(); len(remaining) > 0 {
+	if remaining := getGeminiAppPIDsFresh(); len(remaining) > 0 {
 		for _, p := range remaining {
 			_ = syscall.Kill(p.PID, syscall.SIGKILL)
 		}
 		killDeadline := time.Now().Add(time.Duration(AppKillWaitSec * float64(time.Second)))
 		for time.Now().Before(killDeadline) {
-			if len(GetGeminiAppPIDs()) == 0 {
+			if len(getGeminiAppPIDsFresh()) == 0 {
 				break
 			}
 			if !sleepCtx(ctx, pollDur) {
@@ -388,7 +459,7 @@ func (e *Engine) RestartGeminiAppProcess(ctx context.Context, probeConvID string
 	probeTimeout := time.Duration(AppPostRestartProbeTimeoutSec * float64(time.Second))
 
 	for time.Now().Before(launchDeadline) {
-		if len(GetGeminiAppPIDs()) > 0 {
+		if len(getGeminiAppPIDsFresh()) > 0 {
 			p0 := time.Now()
 			code, resp := e.RunHelperJSON(ctx, []string{"dump"}, probeTimeout)
 			probeSec = time.Since(p0).Seconds()

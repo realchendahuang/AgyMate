@@ -113,6 +113,10 @@ type HUDBucket struct {
 	BurnHint            string    `json:"burnHint,omitempty"`
 	BurnPctPerHour      float64   `json:"burnPctPerHour,omitempty"`
 	HoursUntilEmpty     float64   `json:"hoursUntilEmpty,omitempty"`
+	MinutesUntilEmpty   int       `json:"minutesUntilEmpty,omitempty"`
+	ExhaustAtUnix       int64     `json:"exhaustAtUnix,omitempty"`
+	SafeBurnPctPerHour  float64   `json:"safeBurnPctPerHour,omitempty"`
+	PaceRatio           float64   `json:"paceRatio,omitempty"`
 	ExhaustsBeforeReset bool      `json:"exhaustsBeforeReset,omitempty"`
 	Trend               []float64 `json:"trend,omitempty"`
 }
@@ -248,12 +252,26 @@ type Watcher struct {
 	lastStatus  []TargetStatus
 }
 
+var loopbackWSHTTPClient = newLoopbackHTTPClient(cdpEvalTimeout)
+
+func newLoopbackHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			Proxy:               nil, // Loopback CDP endpoints must bypass HTTP_PROXY/ALL_PROXY
+			MaxIdleConns:        16,
+			MaxIdleConnsPerHost: 8,
+			IdleConnTimeout:     30 * time.Second,
+		},
+	}
+}
+
 // NewWatcher creates a CDP manager.
 func NewWatcher() *Watcher {
 	hudSum := sha256.Sum256([]byte(hudScript))
 	zhSum := sha256.Sum256([]byte(builtinZhScript))
 	return &Watcher{
-		httpClient:  &http.Client{Timeout: cdpListHTTPTimeout},
+		httpClient:  newLoopbackHTTPClient(cdpListHTTPTimeout),
 		hudFP:       "agy-hud-" + hex.EncodeToString(hudSum[:])[:16],
 		builtinZhFP: "agy-zh-builtin-" + hex.EncodeToString(zhSum[:])[:16],
 		lastSeen:    make(map[string]time.Time),
@@ -871,7 +889,9 @@ func (s *evalSession) evalOnce(ctx context.Context, expression string) (any, err
 		if !isLoopbackWSURL(s.wsURL) {
 			return nil, fmt.Errorf("refusing non-loopback CDP websocket URL: %q", s.wsURL)
 		}
-		conn, _, err := websocket.Dial(cctx, s.wsURL, nil)
+		conn, _, err := websocket.Dial(cctx, s.wsURL, &websocket.DialOptions{
+			HTTPClient: loopbackWSHTTPClient,
+		})
 		if err != nil {
 			return nil, err
 		}

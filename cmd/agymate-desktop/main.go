@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 
+	agymate "github.com/realchendahuang/AgyMate"
+	"github.com/realchendahuang/AgyMate/internal/doctor"
 	"github.com/realchendahuang/AgyMate/internal/gui"
 )
 
@@ -44,6 +46,7 @@ func parseDesktopArgs(args []string, errOut io.Writer) (gui.Options, error) {
 }
 
 func main() {
+	doctor.SetEmbeddedPluginFS(agymate.AntigravityPluginFS())
 	opts, err := parseDesktopArgs(os.Args[1:], os.Stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/realchendahuang/AgyMate/internal/config"
@@ -64,12 +65,40 @@ func DetectWebhookFormat(rawURL, configured string) string {
 
 func isBlockedWebhookIP(ip net.IP) bool {
 	if ip == nil {
-		return false
+		return true
 	}
 	if v4 := ip.To4(); v4 != nil {
+		// Carrier-grade NAT (RFC 6598): 100.64.0.0/10
+		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+			return true
+		}
 		ip = v4
 	}
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()
+}
+
+func resolveAndCheckWebhookHost(ctx context.Context, host string) ([]net.IPAddr, error) {
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedWebhookIP(ip) {
+			return nil, fmt.Errorf("Webhook URL 不允许指向回环、私网或受限地址: %s", host)
+		}
+		return []net.IPAddr{{IP: ip}}, nil
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	ips, err := net.DefaultResolver.LookupIPAddr(lookupCtx, host)
+	if err != nil {
+		return nil, fmt.Errorf("Webhook URL 域名解析失败 (%s): %w", host, err)
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("Webhook URL 域名未解析到有效地址: %s", host)
+	}
+	for _, addr := range ips {
+		if isBlockedWebhookIP(addr.IP) {
+			return nil, fmt.Errorf("Webhook URL 解析到受限地址 (%s)", addr.IP.String())
+		}
+	}
+	return ips, nil
 }
 
 func validateWebhookURL(ctx context.Context, rawURL string, allowLoopback bool) (*url.URL, error) {
@@ -87,23 +116,65 @@ func validateWebhookURL(ctx context.Context, rawURL string, allowLoopback bool) 
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "metadata.google.internal" {
 		return nil, fmt.Errorf("Webhook URL 不允许指向本机或内网元数据地址: %s", host)
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		if isBlockedWebhookIP(ip) {
-			return nil, fmt.Errorf("Webhook URL 不允许指向回环、私网或链路本地地址: %s", host)
-		}
-		return u, nil
-	}
-	// Resolve DNS best-effort to block domains pointing at loopback/private/metadata IPs.
-	lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	if ips, err := net.DefaultResolver.LookupIPAddr(lookupCtx, host); err == nil {
-		for _, addr := range ips {
-			if isBlockedWebhookIP(addr.IP) {
-				return nil, fmt.Errorf("Webhook URL 解析到受限地址 (%s)", addr.IP.String())
-			}
-		}
+	if _, err := resolveAndCheckWebhookHost(ctx, host); err != nil {
+		return nil, err
 	}
 	return u, nil
+}
+
+var (
+	safeWebhookTransportOnce sync.Once
+	safeWebhookTransport     *http.Transport
+)
+
+func safeWebhookDialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	cleanHost := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if cleanHost == "" || cleanHost == "localhost" || strings.HasSuffix(cleanHost, ".localhost") || cleanHost == "metadata.google.internal" {
+		return nil, fmt.Errorf("Webhook URL 不允许指向本机或内网元数据地址: %s", host)
+	}
+	ips, err := resolveAndCheckWebhookHost(ctx, cleanHost)
+	if err != nil {
+		return nil, err
+	}
+	dialer := &net.Dialer{
+		Timeout:   5 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	var lastErr error
+	for _, ipAddr := range ips {
+		conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(ipAddr.IP.String(), port))
+		if derr == nil {
+			return conn, nil
+		}
+		lastErr = derr
+	}
+	if lastErr != nil {
+		return nil, lastErr
+	}
+	return nil, fmt.Errorf("Webhook 连接失败: %s", addr)
+}
+
+func getSafeWebhookTransport() *http.Transport {
+	safeWebhookTransportOnce.Do(func() {
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok && dt != nil {
+			t := dt.Clone()
+			t.DialContext = safeWebhookDialContext
+			safeWebhookTransport = t
+			return
+		}
+		safeWebhookTransport = &http.Transport{
+			Proxy:               http.ProxyFromEnvironment,
+			DialContext:         safeWebhookDialContext,
+			MaxIdleConns:        16,
+			IdleConnTimeout:     30 * time.Second,
+			TLSHandshakeTimeout: 5 * time.Second,
+		}
+	})
+	return safeWebhookTransport
 }
 
 func (c *Client) webhookHTTPClient() *http.Client {
@@ -111,6 +182,15 @@ func (c *Client) webhookHTTPClient() *http.Client {
 	clone := *base
 	clone.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
 		return http.ErrUseLastResponse
+	}
+	if !c.allowLoopback {
+		if base.Transport == nil {
+			clone.Transport = getSafeWebhookTransport()
+		} else if tr, ok := base.Transport.(*http.Transport); ok && tr != nil {
+			trClone := tr.Clone()
+			trClone.DialContext = safeWebhookDialContext
+			clone.Transport = trClone
+		}
 	}
 	return &clone
 }

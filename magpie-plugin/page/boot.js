@@ -19,6 +19,39 @@
 
   const body = document.body;
   const root = document.documentElement;
+  const isEn = !(navigator.language || "zh").toLowerCase().startsWith("zh");
+  const M = isEn
+    ? {
+        checking: "Checking",
+        connecting: "Connecting…",
+        connectingLocal: "Connecting to local service…",
+        retrying: "Retrying…",
+        retryingHub: (ep) => "Connecting to AgyMate Hub (" + ep + ")…",
+        offline: "Offline",
+        offlineHub: (ep) => "Cannot reach AgyMate Hub (" + ep + ")",
+        retryBtn: "Retry",
+        ready: "Connected",
+        readyHub: "Connected to AgyMate Hub, opening console…",
+        copyCmd: "Copy",
+        copied: "Copied",
+        copyManual: "Copy manually",
+      }
+    : {
+        checking: "检测中",
+        connecting: "连接中…",
+        connectingLocal: "正在连接本地服务…",
+        retrying: "重连中…",
+        retryingHub: (ep) => "正在连接 AgyMate Hub (" + ep + ")…",
+        offline: "未启动",
+        offlineHub: (ep) => "无法连接 AgyMate Hub (" + ep + ")",
+        retryBtn: "重试连接",
+        ready: "已连接",
+        readyHub: "已连接 AgyMate Hub，正在进入控制台…",
+        copyCmd: "复制命令",
+        copied: "已复制",
+        copyManual: "手动复制",
+      };
+  root.lang = isEn ? "en" : "zh-CN";
   const saidEl = document.getElementById("said");
   const addrEl = document.getElementById("boot-addr");
   const badgeTextEl = document.getElementById("boot-badge-text");
@@ -27,6 +60,10 @@
   const copyLabelEl = document.getElementById("boot-copy-label");
   const retryBtn = document.getElementById("boot-retry");
   const retryLabelEl = document.getElementById("boot-retry-label");
+  if (badgeTextEl) badgeTextEl.textContent = M.checking;
+  if (saidEl) saidEl.textContent = M.connectingLocal;
+  if (copyLabelEl) copyLabelEl.textContent = M.copyCmd;
+  if (retryLabelEl) retryLabelEl.textContent = M.retryBtn;
 
   function setRootTheme(mode) {
     const next = mode === "dark" ? "dark" : "light";
@@ -223,18 +260,18 @@
 
     if (isManualRetry) {
       body.dataset.state = "retrying";
-      if (badgeTextEl) badgeTextEl.textContent = "重连中…";
-      if (saidEl) saidEl.textContent = "正在连接 AgyMate Hub (" + epShort + ")…";
+      if (badgeTextEl) badgeTextEl.textContent = M.retrying;
+      if (saidEl) saidEl.textContent = M.retryingHub(epShort);
       if (retryBtn) retryBtn.disabled = true;
-      if (retryLabelEl) retryLabelEl.textContent = "重连中…";
+      if (retryLabelEl) retryLabelEl.textContent = M.retrying;
       return;
     }
 
     body.dataset.state = "offline";
-    if (badgeTextEl) badgeTextEl.textContent = "未启动";
-    if (saidEl) saidEl.textContent = "无法连接 AgyMate Hub (" + epShort + ")";
+    if (badgeTextEl) badgeTextEl.textContent = M.offline;
+    if (saidEl) saidEl.textContent = M.offlineHub(epShort);
     if (retryBtn) retryBtn.disabled = false;
-    if (retryLabelEl) retryLabelEl.textContent = "重试连接";
+    if (retryLabelEl) retryLabelEl.textContent = M.retryBtn;
   }
 
   function scheduleNextPoll() {
@@ -263,7 +300,7 @@
       graceTimer = setTimeout(() => {
         if (!entered && body.dataset.state === "silent") {
           body.dataset.state = "probing";
-          if (badgeTextEl) badgeTextEl.textContent = "连接中…";
+          if (badgeTextEl) badgeTextEl.textContent = M.connecting;
           if (addrEl) addrEl.textContent = displayEndpoint();
         }
       }, SILENT_GRACE_MS);
@@ -280,8 +317,8 @@
       if (pollTimer) clearTimeout(pollTimer);
       if (body.dataset.state !== "silent") {
         body.dataset.state = "ready";
-        if (badgeTextEl) badgeTextEl.textContent = "已连接";
-        if (saidEl) saidEl.textContent = "已连接 AgyMate Hub，正在进入控制台…";
+        if (badgeTextEl) badgeTextEl.textContent = M.ready;
+        if (saidEl) saidEl.textContent = M.readyHub;
       }
       location.replace(buildTargetUrl());
       return;
@@ -319,11 +356,11 @@
     }
     if (copyBtn && copyLabelEl) {
       copyBtn.dataset.copied = copied ? "true" : "false";
-      copyLabelEl.textContent = copied ? "已复制" : "手动复制";
+      copyLabelEl.textContent = copied ? M.copied : M.copyManual;
       if (copyResetTimer) clearTimeout(copyResetTimer);
       copyResetTimer = setTimeout(() => {
         copyBtn.dataset.copied = "false";
-        copyLabelEl.textContent = "复制命令";
+        copyLabelEl.textContent = M.copyCmd;
       }, 1800);
     }
   }

@@ -13,6 +13,8 @@ const state = {
   lang: "auto",
   preset: "today",
   mode: "std",
+  source: "all",
+  workspace: "all",
   instanceFilter: "all",
   searchQuery: "",
   hubUrl: "http://127.0.0.1:3778",
@@ -196,6 +198,17 @@ const EN_EXACT = {
   "无法连接 MCP App 宿主": "Failed to connect to MCP App host",
   "未开启 CDP 端口，重启后启用浮窗": "CDP port disabled; relaunch to enable HUD",
   "沙盒软链宿主钥匙串，请先执行自愈修复": "Sandbox linked to host keychain; run Heal first",
+  "关闭": "Close",
+  "推荐切换": "Recommended",
+  "待命已满": "Standby 100%",
+  "全部项目": "All Workspaces",
+  "全部来源": "All Sources",
+  "数据源": "Source",
+  "项目筛选": "Workspace filter",
+  "Hub 未连接，已切至直连采集 · 运行": "Hub offline, direct mode active · run",
+  "恢复": "to restore",
+  "可释放": "Reclaimable",
+  "实时读到": "Live account",
 };
 
 function translateMcpText(raw) {
@@ -232,7 +245,14 @@ function translateMcpText(raw) {
       .replace(/^调用失败：(.+)$/, "Request failed: $1")
       .replace(/^操作异常：(.+)$/, "Action error: $1")
       .replace(/^(.+)后重置$/, "Resets in $1")
-      .replace(/^预计\s*([\d.]+h)\s*耗尽$/, "empty in ~$1");
+      .replace(/^余 ~(\d+m|[\d.]+h)$/, "~$1 left")
+      .replace(/^预计\s*(\d+m|[\d.]+h)\s*后耗尽\s*\(([^)]+)\)$/, "empty in ~$1 ($2)")
+      .replace(/^预计\s*(\d+m|[\d.]+h)\s*后耗尽$/, "empty in ~$1")
+      .replace(/^预计\s*([\d.]+h)\s*耗尽$/, "empty in ~$1")
+      .replace(/^· 实时读到 (.+)$/, "· live: $1")
+      .replace(/^实时读到 (.+)，期望 (.+)；请先修复再重启$/, "Live $1, expected $2; heal and restart")
+      .replace(/^· 可释放$/, "· Reclaimable")
+      .replace(/^Hub 未连接，已切至直连采集 · 运行\s*$/, "Hub offline, direct mode · run ");
   }
   const lead = raw.match(/^\s*/)[0];
   const trail = raw.match(/\s*$/)[0];
@@ -357,9 +377,20 @@ function fmtResetShort(resetUnix) {
   const mins = Math.floor(diff / 60);
   const hrs = Math.floor(mins / 60);
   const days = Math.floor(hrs / 24);
-  if (days > 0) return `${days}d`;
-  if (hrs > 0) return `${hrs}h`;
-  return `${Math.max(1, mins)}m`;
+  if (days > 0) return `${days}d↻`;
+  if (hrs > 0) return `${hrs}h↻`;
+  return `${Math.max(1, mins)}m↻`;
+}
+
+function fmtExhaustShort(b) {
+  const mins = Number(b?.minutesUntilEmpty || 0);
+  if (mins > 0 && mins < 90) return `余 ~${Math.max(1, Math.round(mins))}m`;
+  const hrs = Number(b?.hoursUntilEmpty || 0);
+  if (hrs > 0) {
+    if (hrs < 1.5) return `余 ~${Math.max(1, Math.round(hrs * 60))}m`;
+    return `余 ~${hrs < 10 ? hrs.toFixed(1) : Math.round(hrs)}h`;
+  }
+  return "";
 }
 
 function shortPlan(plan) {
@@ -452,11 +483,11 @@ function showToast(msg, isErr = false) {
       if (state.toast === msg) {
         state.toast = "";
         state.toastErr = false;
-        render();
+        renderToastSlot();
       }
     }, isErr ? 5200 : 3200);
   }
-  render();
+  if (!renderToastSlot()) render();
 }
 
 function applyStructuredPayload(sc) {
@@ -485,7 +516,7 @@ function applyStructuredPayload(sc) {
 async function querySection(section, extra = {}) {
   state.loadingCount += 1;
   state.loading = state.loadingCount > 0;
-  render();
+  if (!syncLoadingUI()) render();
   try {
     const res = await app.callServerTool({
       name: "app_query",
@@ -573,19 +604,24 @@ function renderQuotaRings(buckets, ctx, cachedQuota) {
     });
   const items = active.slice(0, 4).map((b) => {
     const pct = Math.max(0, Math.min(100, Number(b.remainingPct || 0)));
+    const minsEmpty = Number(b.minutesUntilEmpty || 0);
+    const hrsEmpty = Number(b.hoursUntilEmpty || 0);
     const exhaustSoon = Boolean(
-      b.exhaustsBeforeReset && b.hoursUntilEmpty > 0 && (pct <= 50 || b.hoursUntilEmpty <= 6)
+      b.exhaustsBeforeReset && (minsEmpty > 0 || hrsEmpty > 0) && (pct <= 50 || (minsEmpty > 0 ? minsEmpty <= 360 : hrsEmpty <= 6))
     );
     const tone = pct <= 15 ? "danger" : pct <= 35 || exhaustSoon ? "warn" : "";
     const resetLong = fmtResetLeft(b.resetUnix);
     const resetShort = fmtResetShort(b.resetUnix);
-    const sub = exhaustSoon
-      ? `~${b.hoursUntilEmpty < 10 ? b.hoursUntilEmpty.toFixed(1) : Math.round(b.hoursUntilEmpty)}h`
-      : resetShort;
+    const sub = exhaustSoon ? fmtExhaustShort(b) : resetShort;
     const tipParts = [b.displayName || shortBucketLabel(b), `${pct.toFixed(0)}%`];
     if (resetLong) tipParts.push(resetLong === "即将重置" ? resetLong : `${resetLong}后重置`);
     else if (cachedQuota) tipParts.push("离线快照");
-    if (exhaustSoon) tipParts.push(`预计 ${b.hoursUntilEmpty.toFixed(1)}h 耗尽`);
+    if (exhaustSoon) {
+      const dur = minsEmpty > 0 && minsEmpty < 90
+        ? `${Math.max(1, Math.round(minsEmpty))}m`
+        : `${hrsEmpty.toFixed(1)}h`;
+      tipParts.push(`预计 ${dur} 后耗尽`);
+    }
     return renderRingItem({
       pct,
       label: shortBucketLabel(b),
@@ -712,7 +748,42 @@ function renderOverviewTab(isInline) {
       </div>`;
   }
 
-  return `<div class="mcp-stack">${kpisHTML}${acctCards}${colabHTML}</div>`;
+  // Quiet 1-line Recommended Account strip when >=2 accounts exist
+  let recHTML = "";
+  if (accounts.length >= 2) {
+    let best = null;
+    let bestScore = -1;
+    for (const a of accounts) {
+      const slot = (a.instances || []).find((s) => s.running && !s.accountMismatch)
+        || (a.instances || []).find((s) => !s.accountMismatch);
+      if (!slot) continue;
+      const activeB = (a.buckets || []).filter((b) => !b.disabled);
+      if (!activeB.length) continue;
+      const minPct = Math.min(...activeB.map((b) => Number(b.remainingPct || 0)));
+      const score = minPct + (slot.running ? 1 : 0);
+      if (score > bestScore) {
+        bestScore = score;
+        best = { id: slot.id, name: shortAcctName(a.displayName || slot.id), pct: Math.round(minPct), running: !!slot.running };
+      }
+    }
+    if (best) {
+      const actBtn = best.running
+        ? `<button type="button" class="tone-btn tone-focus tone-touch-target" data-variant="secondary" data-size="sm" data-act="profile_focus" data-id="${esc(best.id)}"${state.actionBusy ? " disabled" : ""}>聚焦</button>`
+        : `<button type="button" class="tone-btn tone-focus tone-touch-target" data-variant="secondary" data-size="sm" data-act="profile_launch" data-id="${esc(best.id)}"${state.actionBusy ? " disabled" : ""}>启动</button>`;
+      recHTML = `
+        <div class="tone-card mcp-rec-strip">
+          <div class="mcp-rec-main">
+            ${renderToneBadge("推荐切换", "success", { iconic: true, icon: "check" })}
+            <span class="mcp-strong">${esc(best.name)}</span>
+            ${!best.running && best.pct >= 99 ? renderToneBadge("待命已满", "neutral") : ""}
+            <span class="mcp-summary-text tone-tabular">${best.pct}%</span>
+          </div>
+          <div class="mcp-rec-acts">${actBtn}</div>
+        </div>`;
+    }
+  }
+
+  return `<div class="mcp-stack">${kpisHTML}${recHTML}${acctCards}${colabHTML}</div>`;
 }
 
 function renderTelemetryTab() {
@@ -736,6 +807,37 @@ function renderTelemetryTab() {
     ["nc_std", "标准无缓存"],
   ];
 
+  const availSources = Array.isArray(rep.availableSources) ? rep.availableSources : [];
+  const showSourceFilter = availSources.includes("gemini-cli");
+  const sources = [
+    ["all", "全部"],
+    ["antigravity", "Antigravity"],
+    ["gemini-cli", "Gemini CLI"],
+  ];
+  const sourceSegHTML = showSourceFilter
+    ? `<div class="tone-segmented" role="radiogroup" aria-label="数据源">
+        ${sources
+          .map(([k, lbl]) => {
+            const active = state.source === k;
+            return `<button type="button" class="tone-segmented-item tone-focus tone-touch-target" role="radio" aria-checked="${active}" data-state="${active ? "active" : "inactive"}" tabindex="${active ? "0" : "-1"}" data-source="${k}">${lbl}</button>`;
+          })
+          .join("")}
+      </div>`
+    : "";
+  const workspaces = Array.isArray(rep.byWorkspace) ? rep.byWorkspace : [];
+  const wsSelectHTML = workspaces.length > 0
+    ? `<select class="mcp-select tone-focus" id="mcp-ws-select" aria-label="项目筛选">
+        <option value="all"${state.workspace === "all" ? " selected" : ""}>全部项目</option>
+        ${workspaces
+          .map((w) => {
+            const val = w.workspace || "__unassigned__";
+            const lbl = w.name || w.workspace || "—";
+            return `<option value="${esc(val)}"${state.workspace === val ? " selected" : ""}>${esc(lbl)}</option>`;
+          })
+          .join("")}
+      </select>`
+    : "";
+
   const filterBar = `
     <div class="tone-toolbar mcp-filter-bar">
       <div class="tone-segmented" role="radiogroup" aria-label="时间范围">
@@ -754,6 +856,8 @@ function renderTelemetryTab() {
           })
           .join("")}
       </div>
+      ${sourceSegHTML}
+      ${wsSelectHTML}
     </div>`;
 
   const kpis = `
@@ -991,6 +1095,63 @@ function renderDoctorTab() {
     </div>`;
 }
 
+function buildToastHTML() {
+  return state.toast
+    ? `<div class="tone-alert mcp-toast" role="${state.toastErr ? "alert" : "status"}" data-tone="${state.toastErr ? "destructive" : "success"}">
+        <span class="tone-alert-icon" aria-hidden="true">${state.toastErr ? SVG_ICONS.error : SVG_ICONS.check}</span>
+        <span class="mcp-toast-body">${esc(state.toast)}</span>
+        <button type="button" class="tone-btn tone-focus" data-variant="ghost" data-size="sm" id="mcp-toast-close" aria-label="关闭">×</button>
+      </div>`
+    : "";
+}
+
+function renderToastSlot() {
+  const slot = document.getElementById("mcp-slot-toast");
+  if (!slot) return false;
+  slot.innerHTML = buildToastHTML();
+  localizeMcpDOM(slot);
+  const toastClose = document.getElementById("mcp-toast-close");
+  if (toastClose) {
+    toastClose.addEventListener("click", () => {
+      if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+      }
+      state.toast = "";
+      state.toastErr = false;
+      renderToastSlot();
+    });
+  }
+  return true;
+}
+
+function syncLoadingUI() {
+  const refreshBtn = document.getElementById("mcp-refresh-btn");
+  if (!refreshBtn) return false;
+  refreshBtn.setAttribute("data-loading", state.loading ? "true" : "false");
+  refreshBtn.disabled = state.loading;
+  const existingSpin = refreshBtn.querySelector(".tone-btn-spinner");
+  if (state.loading && !existingSpin) {
+    refreshBtn.insertAdjacentHTML(
+      "beforeend",
+      '<span class="tone-btn-spinner" aria-hidden="true"><span class="tone-spinner" data-size="sm"></span></span>'
+    );
+  } else if (!state.loading && existingSpin) {
+    existingSpin.remove();
+  }
+  return true;
+}
+
+function ensureShellSlots() {
+  if (document.getElementById("mcp-slot-body")) return;
+  rootEl.innerHTML = `
+    <div id="mcp-slot-top" class="mcp-slot"></div>
+    <div id="mcp-slot-tabs" class="mcp-slot"></div>
+    <div id="mcp-slot-toast" class="mcp-slot"></div>
+    <div id="mcp-slot-body" class="mcp-slot"></div>
+    <div id="mcp-slot-offline" class="mcp-slot"></div>`;
+}
+
 function render() {
   const isInline = state.view === "inline";
   const activeLang = resolveActiveLang();
@@ -1011,7 +1172,7 @@ function render() {
       <div class="mcp-brand-row">
         <svg class="mcp-brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M12 3.45C12.66 3.45 13.18 3.82 13.48 4.46L19.92 18.22C20.26 18.95 19.82 19.75 19.02 19.75H16.82C16.25 19.75 15.80 19.41 15.55 18.88L12.50 11.96C12.30 11.50 11.70 11.50 11.50 11.96L8.45 18.88C8.20 19.41 7.75 19.75 7.18 19.75H4.98C4.18 19.75 3.74 18.95 4.08 18.22L10.52 4.46C10.82 3.82 11.34 3.45 12 3.45Z" fill="currentColor"/>
-          <circle cx="12" cy="17.45" r="1.95" fill="#e54d2e"/>
+          <circle cx="12" cy="17.45" r="1.95" fill="var(--brand-dot)"/>
         </svg>
         <span class="mcp-brand-title">AgyMate</span>
         ${srcBadge}
@@ -1027,17 +1188,21 @@ function render() {
       </div>
     </header>`;
 
-  const toastHTML = state.toast
-    ? `<div class="tone-alert mcp-toast" role="${state.toastErr ? "alert" : "status"}" data-tone="${state.toastErr ? "destructive" : "success"}">
-        <span class="tone-alert-icon" aria-hidden="true">${state.toastErr ? SVG_ICONS.error : SVG_ICONS.check}</span>
-        <span class="mcp-toast-body">${esc(state.toast)}</span>
-        <button type="button" class="tone-btn tone-focus" data-variant="ghost" data-size="sm" id="mcp-toast-close" aria-label="关闭">×</button>
-      </div>`
-    : "";
+  ensureShellSlots();
+  const topSlot = document.getElementById("mcp-slot-top");
+  const tabsSlot = document.getElementById("mcp-slot-tabs");
+  const bodySlot = document.getElementById("mcp-slot-body");
+  const offlineSlot = document.getElementById("mcp-slot-offline");
+
+  topSlot.innerHTML = topbar;
+  renderToastSlot();
 
   if (isInline) {
-    rootEl.innerHTML = topbar + toastHTML + renderOverviewTab(true);
-    localizeMcpDOM(rootEl);
+    tabsSlot.innerHTML = "";
+    offlineSlot.innerHTML = "";
+    bodySlot.innerHTML = renderOverviewTab(true);
+    localizeMcpDOM(topSlot);
+    localizeMcpDOM(bodySlot);
     bindEvents(curNext);
     return;
   }
@@ -1089,8 +1254,13 @@ function render() {
       </div>`
     : "";
 
-  rootEl.innerHTML = topbar + tabsHTML + toastHTML + bodyHTML + offlineHint;
-  localizeMcpDOM(rootEl);
+  tabsSlot.innerHTML = tabsHTML;
+  bodySlot.innerHTML = bodyHTML;
+  offlineSlot.innerHTML = offlineHint;
+  localizeMcpDOM(topSlot);
+  localizeMcpDOM(tabsSlot);
+  localizeMcpDOM(bodySlot);
+  localizeMcpDOM(offlineSlot);
   bindEvents(curNext);
 }
 
@@ -1110,7 +1280,7 @@ function bindRovingFocus(container, itemSelector) {
     else if (e.key === "Home") next = 0;
     else if (e.key === "End") next = items.length - 1;
     const target = items[next];
-    const focusAttr = ["data-tab", "data-preset", "data-mode"].find((a) => target.hasAttribute(a));
+    const focusAttr = ["data-tab", "data-preset", "data-mode", "data-source"].find((a) => target.hasAttribute(a));
     const focusVal = focusAttr ? target.getAttribute(focusAttr) : null;
     target.click();
     if (focusAttr && focusVal) {
@@ -1142,15 +1312,19 @@ function bindEvents(curNext) {
     });
   }
 
+  const telArgs = () => ({
+    preset: state.preset,
+    mode: state.mode,
+    source: state.source,
+    workspace: state.workspace,
+    instance: state.instanceFilter,
+  });
+
   const refreshBtn = document.getElementById("mcp-refresh-btn");
   if (refreshBtn) {
     refreshBtn.addEventListener("click", () => {
       if (state.tab === "telemetry") {
-        void querySection("telemetry", {
-          preset: state.preset,
-          mode: state.mode,
-          instance: state.instanceFilter,
-        });
+        void querySection("telemetry", telArgs());
       } else if (state.tab === "sessions") {
         void querySection("sessions", {
           query: state.searchQuery,
@@ -1192,11 +1366,7 @@ function bindEvents(curNext) {
       state.tab = tab;
       render();
       if (tab === "telemetry" && !state.telemetry) {
-        void querySection("telemetry", {
-          preset: state.preset,
-          mode: state.mode,
-          instance: state.instanceFilter,
-        });
+        void querySection("telemetry", telArgs());
       } else if (tab === "sessions" && !state.sessions) {
         void querySection("sessions", {
           query: state.searchQuery,
@@ -1214,22 +1384,29 @@ function bindEvents(curNext) {
   for (const el of rootEl.querySelectorAll("[data-preset]")) {
     el.addEventListener("click", () => {
       state.preset = el.getAttribute("data-preset") || "today";
-      void querySection("telemetry", {
-        preset: state.preset,
-        mode: state.mode,
-        instance: state.instanceFilter,
-      });
+      void querySection("telemetry", telArgs());
     });
   }
 
   for (const el of rootEl.querySelectorAll("[data-mode]")) {
     el.addEventListener("click", () => {
       state.mode = el.getAttribute("data-mode") || "std";
-      void querySection("telemetry", {
-        preset: state.preset,
-        mode: state.mode,
-        instance: state.instanceFilter,
-      });
+      void querySection("telemetry", telArgs());
+    });
+  }
+
+  for (const el of rootEl.querySelectorAll("[data-source]")) {
+    el.addEventListener("click", () => {
+      state.source = el.getAttribute("data-source") || "all";
+      void querySection("telemetry", telArgs());
+    });
+  }
+
+  const wsSelect = document.getElementById("mcp-ws-select");
+  if (wsSelect) {
+    wsSelect.addEventListener("change", () => {
+      state.workspace = wsSelect.value || "all";
+      void querySection("telemetry", telArgs());
     });
   }
 
