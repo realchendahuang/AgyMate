@@ -91,9 +91,10 @@ type OverviewPayload struct {
 	MonthROI      telemetry.MonthlyROI       `json:"monthRoi"`
 	LiveSessions  []hooks.LiveSession        `json:"liveSessions"`
 	CDPTargets    []cdp.TargetStatus         `json:"cdpTargets"`
-	Colab         colab.Snapshot             `json:"colab"`
-	ColabAccounts []colab.Snapshot           `json:"colabAccounts,omitempty"`
-	Dock          *dock.Snapshot             `json:"dock,omitempty"`
+	Colab           colab.Snapshot      `json:"colab"`
+	ColabAccounts   []colab.Snapshot    `json:"colabAccounts,omitempty"`
+	Dock            *dock.Snapshot      `json:"dock,omitempty"`
+	GeminiDockFleet *dock.FleetSnapshot `json:"geminiDockFleet,omitempty"`
 
 	// AppVersion is the installed official Antigravity bundle version.
 	AppVersion string `json:"appVersion,omitempty"`
@@ -129,6 +130,7 @@ type Server struct {
 	colabCollector *colab.Collector
 	colabWB        *colab.Workbench
 	dockMgr        *dock.Manager
+	fleetCollector *dock.FleetCollector
 	perksMgr       *perks.Manager
 	notifier       *notify.Client
 	frontendFS     fs.FS
@@ -199,6 +201,7 @@ func NewServer(cfg config.Config, frontendFS fs.FS) *Server {
 	dockCfg := dockEngineConfigFromApp(cfg, s.handleDockEvent)
 	s.dockMgr = dock.NewManager(dockCfg)
 	s.dockMgr.Configure(cfg.Dock.Enabled, dockCfg)
+	s.fleetCollector = dock.NewFleetCollector("")
 	return s
 }
 
@@ -622,6 +625,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/colab/oauth/callback", s.handleColabOAuthCallback)
 	mux.HandleFunc("POST /api/colab/accounts/remove", s.handleColabAccountRemove)
 	mux.HandleFunc("GET /api/dock", s.handleDockGet)
+	mux.HandleFunc("GET /api/geminidock/fleet", s.handleGeminiDockFleet)
 	mux.HandleFunc("GET /api/dock/tasks/{id}", s.handleDockTaskDetail)
 	mux.HandleFunc("POST /api/dock/dispatch", s.handleDockDispatch)
 	mux.HandleFunc("POST /api/dock/tasks/{id}/stop", s.handleDockTaskStop)

@@ -159,6 +159,13 @@ func (s *Server) BuildOverview() OverviewPayload {
 		ds := s.dockMgr.Snapshot(s.backgroundCtx(), false)
 		dockSnapPtr = &ds
 	}
+	var fleetSnapPtr *dock.FleetSnapshot
+	if s.fleetCollector != nil {
+		fs := s.fleetCollector.Collect(false, 10)
+		if fs.Available {
+			fleetSnapPtr = &fs
+		}
+	}
 
 	var wsBindings map[string]string
 	if len(cfg.WorkspaceBindings) > 0 {
@@ -187,9 +194,10 @@ func (s *Server) BuildOverview() OverviewPayload {
 		MonthROI:      todayRep.MonthROI,
 		LiveSessions:  liveSessions,
 		CDPTargets:    cdpTargets,
-		Colab:         colabSnap,
-		ColabAccounts: colabSnap.Accounts,
-		Dock:          dockSnapPtr,
+		Colab:           colabSnap,
+		ColabAccounts:   colabSnap.Accounts,
+		Dock:            dockSnapPtr,
+		GeminiDockFleet: fleetSnapPtr,
 
 		AppVersion:        appVersion,
 		PendingRestart:    pendingRestart,

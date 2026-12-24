@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/realchendahuang/AgyMate/internal/config"
+	"github.com/realchendahuang/AgyMate/internal/dock"
 	"github.com/realchendahuang/AgyMate/internal/doctor"
 	"github.com/realchendahuang/AgyMate/internal/hub"
 	"github.com/realchendahuang/AgyMate/internal/instances"
@@ -454,6 +455,20 @@ func toolDefinitions() []map[string]any {
 			},
 		},
 		{
+			"name":        "get_geminidock_fleet",
+			"title":       "GeminiDock 舰队遥测",
+			"description": "只读获取本机 GeminiDock CLI 后台工作队列的实时负载、24h/7d 运行次数、成功率、Helium/Neon/Carbon 模型分布、平均耗时、回退次数与最近任务。",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "返回最近任务最大条数（默认 15，最大 50）",
+					},
+				},
+			},
+		},
+		{
 			"name":        "app_query",
 			"title":       "AgyMate UI 查询",
 			"description": "内部界面按需数据查询工具（仅限 MCP App 前端调用）。",
@@ -633,6 +648,15 @@ func (s *Server) dispatchTool(ctx context.Context, name string, args map[string]
 			"fix":       fixRep,
 		})
 
+	case "get_geminidock_fleet":
+		limit := intArg(args, "limit", 15)
+		fleet, online := s.fetchGeminiDockFleet(ctx, limit)
+		return toolOK(formatFleetText(fleet, online), map[string]any{
+			"hubUrl":    s.hubURL(),
+			"hubOnline": online,
+			"fleet":     fleet,
+		})
+
 	case "app_query":
 		return s.handleAppQuery(ctx, args)
 
@@ -726,6 +750,14 @@ func (s *Server) handleAppQuery(ctx context.Context, args map[string]any) map[st
 			"hubUrl":    s.hubURL(),
 			"hubOnline": online,
 			"cache":     cache,
+		})
+	case "geminidock_fleet":
+		limit := intArg(args, "limit", 15)
+		fleet, online := s.fetchGeminiDockFleet(ctx, limit)
+		return toolOK("ok", map[string]any{
+			"hubUrl":    s.hubURL(),
+			"hubOnline": online,
+			"fleet":     fleet,
 		})
 	default:
 		return toolErr("unknown app_query section: " + section)
@@ -1188,6 +1220,17 @@ func (s *Server) fetchCacheScan(ctx context.Context, keep int) (telemetry.CacheS
 	return s.store.ScanCache(instList, keep, nil), false
 }
 
+func (s *Server) fetchGeminiDockFleet(ctx context.Context, limit int) (dock.FleetSnapshot, bool) {
+	if limit <= 0 {
+		limit = 15
+	}
+	var snap dock.FleetSnapshot
+	if _, err := s.hubDo(ctx, http.MethodGet, fmt.Sprintf("/api/geminidock/fleet?limit=%d", limit), nil, &snap); err == nil && snap.OK {
+		return snap, true
+	}
+	return dock.NewFleetCollector("").Collect(true, limit), false
+}
+
 func (s *Server) updateCurrency(ctx context.Context, cur string) error {
 	upd := map[string]any{
 		"pricing": map[string]any{
@@ -1309,6 +1352,43 @@ func formatOverviewText(ov hub.OverviewPayload, online bool) string {
 	if ov.Colab.Enabled {
 		fmt.Fprintf(&b, "Colab 云算力池: %.2f CCU | 速率 %.2f CCU/小时 | 活跃 %d 台\n",
 			ov.Colab.CurrentBalance, ov.Colab.ConsumptionRateHourly, ov.Colab.AssignmentsCount)
+	}
+	if ov.GeminiDockFleet != nil && ov.GeminiDockFleet.Available {
+		fl := ov.GeminiDockFleet
+		fmt.Fprintf(&b, "GeminiDock 舰队: 活跃 %d | 24h %d 次 (成功率 %.1f%% · 均值 %.1fs) | Helium %d / Neon %d / Carbon %d\n",
+			fl.ActiveCount, fl.TotalRuns24h, fl.SuccessRate, fl.AvgLatencySec,
+			fl.ModelDistribution["Helium"], fl.ModelDistribution["Neon"], fl.ModelDistribution["Carbon"])
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func formatFleetText(fl dock.FleetSnapshot, online bool) string {
+	modeTxt := "Hub 实时"
+	if !online {
+		modeTxt = "直连只读"
+	}
+	if !fl.Available {
+		return fmt.Sprintf("GeminiDock 舰队（%s | 空闲，暂无遥测记录 | 状态目录 %s）", modeTxt, fl.StateDir)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "GeminiDock 舰队（%s | 活跃 %d | 24h %d 次 / 7d %d 次 | 成功率 %.1f%% | 均值 %.1fs | 回退 %d）\n",
+		modeTxt, fl.ActiveCount, fl.TotalRuns24h, fl.TotalRuns7d, fl.SuccessRate, fl.AvgLatencySec, fl.FallbackCount)
+	fmt.Fprintf(&b, "模型分布 (24h): Helium %d | Neon %d | Carbon %d\n",
+		fl.ModelDistribution["Helium"], fl.ModelDistribution["Neon"], fl.ModelDistribution["Carbon"])
+	limit := len(fl.RecentTasks)
+	if limit > 8 {
+		limit = 8
+	}
+	for _, t := range fl.RecentTasks[:limit] {
+		model := t.ActualModel
+		if model == "" {
+			model = "-"
+		}
+		fb := ""
+		if t.FallbackFrom != "" {
+			fb = fmt.Sprintf(" (回退自 %s)", t.FallbackFrom)
+		}
+		fmt.Fprintf(&b, "- [%s] %s · %s%s · %.1fs · %s\n", t.Status, t.TaskID, model, fb, t.ElapsedSec, t.Dir)
 	}
 	return strings.TrimSpace(b.String())
 }

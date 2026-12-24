@@ -6,9 +6,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/realchendahuang/AgyMate/internal/config"
 )
@@ -245,5 +248,80 @@ func TestMCPLoopbackIgnoresHTTPProxyAndSupportsNewTools(t *testing.T) {
 	sc4 := r4["result"].(map[string]any)["structuredContent"].(map[string]any)
 	if online, _ := sc4["hubOnline"].(bool); !online {
 		t.Fatalf("expected export_session hubOnline=true despite HTTP_PROXY, got %+v", sc4)
+	}
+}
+
+func TestMCPGeminiDockFleetTool(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("AGYMATE_STATE", filepath.Join(dir, "state.json"))
+	t.Setenv("AGYMATE_CONFIG", filepath.Join(dir, "config.json"))
+	t.Setenv("AGYMATE_HUB_TOKEN", filepath.Join(dir, "hub.token"))
+	t.Setenv("AGYMATE_COLAB_ACCOUNTS", filepath.Join(dir, "colab.json"))
+
+	fleetDir := t.TempDir()
+	t.Setenv("GEMINI_APP_RUN_STATE_DIR", fleetDir)
+	now := time.Now().Unix()
+	metrics := `{"ts":` + strconv.FormatInt(now-30, 10) + `,"task_id":"mcp-t1","status":"done","actual_model":"Carbon","elapsed_sec":18.5,"dir":"/repo/x"}` + "\n"
+	if err := os.WriteFile(filepath.Join(fleetDir, "metrics.jsonl"), []byte(metrics), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Point at an unreachable loopback address to test direct read-only fallback as well.
+	cfg := config.DefaultConfig()
+	cfg.ListenAddr = "127.0.0.1:1"
+	cfg.Paths.ProfilesDir = filepath.Join(dir, "profiles")
+	srv := NewServer(cfg)
+
+	input := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_geminidock_fleet","arguments":{"limit":5}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"app_query","arguments":{"section":"geminidock_fleet","limit":5}}}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	if err := srv.ServeStream(context.Background(), strings.NewReader(input), &out); err != nil {
+		t.Fatalf("ServeStream failed: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 responses, got %d:\n%s", len(lines), out.String())
+	}
+
+	var listResp, callResp, queryResp map[string]any
+	_ = json.Unmarshal([]byte(lines[0]), &listResp)
+	_ = json.Unmarshal([]byte(lines[1]), &callResp)
+	_ = json.Unmarshal([]byte(lines[2]), &queryResp)
+
+	tools := listResp["result"].(map[string]any)["tools"].([]any)
+	found := false
+	for _, rawT := range tools {
+		if rawT.(map[string]any)["name"] == "get_geminidock_fleet" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("get_geminidock_fleet missing from tools/list")
+	}
+
+	callRes := callResp["result"].(map[string]any)
+	sc := callRes["structuredContent"].(map[string]any)
+	fl := sc["fleet"].(map[string]any)
+	if avail, _ := fl["available"].(bool); !avail {
+		t.Fatalf("expected fleet available=true, got %+v", fl)
+	}
+	if int(fl["totalRuns24h"].(float64)) != 1 {
+		t.Fatalf("expected totalRuns24h=1, got %+v", fl)
+	}
+	content := callRes["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(content, "Carbon 1") {
+		t.Fatalf("expected Carbon 1 in formatted fleet text, got %q", content)
+	}
+
+	qSC := queryResp["result"].(map[string]any)["structuredContent"].(map[string]any)
+	qFl := qSC["fleet"].(map[string]any)
+	if int(qFl["totalRuns24h"].(float64)) != 1 {
+		t.Fatalf("expected app_query geminidock_fleet totalRuns24h=1, got %+v", qFl)
 	}
 }

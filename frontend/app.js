@@ -10,6 +10,7 @@
     heatmap: null,
     sessions: null,
     dock: null,
+    fleet: null,
     colabWB: null,
     colabInspect: null,
     perks: null,
@@ -53,6 +54,7 @@
     instanceGrid: '',
     colabRadar: '',
     dockRadar: '',
+    fleetOverview: '',
     recommendStrip: '',
   };
 
@@ -1761,6 +1763,7 @@
     refreshQuotaRecommend(false);
     renderColabRadar(ov.colab);
     renderDockRadar(ov.dock, accounts);
+    renderOverviewFleet(ov.geminiDockFleet);
     renderVersionSyncBanner(ov);
 
     const slotKindText = (inst) => {
@@ -2918,6 +2921,7 @@
   let overviewInFlight = null;
   let sessionsInFlight = null;
   let dockInFlight = null;
+  let fleetInFlight = null;
   let colabInFlight = null;
   let perksInFlight = null;
   let lastOverviewFetchAt = 0;
@@ -3426,15 +3430,285 @@
     return `${r}s`;
   }
 
+  function fmtFleetDir(dir) {
+    const s = String(dir || '').trim();
+    if (!s) return '-';
+    const parts = s.replace(/\/+$/, '').split('/');
+    return parts[parts.length - 1] || s;
+  }
+
+  function fleetModelBadge(model) {
+    const m = String(model || '').trim();
+    if (!m) return '';
+    let cls = 'badge';
+    if (m === 'Helium') cls = 'badge ok';
+    else if (m === 'Neon') cls = 'badge accent';
+    return `<span class="${cls}" data-no-i18n>${esc(m)}</span>`;
+  }
+
+  function fleetStatusBadge(status, exitCode) {
+    const s = String(status || '').toLowerCase();
+    if (s === 'running' || s === 'dispatching') return '<span class="badge pill accent"><i class="b-dot"></i>运行中</span>';
+    if (s === 'queued') return '<span class="badge pill">排队中</span>';
+    if (s === 'done') return '<span class="badge pill ok"><i class="b-dot"></i>已完成</span>';
+    if (s === 'timeout') return '<span class="badge pill warn">超时</span>';
+    if (s === 'cancelled') return '<span class="badge">已取消</span>';
+    return `<span class="badge pill err">失败${exitCode ? ` (${exitCode})` : ''}</span>`;
+  }
+
+  function renderFleetModelSplit(dist, labelText) {
+    const d = dist || {};
+    const he = Number(d.Helium || 0);
+    const ne = Number(d.Neon || 0);
+    const ca = Number(d.Carbon || 0);
+    const sum = he + ne + ca;
+    const pct = (v) => (sum > 0 ? ((v * 100) / sum).toFixed(1) : '0');
+    const barHtml = sum > 0
+      ? `<div class="fleet-split-bar" role="img" aria-label="Helium ${he}, Neon ${ne}, Carbon ${ca}">
+          ${he > 0 ? `<span class="fleet-seg-helium" style="width:${pct(he)}%"></span>` : ''}
+          ${ne > 0 ? `<span class="fleet-seg-neon" style="width:${pct(ne)}%"></span>` : ''}
+          ${ca > 0 ? `<span class="fleet-seg-carbon" style="width:${pct(ca)}%"></span>` : ''}
+        </div>`
+      : '<div class="fleet-split-bar" aria-hidden="true"></div>';
+
+    return `
+      <div class="fleet-split-wrap">
+        <div class="fleet-split-head">
+          <span>${esc(labelText || '模型分布 (24h)')}</span>
+          <div class="fleet-split-legend">
+            <span class="fleet-legend-item"><i class="fleet-legend-dot helium"></i><span data-no-i18n>Helium</span> ${he}</span>
+            <span class="fleet-legend-item"><i class="fleet-legend-dot neon"></i><span data-no-i18n>Neon</span> ${ne}</span>
+            <span class="fleet-legend-item"><i class="fleet-legend-dot carbon"></i><span data-no-i18n>Carbon</span> ${ca}</span>
+          </div>
+        </div>
+        ${barHtml}
+      </div>
+    `;
+  }
+
+  function renderOverviewFleet(fleet) {
+    const host = $('geminidock-fleet-host');
+    if (!host) return;
+    if (!fleet || !fleet.available || (Number(fleet.activeCount || 0) === 0 && Number(fleet.totalRuns24h || 0) === 0 && Number(fleet.totalRuns7d || 0) === 0)) {
+      if (renderFp.fleetOverview !== 'off') {
+        renderFp.fleetOverview = 'off';
+        host.innerHTML = '';
+      }
+      return;
+    }
+
+    const dist = fleet.modelDistribution || {};
+    const recent = (fleet.recentTasks || []).slice(0, 3);
+    const fp = JSON.stringify([
+      fleet.activeCount || 0,
+      fleet.totalRuns24h || 0,
+      fleet.totalRuns7d || 0,
+      fleet.successRate || 0,
+      fleet.avgLatencySec || 0,
+      fleet.fallbackCount || 0,
+      dist.Helium || 0,
+      dist.Neon || 0,
+      dist.Carbon || 0,
+      (fleet.activeBatches || []).length,
+      recent.map((t) => [t.taskId, t.status, t.actualModel, Math.round(t.elapsedSec || 0)]),
+    ]);
+    if (renderFp.fleetOverview === fp) return;
+    renderFp.fleetOverview = fp;
+
+    const active = Number(fleet.activeCount || 0);
+    const runs24 = Number(fleet.totalRuns24h || 0);
+    const runs7d = Number(fleet.totalRuns7d || 0);
+    const rate = runs24 > 0 ? `${Number(fleet.successRate || 0).toFixed(1)}%` : '--';
+    const lat = Number(fleet.avgLatencySec || 0) > 0 ? fmtDockSec(fleet.avgLatencySec) : '--';
+    const fb = Number(fleet.fallbackCount || 0);
+    const statusPill = active > 0
+      ? `<span class="badge pill accent"><i class="b-dot"></i>运行 ${active}</span>`
+      : '<span class="badge pill ok"><i class="b-dot"></i>空闲</span>';
+    const fbBadge = fb > 0 ? `<span class="badge warn">回退 ${fb}</span>` : '';
+
+    const miniRows = recent.length > 0
+      ? `<div class="fleet-mini-list">${recent.map((t) => `
+          <div class="fleet-mini-row">
+            <div class="fleet-mini-left">
+              ${fleetStatusBadge(t.status, t.exitCode)}
+              ${fleetModelBadge(t.actualModel)}
+              <span class="fleet-mini-dir" data-no-i18n title="${esc(t.dir || '')}">${esc(fmtFleetDir(t.dir))}</span>
+              ${t.fallbackFrom ? `<span class="badge warn" data-no-i18n>← ${esc(t.fallbackFrom)}</span>` : ''}
+            </div>
+            <span class="mono">${esc(fmtDockSec(t.elapsedSec))}</span>
+          </div>`).join('')}</div>`
+      : '';
+
+    host.innerHTML = `
+      <div class="fleet-card">
+        <div class="fleet-head">
+          <div class="fleet-head-left">
+            <b data-no-i18n>GeminiDock Fleet</b>
+            ${statusPill}
+            ${fbBadge}
+          </div>
+          <div class="acts">
+            <button type="button" class="text ghost" data-fleet-act="open">查看详情</button>
+          </div>
+        </div>
+        <div class="fleet-metrics">
+          <div class="fleet-metric">
+            <span class="fleet-metric-label">舰队负载</span>
+            <span class="fleet-metric-val">${active}</span>
+            <span class="fleet-metric-sub">${(fleet.activeBatches || []).length > 0 ? `活跃批次 ${(fleet.activeBatches || []).length}` : '当前并行'}</span>
+          </div>
+          <div class="fleet-metric">
+            <span class="fleet-metric-label">24h 运行</span>
+            <span class="fleet-metric-val">${runs24}</span>
+            <span class="fleet-metric-sub">7d 累计 ${runs7d}</span>
+          </div>
+          <div class="fleet-metric">
+            <span class="fleet-metric-label">成功率</span>
+            <span class="fleet-metric-val">${rate}</span>
+            <span class="fleet-metric-sub">完成 ${fleet.window24h?.doneCount || 0} / 失败 ${fleet.window24h?.failedCount || 0}</span>
+          </div>
+          <div class="fleet-metric">
+            <span class="fleet-metric-label">平均耗时</span>
+            <span class="fleet-metric-val">${lat}</span>
+            <span class="fleet-metric-sub">${fb > 0 ? `模型回退 ${fb} 次` : '无降级回退'}</span>
+          </div>
+        </div>
+        ${renderFleetModelSplit(dist, '模型分布 (24h)')}
+        ${miniRows}
+      </div>
+    `;
+  }
+
+  async function loadGeminiDockFleet(refresh = false) {
+    if (!refresh && fleetInFlight) return fleetInFlight;
+    const run = (async () => {
+      try {
+        const snap = await api('/api/geminidock/fleet' + (refresh ? '?refresh=1' : ''));
+        state.fleet = snap;
+        renderDockFleet();
+      } catch (err) {
+        if (refresh) showStatus('加载 GeminiDock 舰队遥测失败：' + humanizeError(err), 'err');
+      } finally {
+        fleetInFlight = null;
+      }
+    })();
+    fleetInFlight = run;
+    return run;
+  }
+
+  function renderDockFleet() {
+    const fl = state.fleet || state.overview?.geminiDockFleet;
+    const metaHost = $('dock-fleet-meta');
+    const summaryHost = $('dock-fleet-summary');
+    const tasksHost = $('dock-fleet-tasks');
+    if (!summaryHost || !tasksHost) return;
+
+    if (!fl || !fl.available) {
+      if (metaHost) {
+        metaHost.innerHTML = `<span class="badge">空闲</span>${fl?.stateDir ? `<span class="badge mono" data-no-i18n>${esc(fl.stateDir)}</span>` : ''}<button type="button" class="text ghost" data-fleet-act="refresh">刷新遥测</button>`;
+      }
+      summaryHost.innerHTML = '';
+      tasksHost.innerHTML = renderEmptyState('暂无 GeminiDock CLI 遥测记录');
+      return;
+    }
+
+    const active = Number(fl.activeCount || 0);
+    const runs24 = Number(fl.totalRuns24h || 0);
+    const runs7d = Number(fl.totalRuns7d || 0);
+    const rate = runs24 > 0 ? `${Number(fl.successRate || 0).toFixed(1)}%` : '--';
+    const lat = Number(fl.avgLatencySec || 0) > 0 ? fmtDockSec(fl.avgLatencySec) : '--';
+    const fb = Number(fl.fallbackCount || 0);
+    const dist = runs24 > 0 ? fl.modelDistribution : (fl.window7d?.modelDistribution || fl.modelDistribution || {});
+    const splitLabel = runs24 > 0 ? '模型分布 (24h)' : '模型分布 (7d)';
+
+    if (metaHost) {
+      const pill = active > 0
+        ? `<span class="badge pill accent"><i class="b-dot"></i>运行 ${active}</span>`
+        : '<span class="badge pill ok"><i class="b-dot"></i>空闲</span>';
+      metaHost.innerHTML = `${pill}${fl.stateDir ? `<span class="badge mono" data-no-i18n>${esc(fl.stateDir)}</span>` : ''}<button type="button" class="text ghost" data-fleet-act="refresh">刷新遥测</button>`;
+    }
+
+    const activeBatches = fl.activeBatches || [];
+    const activeSwarms = (fl.activeSwarms || []).filter((sw) => sw.activeNodes > 0 || sw.status === 'running');
+    const batchesHtml = (activeBatches.length > 0 || activeSwarms.length > 0)
+      ? `<div class="fleet-batches-bar">
+          ${activeBatches.map((b) => `<span class="badge accent mono" data-no-i18n>${esc(b.batchId)} · ${b.done}/${b.total}</span>`).join('')}
+          ${activeSwarms.map((sw) => `<span class="badge accent mono" data-no-i18n>swarm:${esc(sw.runId)} · ${sw.doneNodes}/${sw.totalNodes}</span>`).join('')}
+        </div>`
+      : '';
+
+    summaryHost.innerHTML = `
+      <div class="fleet-summary-panel">
+        <div class="fleet-metrics">
+          <div class="fleet-metric">
+            <span class="fleet-metric-label">舰队负载</span>
+            <span class="fleet-metric-val">${active}</span>
+            <span class="fleet-metric-sub">${activeBatches.length > 0 ? `活跃批次 ${activeBatches.length}` : '当前并行'}</span>
+          </div>
+          <div class="fleet-metric">
+            <span class="fleet-metric-label">24h 运行</span>
+            <span class="fleet-metric-val">${runs24}</span>
+            <span class="fleet-metric-sub">7d 累计 ${runs7d}</span>
+          </div>
+          <div class="fleet-metric">
+            <span class="fleet-metric-label">成功率</span>
+            <span class="fleet-metric-val">${rate}</span>
+            <span class="fleet-metric-sub">完成 ${fl.window24h?.doneCount || 0} / 失败 ${fl.window24h?.failedCount || 0}</span>
+          </div>
+          <div class="fleet-metric">
+            <span class="fleet-metric-label">平均耗时</span>
+            <span class="fleet-metric-val">${lat}</span>
+            <span class="fleet-metric-sub">${fb > 0 ? `模型回退 ${fb} 次` : '无降级回退'}</span>
+          </div>
+        </div>
+        ${renderFleetModelSplit(dist, splitLabel)}
+        ${batchesHtml}
+      </div>
+    `;
+
+    const recent = fl.recentTasks || [];
+    if (recent.length === 0) {
+      tasksHost.innerHTML = renderEmptyState('暂无 GeminiDock CLI 遥测记录');
+      return;
+    }
+
+    tasksHost.innerHTML = recent.map((t) => {
+      const tsTxt = t.timestamp ? new Date(t.timestamp * 1000).toLocaleTimeString(activeLocale(), { hour12: false }) : '';
+      const subParts = [];
+      if (t.dir) subParts.push(`<span data-no-i18n>${esc(t.dir)}</span>`);
+      subParts.push(`<span>耗时 ${esc(fmtDockSec(t.elapsedSec))}</span>`);
+      if (t.profile) subParts.push(`<span data-no-i18n>${esc(t.profile)}</span>`);
+      if (t.batchId) subParts.push(`<span data-no-i18n>${esc(t.batchId)}</span>`);
+      if (tsTxt) subParts.push(`<span data-no-i18n>${esc(tsTxt)}</span>`);
+      if (t.error) subParts.push(`<span data-no-i18n>${esc(t.error)}</span>`);
+
+      return `
+        <div class="row">
+          <div class="who">
+            <div class="name" data-no-i18n>${esc(fmtFleetDir(t.dir))} <span class="mono dock-task-id">${esc(t.taskId)}</span></div>
+            <div class="sub mono">${subParts.join(' · ')}</div>
+          </div>
+          <div class="acts">
+            ${t.fallbackFrom ? `<span class="badge warn" data-no-i18n>← ${esc(t.fallbackFrom)}</span>` : ''}
+            ${fleetModelBadge(t.actualModel)}
+            ${fleetStatusBadge(t.status, t.exitCode)}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
   async function loadDock(refresh = false) {
     if (!refresh && dockInFlight) return dockInFlight;
     const btn = $('btn-dock-check');
     if (refresh && btn) setBtnBusy(btn, true, '检测中…');
+    loadGeminiDockFleet(refresh);
     const run = (async () => {
       try {
         const snap = await api('/api/dock' + (refresh ? '?refresh=1' : ''));
         state.dock = snap;
         renderDock();
+        renderDockFleet();
         if (refresh) showStatus('已完成子代理环境检测', 'ok');
       } catch (err) {
         showStatus('加载子代理状态失败：' + humanizeError(err), 'err');
@@ -6301,6 +6575,20 @@
         } finally {
           setBtnBusy(btn, false);
         }
+      }
+    });
+    $('geminidock-fleet-host')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-fleet-act]');
+      if (!btn) return;
+      if (btn.dataset.fleetAct === 'open') {
+        switchView('dock');
+      }
+    });
+    $('dock-fleet-meta')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-fleet-act]');
+      if (!btn) return;
+      if (btn.dataset.fleetAct === 'refresh') {
+        loadGeminiDockFleet(true);
       }
     });
     $('btn-dock-check')?.addEventListener('click', () => loadDock(true));

@@ -3,6 +3,7 @@ package hub
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/realchendahuang/AgyMate/internal/config"
@@ -59,6 +60,21 @@ func (s *Server) handleDockGet(w http.ResponseWriter, r *http.Request) {
 	if refresh {
 		s.broadcast("dock")
 	}
+	writeJSON(w, http.StatusOK, snap)
+}
+
+func (s *Server) handleGeminiDockFleet(w http.ResponseWriter, r *http.Request) {
+	if s.fleetCollector == nil {
+		s.fleetCollector = dock.NewFleetCollector("")
+	}
+	refresh := r.URL.Query().Get("refresh") == "1"
+	limit := 15
+	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	snap := s.fleetCollector.Collect(refresh, limit)
 	writeJSON(w, http.StatusOK, snap)
 }
 

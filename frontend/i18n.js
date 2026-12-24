@@ -960,6 +960,16 @@
     '已失败 · 健康': 'Failed · Healthy',
     '运行中 · 健康': 'Running · Healthy',
     '已就绪 · 健康': 'Ready · Healthy',
+    '刷新遥测': 'Refresh',
+    '舰队负载': 'Active Load',
+    '当前并行': 'Live workers',
+    '24h 运行': '24h Runs',
+    '成功率': 'Success Rate',
+    '平均耗时': 'Avg Latency',
+    '无降级回退': 'No fallbacks',
+    '模型分布 (24h)': 'Model Split (24h)',
+    '模型分布 (7d)': 'Model Split (7d)',
+    '暂无 GeminiDock CLI 遥测记录': 'No GeminiDock CLI telemetry yet',
   };
 
   // Dynamic regex patterns (zh-CN -> en)
@@ -980,6 +990,11 @@
     [/^·\s*(\d+) 个实例 \((\d+) 在线\)$/, '· $1 profiles ($2 online)'],
     [/^ · (\d+) 个实例 \((\d+) 在线\)$/, ' · $1 profiles ($2 online)'],
     [/^运行 (\d+)$/, 'Running $1'],
+    [/^7d 累计 (\d+)$/, '7d total $1'],
+    [/^完成 (\d+) \/ 失败 (\d+)$/, 'Done $1 / Failed $2'],
+    [/^模型回退 (\d+) 次$/, '$1 fallbacks'],
+    [/^回退 (\d+)$/, 'Fallback $1'],
+    [/^活跃批次 (\d+)$/, '$1 active batches'],
     [/^([\d,]+) 次调用$/, '$1 calls'],
     [/^入 (.+) · 出 (.+)$/, 'In $1 · Out $2'],
     [/^实时数据流已连接 · 在线 (.+)$/, 'Live stream connected · Online $1'],
