@@ -646,7 +646,7 @@
             <div class="row-head"><span class="label">注入窗口</span></div>
             <div class="qt-wrap">
               <table class="qt">
-                <thead><tr><th>实例</th><th>端口</th><th>窗口</th><th>汉化</th><th>浮窗</th><th></th></tr></thead>
+                <thead><tr><th>实例</th><th>端口</th><th>窗口</th><th>浮窗</th><th></th></tr></thead>
                 <tbody id="cdp-table-body"></tbody>
               </table>
             </div>
@@ -682,7 +682,7 @@
         <section class="view-panel" id="view-settings" hidden>
           <div class="settings-tabs" id="settings-nav" role="tablist" aria-label="设置分组">
             <button type="button" class="settings-tab on" role="tab" aria-selected="true" data-stab="general">常规与计价</button>
-            <button type="button" class="settings-tab" role="tab" aria-selected="false" data-stab="window">浮窗与汉化</button>
+            <button type="button" class="settings-tab" role="tab" aria-selected="false" data-stab="window">窗口浮窗</button>
             <button type="button" class="settings-tab" role="tab" aria-selected="false" data-stab="notify">通知</button>
             <button type="button" class="settings-tab" role="tab" aria-selected="false" data-stab="colab">Colab 算力</button>
             <button type="button" class="settings-tab" role="tab" aria-selected="false" data-stab="dock">子代理</button>
@@ -772,7 +772,7 @@
               </div>
             </div>
 
-            <!-- 分组 2：浮窗与汉化 -->
+            <!-- 分组 2：窗口浮窗 -->
             <div class="settings-pane" data-spane="window" hidden>
               <div class="section-block">
                 <div class="row-head"><span class="label">客户端注入</span></div>
@@ -793,18 +793,6 @@
                       <span class="v">右上角</span>
                       <span class="chev"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2.5 3.75 5 6.25 7.5 3.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
                     </button>
-                  </div>
-                  <div class="row pref">
-                    <div class="who">
-                      <div class="name">客户端中文汉化</div>
-                    </div>
-                    <button type="button" class="switch" role="switch" aria-checked="false" id="cfg-cdp-zh"><i></i></button>
-                  </div>
-                  <div class="row pref stack-narrow">
-                    <div class="who">
-                      <div class="name">自定义脚本</div>
-                    </div>
-                    <input type="text" class="set-field wide mono" id="cfg-cdp-path" placeholder="/path/to/inject.js">
                   </div>
                   <div class="row pref stack-narrow">
                     <div class="who">

@@ -1863,7 +1863,7 @@ func buildProfileLaunchArgsForOS(cfg config.Config, resolvedData, workspace, goo
 		// sandbox keychain so macOS never pops up "找不到用于储存“Chrome”的钥匙串".
 		args = append(args, "--use-mock-keychain")
 	}
-	if cfg.CDP.Enabled && (cfg.CDP.WindowHUD || cfg.CDP.ZhInject) {
+	if cfg.CDP.Enabled && cfg.CDP.WindowHUD {
 		// Antigravity 2.33+ disables default DevToolsActivePort; port=0 binds an ephemeral localhost CDP port.
 		args = append(args, "--remote-debugging-port=0")
 	}
@@ -1893,8 +1893,8 @@ func resolveIDEBinary(cfg config.Config) string {
 }
 
 // LaunchMainApp launches the official Antigravity (or Antigravity IDE) client with an optional
-// ephemeral localhost CDP port (--remote-debugging-port=0) to enable the floating HUD and
-// built-in Chinese UI localization without modifying the official app bundle.
+// ephemeral localhost CDP port (--remote-debugging-port=0) to enable the floating HUD
+// without modifying the official app bundle.
 func LaunchMainApp(cfg config.Config, useIDE bool, workspace string, enableCDP bool) (pid int, alreadyCDP bool, err error) {
 	targetKind := KindMain
 	targetLabel := "Antigravity"

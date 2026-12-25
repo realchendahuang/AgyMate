@@ -69,13 +69,13 @@ func TestSkillDocCLICommandsMatchCobra(t *testing.T) {
 			continue
 		}
 
-		// Resolve subcommand path (up to 2 levels: e.g. `dock run`, `profile sync`, `zh on`)
+		// Resolve subcommand path (up to 2 levels: e.g. `dock run`, `profile sync`, `service status`)
 		cmd, rest, ferr := root.Find(subTokens)
 		if ferr != nil || cmd == nil || cmd == root {
 			t.Errorf("SKILL.md:%d: command %q does not resolve to a valid subcommand (err=%v, rest=%v)", lineNo+1, trimmed, ferr, rest)
 			continue
 		}
-		// For parent group commands (like `dock`, `profile`, `config`, `service`, `zh`, `cache`),
+		// For parent group commands (like `dock`, `profile`, `config`, `service`, `cache`),
 		// ensure the second token (when non-placeholder and non-positional) actually resolved.
 		if len(subTokens) >= 2 && cmd.HasSubCommands() && cmd.Use != "colab" && cmd.Use != "perks" && cmd.Use != "dock" {
 			t.Errorf("SKILL.md:%d: command %q stopped at group %q with unresolved subcommand %v", lineNo+1, trimmed, cmd.CommandPath(), rest)

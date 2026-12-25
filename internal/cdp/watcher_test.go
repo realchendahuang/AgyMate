@@ -6,9 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -673,7 +671,6 @@ assert.strictEqual(document.querySelectorAll('[data-agymate-composer-host]').len
 func TestWatcherScanSyncAndProbe(t *testing.T) {
 	var mu sync.Mutex
 	evalLog := make([]string, 0, 8)
-	zhActive := false
 	hudActive := false
 
 	mux := http.NewServeMux()
@@ -724,9 +721,6 @@ func TestWatcherScanSyncAndProbe(t *testing.T) {
 		evalLog = append(evalLog, expr)
 		var val any = true
 		switch {
-		case strings.Contains(expr, "__agyZhFp ="):
-			zhActive = true
-			val = "ok"
 		case strings.Contains(expr, "return 'install';"):
 			if hudActive {
 				val = "ok"
@@ -739,8 +733,8 @@ func TestWatcherScanSyncAndProbe(t *testing.T) {
 		case strings.Contains(expr, "__agymateHudRemove()"):
 			hudActive = false
 			val = nil
-		case strings.Contains(expr, "Boolean(window.__agyZhFp)"):
-			val = map[string]any{"zh": zhActive, "hud": hudActive}
+		case strings.Contains(expr, "agymate-hud-host"):
+			val = map[string]any{"hud": hudActive}
 		}
 		mu.Unlock()
 
@@ -766,16 +760,8 @@ func TestWatcherScanSyncAndProbe(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	tmpDir := t.TempDir()
-	zhScriptFile := filepath.Join(tmpDir, "inject.js")
-	if err := os.WriteFile(zhScriptFile, []byte("window.__zhLoaded = 1;"), 0o644); err != nil {
-		t.Fatalf("write zh script: %v", err)
-	}
-
 	cfg := config.DefaultConfig()
 	cfg.CDP.Enabled = true
-	cfg.CDP.ZhInject = true
-	cfg.CDP.ZhScriptPath = zhScriptFile
 	cfg.CDP.WindowHUD = true
 	cfg.CDP.HUDPosition = "top-right"
 
@@ -807,16 +793,16 @@ func TestWatcherScanSyncAndProbe(t *testing.T) {
 		}
 	}, false)
 
-	if len(synced) != 1 || !synced[0].ZhInjected || !synced[0].HUDActive {
-		t.Fatalf("SyncAll result = %+v, want ZhInjected=true and HUDActive=true", synced)
+	if len(synced) != 1 || !synced[0].HUDActive {
+		t.Fatalf("SyncAll result = %+v, want HUDActive=true", synced)
 	}
 	if len(w.LastStatus()) != 1 {
 		t.Fatalf("LastStatus len = %d, want 1", len(w.LastStatus()))
 	}
 
 	probed := w.ProbeTargetStatus(ctx, instList)
-	if len(probed) != 1 || !probed[0].ZhInjected || !probed[0].HUDActive {
-		t.Fatalf("ProbeTargetStatus = %+v, want both active", probed)
+	if len(probed) != 1 || !probed[0].HUDActive {
+		t.Fatalf("ProbeTargetStatus = %+v, want HUDActive=true", probed)
 	}
 
 	// Second SyncAll should take lightweight HUD fast-path (no full ~60KB hud.js resend).
@@ -968,42 +954,10 @@ func TestIsAntigravityPageTargetFiltersEmbeddedBrowser(t *testing.T) {
 	}
 }
 
-func TestBuiltinZhScriptFallbackAndExternalOverride(t *testing.T) {
-	if !HasBuiltinZhScript() {
-		t.Fatal("expected built-in zh_inject.js to be embedded")
-	}
-
-	w := NewWatcher()
-	// Empty or missing path falls back cleanly to built-in engine
-	src, fp, err := w.loadZhScript("")
-	if err != nil || src == "" || !strings.HasPrefix(fp, "agy-zh-builtin-") {
-		t.Fatalf("expected built-in zh script fallback, got err=%v len=%d fp=%q", err, len(src), fp)
-	}
-	label, external := ResolveZhSource("/nonexistent/path/inject.js")
-	if external || label != "builtin" {
-		t.Fatalf("ResolveZhSource(missing) = (%q, %v), want (\"builtin\", false)", label, external)
-	}
-
-	// Existing custom override takes precedence
-	customFile := filepath.Join(t.TempDir(), "custom-zh.js")
-	if err := os.WriteFile(customFile, []byte("window.__customZh = true;"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cSrc, cFP, err := w.loadZhScript(customFile)
-	if err != nil || cSrc != "window.__customZh = true;" || !strings.HasPrefix(cFP, "agy-zh-") || strings.HasPrefix(cFP, "agy-zh-builtin-") {
-		t.Fatalf("expected external override script, got err=%v src=%q fp=%q", err, cSrc, cFP)
-	}
-	cLabel, cExt := ResolveZhSource(customFile)
-	if !cExt || cLabel != customFile {
-		t.Fatalf("ResolveZhSource(custom) = (%q, %v), want (%q, true)", cLabel, cExt, customFile)
-	}
-}
-
 func TestWatcherDeduplicatesUnchangedHUDAndReusesWebSocket(t *testing.T) {
 	var mu sync.Mutex
 	dialCount := 0
 	evalCount := 0
-	zhActive := false
 	hudActive := false
 	pageTitle := "Antigravity"
 
@@ -1057,11 +1011,6 @@ func TestWatcherDeduplicatesUnchangedHUDAndReusesWebSocket(t *testing.T) {
 			expr := req.Params.Expression
 			var val any = true
 			switch {
-			case strings.Contains(expr, "__agyZhFp = "):
-				zhActive = true
-				val = "ok"
-			case strings.Contains(expr, "__agyZhFp ==="):
-				val = zhActive
 			case strings.Contains(expr, "return 'install';"):
 				if hudActive {
 					val = "ok"
@@ -1099,14 +1048,8 @@ func TestWatcherDeduplicatesUnchangedHUDAndReusesWebSocket(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	zhFile := filepath.Join(t.TempDir(), "zh.js")
-	if err := os.WriteFile(zhFile, []byte("window.__zhMock = 1;"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	cfg := config.DefaultConfig()
 	cfg.CDP.Enabled = true
-	cfg.CDP.ZhInject = true
-	cfg.CDP.ZhScriptPath = zhFile
 	cfg.CDP.WindowHUD = true
 	instList := []instances.Instance{{ID: "main", CDPPort: srvPort, Running: true}}
 
@@ -1121,16 +1064,16 @@ func TestWatcherDeduplicatesUnchangedHUDAndReusesWebSocket(t *testing.T) {
 		TodayCostLabel: "$1.20",
 	}
 
-	// Pass 1: installs zh + HUD over ONE reused WebSocket connection (3 evals, 1 dial).
+	// Pass 1: installs HUD over ONE reused WebSocket connection (2 evals, 1 dial).
 	res1 := w.SyncAllDetailed(ctx, instList, cfg, func(string) *HUDData { return hudPayload }, false)
-	if !res1.TargetsChanged || !res1.HUDPushed || res1.EvalCount != 3 {
-		t.Fatalf("pass 1 = %+v, want TargetsChanged=true HUDPushed=true EvalCount=3", res1)
+	if !res1.TargetsChanged || !res1.HUDPushed || res1.EvalCount != 2 {
+		t.Fatalf("pass 1 = %+v, want TargetsChanged=true HUDPushed=true EvalCount=2", res1)
 	}
 	mu.Lock()
 	dials1, evals1 := dialCount, evalCount
 	mu.Unlock()
-	if dials1 != 1 || evals1 != 3 {
-		t.Fatalf("pass 1 expected 1 reused WS dial & 3 evals, got dials=%d evals=%d", dials1, evals1)
+	if dials1 != 1 || evals1 != 2 {
+		t.Fatalf("pass 1 expected 1 reused WS dial & 2 evals, got dials=%d evals=%d", dials1, evals1)
 	}
 
 	// Pass 2: identical HUDData -> 0 WS dials, 0 evals, TargetsChanged=false, HUDPushed=false.
@@ -1138,7 +1081,7 @@ func TestWatcherDeduplicatesUnchangedHUDAndReusesWebSocket(t *testing.T) {
 	if res2.TargetsChanged || res2.HUDPushed || res2.EvalCount != 0 {
 		t.Fatalf("pass 2 (unchanged) = %+v, want TargetsChanged=false HUDPushed=false EvalCount=0", res2)
 	}
-	if len(res2.Targets) != 1 || !res2.Targets[0].ZhInjected || !res2.Targets[0].HUDActive {
+	if len(res2.Targets) != 1 || !res2.Targets[0].HUDActive {
 		t.Fatalf("pass 2 targets lost active flags: %+v", res2.Targets)
 	}
 	mu.Lock()
@@ -1359,132 +1302,6 @@ window.__agymateHudRemove();
 	cmd := exec.Command(nodeBin, "-e", harness)
 	if out, cerr := cmd.CombinedOutput(); cerr != nil {
 		t.Fatalf("node HUD throttle harness failed: %v\n%s", cerr, string(out))
-	}
-}
-
-func TestZhInjectCleanupAndHUDExclusionWithNode(t *testing.T) {
-	nodeBin, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed; skipping JS DOM harness")
-	}
-
-	harness := `
-const fs = require('fs');
-const vm = require('vm');
-const assert = require('assert');
-
-const code = fs.readFileSync('zh_inject.js', 'utf8');
-let activeObserverCount = 0;
-const observedTargets = [];
-
-class MockMutationObserver {
-  constructor(cb) { this.cb = cb; this._active = false; }
-  observe(target) {
-    if (!this._active) { this._active = true; activeObserverCount++; }
-    observedTargets.push(target);
-  }
-  disconnect() {
-    if (this._active) { this._active = false; activeObserverCount--; }
-  }
-}
-
-function makeNode(type, tag, id) {
-  const attrs = new Map();
-  const classes = new Set();
-  return {
-    nodeType: type,
-    tagName: tag || 'DIV',
-    id: id || '',
-    isConnected: true,
-    childNodes: [],
-    parentElement: null,
-    shadowRoot: null,
-    textContent: '',
-    nodeValue: '',
-    classList: {
-      add: (c) => classes.add(c),
-      contains: (c) => classes.has(c),
-    },
-    getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
-    setAttribute: (k, v) => attrs.set(k, String(v)),
-    hasAttribute: (k) => attrs.has(k),
-    closest: () => null,
-  };
-}
-
-function Element() {}
-let rawAttachShadowCalls = 0;
-Element.prototype.attachShadow = function() {
-  rawAttachShadowCalls++;
-  const sr = { host: this, nodeType: 11, childNodes: [] };
-  this.shadowRoot = sr;
-  return sr;
-};
-
-let rawPushCalls = 0;
-const history = {
-  pushState() { rawPushCalls++; },
-  replaceState() {},
-};
-
-const body = makeNode(1, 'BODY', '');
-const hudHost = Object.assign(Object.create(Element.prototype), makeNode(1, 'DIV', 'agymate-hud-host'));
-const normalHost = Object.assign(Object.create(Element.prototype), makeNode(1, 'DIV', 'normal-widget'));
-
-const document = {
-  readyState: 'complete',
-  visibilityState: 'visible',
-  body,
-  addEventListener() {},
-};
-
-const window = {
-  document,
-  history,
-  Element,
-  AbortController,
-  MutationObserver: MockMutationObserver,
-  Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_FRAGMENT_NODE: 11 },
-  addEventListener() {},
-  setTimeout,
-  clearTimeout,
-};
-
-const ctx = vm.createContext({
-  window, document, history, Element, AbortController,
-  MutationObserver: MockMutationObserver,
-  Node: window.Node,
-  WeakSet, WeakMap, WeakRef, Set, Map, RegExp, Date, Math, Array, Object, String, Number, Boolean,
-  setTimeout, clearTimeout, queueMicrotask, console,
-});
-
-// First injection
-vm.runInContext(code, ctx);
-assert.strictEqual(typeof window.__agyZhCleanup, 'function', 'exposes __agyZhCleanup');
-assert.strictEqual(activeObserverCount, 1, 'observes document.body once');
-
-// Attaching shadowRoot on AgyMate HUD host must NOT be observed by zh_inject
-hudHost.attachShadow({ mode: 'open' });
-assert.strictEqual(activeObserverCount, 1, 'must NOT observe agymate-hud-host shadowRoot');
-
-// Attaching shadowRoot on a normal host IS observed
-normalHost.attachShadow({ mode: 'open' });
-assert.strictEqual(activeObserverCount, 2, 'observes regular shadowRoot');
-
-// Re-injecting must clean up previous observers and not stack wrappers
-vm.runInContext(code, ctx);
-assert.strictEqual(activeObserverCount, 1, 're-injection disconnects previous observers cleanly');
-
-// Explicit cleanup disconnects all observers & restores pristine APIs
-window.__agyZhCleanup();
-assert.strictEqual(activeObserverCount, 0, 'cleanup disconnects all observers');
-assert.strictEqual(rawAttachShadowCalls, 2);
-history.pushState({}, '', '/next');
-assert.strictEqual(rawPushCalls, 1, 'history.pushState restored cleanly');
-`
-	cmd := exec.Command(nodeBin, "-e", harness)
-	if out, cerr := cmd.CombinedOutput(); cerr != nil {
-		t.Fatalf("node zh_inject harness failed: %v\n%s", cerr, string(out))
 	}
 }
 

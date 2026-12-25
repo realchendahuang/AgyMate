@@ -30,7 +30,7 @@
   - **Antigravity 原生插件 & MCP App（v2.34+）**：左侧栏 **Plugins > AgyMate**、右侧辅助栏与对话内联卡片（`agymate_hub`）；
   - **独立 Web 控制台**：`http://127.0.0.1:3778`（浏览器直开、无需桌面壳，Tone UI 风格 + `⌘K` 快速跳转）；
   - **macOS 原生桌面伴侣（`AgyMate.app`）**：可选 Wails v3 轻量伴侣应用（`cmd/agymate-desktop`，支持 `make build-app` / `make install-app` 或直接从 GitHub Releases 下载），提供 Dock 图标、SSE 实时驱动的菜单栏托盘（支持 `quota_eta` / `quota` / `cost` / `off` 四种显示模式）、分账号点击置前/启动、一键复制 Handoff 交接简报、体检异常一键自愈与 4 核心 Tab 快速状态面板；
-  - **Shadow-DOM 悬浮窗（HUD）与可选内置客户端汉化**：中文系统环境首次安装自动开启内置动态汉化引擎（英文环境默认关闭，可随时通过 `agymate zh on|off` 切换），通过 `agymate launch`（或 macOS `agymate launch --install-app`）无损挂载；
+  - **Shadow-DOM 悬浮窗（HUD）**：在 Antigravity 窗口内无损挂载可拖拽状态胶囊，通过 `agymate launch`（或 macOS `agymate launch --install-app`）一键启用；
   - **多账号 Google Colab 云算力与模型部署工作台（`agymate colab`）**：内置 PKCE OAuth2 绑定与 CCU 监控，并吸收 [colab-playground](https://github.com/scarletkc/colab-playground)（MIT）升级选卡开 VM（含 A100 80GB 显存抽卡）、VM 端独立看门狗防偷跑、带 `proxy_guard` 防误开的 `127.0.0.1` SSH 端口挂载、一键将 Hugging Face GGUF 大模型部署成 OpenAI 本地 API、以及离线 Notebook 无头执行；
   - **Google AI Ultra 全家桶权益宝库与 GCP/API 防反薅工作台（`agymate perks`）**：建立 $200 订阅 7 大独立不竞争权益池综合回本总账、每月 GCP/API 开发者赠金领券 4 步向导、`gcloud` 结算与 $95 预算护栏体检、`GEMINI_API_KEY` 本地 `0600` 安全验活与全工具导出、以及第三方编程代理试点池本地扫描；
   - **纯 Go 原生 Gemini.app 后台子代理中枢（`agymate dock`）**：内嵌 macOS Swift 辅助功能助手（零 Python 依赖、仅 Apple Silicon macOS 15+），将 `/Applications/Gemini.app` 任务模式封装为零弹窗复用槽位池、两级公平锁、自动续跑、五段式质量门禁、草稿保护重启、原生 stdio MCP Server（`agymate dock mcp`），并在看板「子代理」视图与 Telegram/Webhook 通知中统一联动管理（致谢 [GeminiDock](https://github.com/hejingzhouai/geminidock)）。
@@ -178,10 +178,8 @@ agymate dock conv-health --conv-id <conv_id> [--json]
 agymate dock rename-conv --conv-id <conv_id> --title "<新标题>"
 agymate dock mcp                                      # 纯 Go 零依赖 stdio MCP Server
 
-# 客户端增强启动（悬浮窗 + 内置汉化）、健康体检与缓存回收
+# 客户端增强启动（悬浮窗 HUD）、健康体检与缓存回收
 agymate launch [workspace] [--ide] [--no-cdp] [--restart] [--install-app]   # 以 CDP 增强模式启动官方客户端或生成 macOS 快捷启动器
-agymate zh on [--builtin | --script <path>] | off    # 开关 Antigravity 客户端中文汉化
-agymate zh status | inject
 agymate doctor [--fix] [--json] [--redact]
 agymate cache scan | clean [--keep 20]
 ```

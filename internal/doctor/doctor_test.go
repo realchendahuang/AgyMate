@@ -270,7 +270,6 @@ func TestDescribeMissingCDP(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.CDP.Enabled = true
 	cfg.CDP.WindowHUD = true
-	cfg.CDP.ZhInject = true
 
 	insts := []instances.Instance{
 		{ID: "main", Kind: instances.KindMain, Running: true, CDPPort: 0},
@@ -278,7 +277,7 @@ func TestDescribeMissingCDP(t *testing.T) {
 		{ID: "cdh", Kind: instances.KindProfile, Running: true, CDPPort: 0},
 		{ID: "p2", Kind: instances.KindProfile, Running: false, CDPPort: 0},
 	}
-	targets := []cdp.TargetStatus{{InstanceID: "p4", Port: 64382, ZhInjected: true, HUDActive: true}}
+	targets := []cdp.TargetStatus{{InstanceID: "p4", Port: 64382, HUDActive: true}}
 
 	missing, note := describeMissingCDP(cfg, insts, targets, true, true)
 	if len(missing) != 2 || missing[0] != "main" || missing[1] != "cdh" {

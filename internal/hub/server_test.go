@@ -1612,7 +1612,6 @@ func TestSyncCDPOnceDeduplicatesBroadcastAndSharesSingleRoundSnapshot(t *testing
 	cfg := config.DefaultConfig()
 	cfg.Paths.ProfilesDir = t.TempDir()
 	cfg.CDP.Enabled = true
-	cfg.CDP.ZhInject = false
 	cfg.CDP.WindowHUD = true
 	cfg.Colab.Enabled = false
 
