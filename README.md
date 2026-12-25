@@ -26,7 +26,7 @@ English | [简体中文](README_ZH.md)
   - **Antigravity Native Plugin & MCP App (v2.34+)** — Sidebar (`Plugins > AgyMate`), auxiliary pane (`+ > AgyMate`), and inline conversation cards (`agymate_hub`), with graceful text fallback in CLI/IDE.
   - **Standalone Web Dashboard** — `http://127.0.0.1:3778` (no browser-shell wrapper needed), featuring Tone UI surfaces and `⌘K` Quick Find.
   - **macOS Desktop Companion (`AgyMate.app`)** — Optional native Wails v3 macOS app (`cmd/agymate-desktop`, built via `make build-app` / `make install-app` or downloaded from GitHub Releases) with Dock icon, SSE-backed menu bar system tray showing tightest quota + exhaustion ETA or today's cost (`desktop.menuBarMode`), per-account click-to-focus/launch rows, 1-click Handoff copy & Doctor Fix, and a 4-tab quick status panel.
-  - **Floating Window HUD & Optional Chinese UI Localization** — Draggable Shadow-DOM status capsule plus a built-in Antigravity 2.x Chinese localization engine (auto-enabled on first run under Chinese system locales; toggle anytime via `agymate zh on|off`). Launch official Antigravity `2.33+` with `agymate launch` (or `agymate launch --install-app`) without modifying the app bundle.
+  - **Floating Window HUD** — Draggable Shadow-DOM status capsule showing live quota, context ring, and spend inside Antigravity windows. Launch official Antigravity `2.33+` with `agymate launch` (or `agymate launch --install-app`) without modifying the app bundle.
   - **Multi-Account Google Colab Cloud Compute & Model Workbench (`agymate colab`)** — Built-in PKCE OAuth2 CCU pool tracking plus full [colab-playground](https://github.com/scarletkc/colab-playground) (MIT) workflow: GPU selection with A100 80GB VRAM lottery, VM-side self-unassigning watchdog, `proxy_guard`-protected `127.0.0.1` SSH port forwarding, one-click Hugging Face GGUF deployment as a local OpenAI-compatible API, and headless Notebook jobs.
   - **Google AI Ultra Full-Suite Perks Vault & GCP Anti-Overcharge Workbench (`agymate perks`)** — Combined ROI ledger across all 7 independent non-competing pools, monthly GCP/Gemini API credit claim guide, read-only `gcloud` billing & 95% budget guard audit, secure `0600` local `GEMINI_API_KEY` verification & tool export snippets, and local third-party coding agent pilot scanner.
   - **Native Pure Go Gemini.app Background Subagent Dock (`agymate dock`)** — Zero-Python macOS Accessibility runner (Apple Silicon macOS 15+) wrapping `/Applications/Gemini.app` Task mode with reusable slot pooling, two-level fair locking, auto-resume, quality gates, and a built-in stdio MCP server (`agymate dock mcp`).
@@ -174,10 +174,8 @@ agymate dock conv-health --conv-id <conv_id> [--json]
 agymate dock rename-conv --conv-id <conv_id> --title "<title>"
 agymate dock mcp                                      # Zero-dependency Pure Go stdio MCP server
 
-# Health audit, cache, HUD & Antigravity Chinese UI localization
-agymate launch [workspace] [--ide] [--no-cdp] [--restart] [--install-app]   # Launch official Antigravity with HUD + Chinese UI
-agymate zh on [--builtin | --script <path>] | off    # Toggle built-in Antigravity Chinese UI engine
-agymate zh status | inject
+# Health audit, cache & floating window HUD
+agymate launch [workspace] [--ide] [--no-cdp] [--restart] [--install-app]   # Launch official Antigravity with floating HUD
 agymate doctor [--fix] [--json] [--redact]
 agymate cache scan | clean [--keep 20]
 ```

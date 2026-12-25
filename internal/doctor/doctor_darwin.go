@@ -504,25 +504,18 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	}
 	checks = append(checks, c5)
 
-	// 6. Hooks + Plugin MCP App + Sidecar (+ built-in Antigravity Chinese localization engine)
+	// 6. Hooks + Plugin MCP App + Sidecar
 	installedHooks, totalHooks, missingHooks := hooks.CheckInstalled(cfg)
 	pluginOK, pluginDetail := CheckPlugin()
 	sidecarOK, sidecarDetail := CheckSidecar("")
-	zhSource, _ := cdp.ResolveZhSource(cfg.CDP.ZhScriptPath)
-	zhNeeded := cfg.CDP.Enabled && cfg.CDP.ZhInject
-	zhOK := !zhNeeded || cdp.HasBuiltinZhScript() || zhSource != ""
 
 	c6 := CheckResult{
 		ID:        "companion_hooks_sidecar",
 		Title:     "Hooks · 插件 MCP App · Sidecar",
 		FixAction: "install_integrations",
 	}
-	zhInjectedCount := 0
 	hudCount := 0
 	for _, t := range cdpTargets {
-		if t.ZhInjected {
-			zhInjectedCount++
-		}
 		if t.HUDActive {
 			hudCount++
 		}
@@ -536,21 +529,15 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	if len(missingCDP) > 0 {
 		missingSuffix = fmt.Sprintf(" · 未开 CDP: %s", strings.Join(missingCDP, ", "))
 	}
-	if installedHooks == totalHooks && pluginOK && sidecarOK && zhOK {
+	if installedHooks == totalHooks && pluginOK && sidecarOK {
 		if len(missingCDP) > 0 {
 			c6.Status = "warn"
 		} else {
 			c6.Status = "ok"
 		}
-		if zhNeeded {
-			c6.Summary = fmt.Sprintf("Hooks %d/%d · 插件 MCP App %s · Sidecar 已注册 · CDP 窗口 %d 个（汉化 %d / 浮窗 %d）%s",
-				installedHooks, totalHooks, pluginStatus, len(cdpTargets), zhInjectedCount, hudCount, missingSuffix)
-			c6.Detail = fmt.Sprintf("插件: %s | Sidecar: %s | 汉化引擎: %s%s", pluginDetail, sidecarDetail, zhSource, cdpNote)
-		} else {
-			c6.Summary = fmt.Sprintf("Hooks %d/%d · 插件 MCP App %s · Sidecar 已注册 · CDP 窗口 %d 个（浮窗 %d）%s",
-				installedHooks, totalHooks, pluginStatus, len(cdpTargets), hudCount, missingSuffix)
-			c6.Detail = fmt.Sprintf("插件: %s | Sidecar: %s%s", pluginDetail, sidecarDetail, cdpNote)
-		}
+		c6.Summary = fmt.Sprintf("Hooks %d/%d · 插件 MCP App %s · Sidecar 已注册 · CDP 窗口 %d 个（浮窗 %d）%s",
+			installedHooks, totalHooks, pluginStatus, len(cdpTargets), hudCount, missingSuffix)
+		c6.Detail = fmt.Sprintf("插件: %s | Sidecar: %s%s", pluginDetail, sidecarDetail, cdpNote)
 	} else {
 		c6.Status = "warn"
 		c6.Fixable = installedHooks != totalHooks || !sidecarOK || (!pluginOK && hasEmbeddedPluginFS())
@@ -566,26 +553,13 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 				hintParts = append(hintParts, "插件请运行 `agymate setup` 安装")
 			}
 		}
-		if zhNeeded && !zhOK {
-			hintParts = append(hintParts, "汉化引擎请运行 `agymate zh on --builtin` 恢复")
-		}
 		hintSuffix := ""
 		if len(hintParts) > 0 {
 			hintSuffix = " · " + strings.Join(hintParts, "，")
 		}
-		if zhNeeded {
-			zhStatus := "缺失"
-			if zhOK {
-				zhStatus = "已就绪"
-			}
-			c6.Summary = fmt.Sprintf("Hooks %d/%d · 插件 MCP App %s · Sidecar %s · 汉化引擎%s%s",
-				installedHooks, totalHooks, pluginStatus, scStatus, zhStatus, missingSuffix)
-			c6.Detail = fmt.Sprintf("待补齐 Hooks: %d 处 | 插件: %s | Sidecar: %s | 汉化引擎: %s%s%s", len(missingHooks), pluginDetail, sidecarDetail, zhSource, hintSuffix, cdpNote)
-		} else {
-			c6.Summary = fmt.Sprintf("Hooks %d/%d · 插件 MCP App %s · Sidecar %s%s",
-				installedHooks, totalHooks, pluginStatus, scStatus, missingSuffix)
-			c6.Detail = fmt.Sprintf("待补齐 Hooks: %d 处 | 插件: %s | Sidecar: %s%s%s", len(missingHooks), pluginDetail, sidecarDetail, hintSuffix, cdpNote)
-		}
+		c6.Summary = fmt.Sprintf("Hooks %d/%d · 插件 MCP App %s · Sidecar %s%s",
+			installedHooks, totalHooks, pluginStatus, scStatus, missingSuffix)
+		c6.Detail = fmt.Sprintf("待补齐 Hooks: %d 处 | 插件: %s | Sidecar: %s%s%s", len(missingHooks), pluginDetail, sidecarDetail, hintSuffix, cdpNote)
 	}
 	checks = append(checks, c6)
 

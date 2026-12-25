@@ -133,7 +133,6 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	if next.QuotaWarnPct <= 0 || next.QuotaWarnPct > 100 {
 		next.QuotaWarnPct = 20
 	}
-	next.CDP.ZhScriptPath = strings.TrimSpace(next.CDP.ZhScriptPath)
 	next.CDP.HUDPosition = config.NormalizeHUDPosition(next.CDP.HUDPosition)
 	next.Desktop.MenuBarMode = config.NormalizeMenuBarMode(next.Desktop.MenuBarMode)
 	next.Pricing.Mode = config.NormalizePricingMode(next.Pricing.Mode)
@@ -213,7 +212,6 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 			instList := s.cachedInstancesOrDiscover(next)
 			teardownCfg := next
 			teardownCfg.CDP.Enabled = true
-			teardownCfg.CDP.ZhInject = false
 			teardownCfg.CDP.WindowHUD = false
 			res := s.cdpWatcher.SyncAllDetailed(sctx, instList, teardownCfg, nil, true)
 			s.cdpSyncMu.Unlock()

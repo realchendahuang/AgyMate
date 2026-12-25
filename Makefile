@@ -3,7 +3,7 @@ VERSION      ?= $(shell sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*"
 GIT_COMMIT   := $(shell git describe --tags --always --dirty 2>/dev/null || git rev-parse --short HEAD 2>/dev/null || echo dev)
 BUILD_TIME   := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS      := -s -w -X github.com/realchendahuang/AgyMate/internal/version.Version=$(VERSION) -X github.com/realchendahuang/AgyMate/internal/version.Commit=$(GIT_COMMIT) -X github.com/realchendahuang/AgyMate/internal/version.BuildTime=$(BUILD_TIME)
-JS_FILES     := frontend/i18n.js frontend/app.js internal/cdp/hud.js internal/cdp/zh_inject.js magpie-plugin/page/boot.js magpie-plugin/index.mjs mcpapp-ui/src/main.js mcpapp-ui/build.mjs
+JS_FILES     := frontend/i18n.js frontend/app.js internal/cdp/hud.js magpie-plugin/page/boot.js magpie-plugin/index.mjs mcpapp-ui/src/main.js mcpapp-ui/build.mjs
 BUILD_ENV    := CGO_ENABLED=0
 MCP_APP_DIST := internal/mcpapp/dist/app.html
 MCP_APP_DEPS := $(wildcard mcpapp-ui/src/*) mcpapp-ui/build.mjs mcpapp-ui/package.json frontend/tokens.css

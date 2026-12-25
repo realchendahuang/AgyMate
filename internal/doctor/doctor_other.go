@@ -125,13 +125,10 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		checks = append(checks, cAuth)
 	}
 
-	// 3. Hooks + Plugin MCP App + Sidecar (+ built-in Antigravity Chinese localization engine)
+	// 3. Hooks + Plugin MCP App + Sidecar
 	installed, total, _ := hooks.CheckInstalled(cfg)
 	pluginOK, pluginDetail := CheckPlugin()
 	sidecarOK, detail := CheckSidecar("")
-	zhSource, _ := cdp.ResolveZhSource(cfg.CDP.ZhScriptPath)
-	zhNeeded := cfg.CDP.Enabled && cfg.CDP.ZhInject
-	zhOK := !zhNeeded || cdp.HasBuiltinZhScript() || zhSource != ""
 	pluginLabel := "未安装"
 	if pluginOK {
 		pluginLabel = "已就绪"
@@ -145,11 +142,7 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	if len(missingCDP) > 0 {
 		missingSuffix = fmt.Sprintf(" · 未开 CDP: %s", strings.Join(missingCDP, ", "))
 	}
-	extraDetail := fmt.Sprintf("插件: %s | Sidecar: %s", pluginDetail, detail)
-	if zhNeeded {
-		extraDetail += fmt.Sprintf(" | 汉化引擎: %s", zhSource)
-	}
-	extraDetail += cdpNote
+	extraDetail := fmt.Sprintf("插件: %s | Sidecar: %s%s", pluginDetail, detail, cdpNote)
 
 	fixable := installed != total || !sidecarOK || (!pluginOK && hasEmbeddedPluginFS())
 	var hintParts []string
@@ -159,9 +152,6 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		} else {
 			hintParts = append(hintParts, "插件请运行 `agymate setup` 安装")
 		}
-	}
-	if zhNeeded && !zhOK {
-		hintParts = append(hintParts, "汉化引擎请运行 `agymate zh on --builtin` 恢复")
 	}
 	if len(hintParts) > 0 {
 		extraDetail += " · " + strings.Join(hintParts, "，")
@@ -175,7 +165,7 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 		Fixable:   fixable,
 		FixAction: "install_integrations",
 	}
-	if fixable || !pluginOK || !zhOK || len(missingCDP) > 0 {
+	if fixable || !pluginOK || len(missingCDP) > 0 {
 		cHooks.Status = "warn"
 	}
 	checks = append(checks, cHooks)

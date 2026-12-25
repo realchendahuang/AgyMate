@@ -377,11 +377,9 @@ type DockConfig struct {
 	NotifyOnFailure   bool     `json:"notifyOnFailure"`
 }
 
-// CDPConfig controls DevToolsActivePort localization and Shadow-DOM HUD injection.
+// CDPConfig controls DevToolsActivePort discovery and Shadow-DOM HUD injection.
 type CDPConfig struct {
 	Enabled      bool     `json:"enabled"`
-	ZhInject     bool     `json:"zhInject"`
-	ZhScriptPath string   `json:"zhScriptPath"`
 	WindowHUD    bool     `json:"windowHud"`
 	HUDPosition  string   `json:"hudPosition"`
 	HUDInstances []string `json:"hudInstances"`
@@ -426,8 +424,6 @@ func DefaultConfig() Config {
 		QuotaWarnPct:    20,
 		CDP: CDPConfig{
 			Enabled:      true,
-			ZhInject:     false,
-			ZhScriptPath: "",
 			WindowHUD:    true,
 			HUDPosition:  "top-right",
 			HUDInstances: []string{},
@@ -813,15 +809,6 @@ func EffectiveLanguage(lang string) string {
 }
 
 func applyEnvironmentDefaults(cfg *Config) {
-	if zh := ExpandPath("~/.antigravity-zh/inject.js"); zh != "" {
-		if st, err := os.Stat(zh); err == nil && !st.IsDir() {
-			cfg.CDP.ZhScriptPath = "~/.antigravity-zh/inject.js"
-			cfg.CDP.ZhInject = true
-		}
-	}
-	if !cfg.CDP.ZhInject && IsChineseSystemLocale() {
-		cfg.CDP.ZhInject = true
-	}
 	if hasExecutable(ExpandPath("~/.local/bin/colab-safe")) {
 		cfg.Colab.CLIPath = "~/.local/bin/colab-safe"
 		cfg.Colab.Enabled = true

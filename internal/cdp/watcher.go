@@ -1,5 +1,5 @@
-// Package cdp manages DevToolsActivePort discovery, idempotent Chinese localization
-// injection, and Shadow-DOM micro-capsule HUD rendering inside Antigravity windows.
+// Package cdp manages DevToolsActivePort discovery and Shadow-DOM micro-capsule
+// HUD rendering inside Antigravity windows.
 package cdp
 
 import (
@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,9 +27,6 @@ import (
 //go:embed hud.js
 var hudScript string
 
-//go:embed zh_inject.js
-var builtinZhScript string
-
 var localPageURLRe = regexp.MustCompile(`^https?://(127\.0\.0\.1|localhost):\d+/`)
 
 // TargetStatus summarizes the CDP state of one Antigravity page target.
@@ -41,7 +37,6 @@ type TargetStatus struct {
 	Title      string `json:"title"`
 	URL        string `json:"url"`
 	WSURL      string `json:"wsUrl"`
-	ZhInjected bool   `json:"zhInjected"`
 	HUDActive  bool   `json:"hudActive"`
 	LastError  string `json:"lastError,omitempty"`
 }
@@ -198,11 +193,9 @@ type HUDHeatDay struct {
 }
 
 const (
-	zhCheckInterval    = 45 * time.Second
 	hudVerifyInterval  = 30 * time.Second
 	cdpListHTTPTimeout = 900 * time.Millisecond
 	cdpEvalTimeout     = 6 * time.Second
-	maxExternalZhBytes = 4 << 20 // 4 MiB safety cap for user override zh script
 )
 
 func isLoopbackWSURL(raw string) bool {
@@ -235,21 +228,14 @@ type hudTargetState struct {
 	lastVerifyAt time.Time
 }
 
-// Watcher maintains CDP target state and caches inject.js by mtime/hash.
+// Watcher maintains CDP target state and Shadow-DOM HUD lifecycles.
 type Watcher struct {
-	httpClient  *http.Client
-	mu          sync.Mutex
-	zhPath      string
-	zhMtime     int64
-	zhSize      int64
-	zhSrc       string
-	zhFP        string
-	builtinZhFP string
-	hudFP       string
-	lastSeen    map[string]time.Time
-	lastZhFP    map[string]string
-	hudState    map[string]hudTargetState
-	lastStatus  []TargetStatus
+	httpClient *http.Client
+	mu         sync.Mutex
+	hudFP      string
+	lastSeen   map[string]time.Time
+	hudState   map[string]hudTargetState
+	lastStatus []TargetStatus
 }
 
 var loopbackWSHTTPClient = newLoopbackHTTPClient(cdpEvalTimeout)
@@ -269,34 +255,12 @@ func newLoopbackHTTPClient(timeout time.Duration) *http.Client {
 // NewWatcher creates a CDP manager.
 func NewWatcher() *Watcher {
 	hudSum := sha256.Sum256([]byte(hudScript))
-	zhSum := sha256.Sum256([]byte(builtinZhScript))
 	return &Watcher{
-		httpClient:  newLoopbackHTTPClient(cdpListHTTPTimeout),
-		hudFP:       "agy-hud-" + hex.EncodeToString(hudSum[:])[:16],
-		builtinZhFP: "agy-zh-builtin-" + hex.EncodeToString(zhSum[:])[:16],
-		lastSeen:    make(map[string]time.Time),
-		lastZhFP:    make(map[string]string),
-		hudState:    make(map[string]hudTargetState),
+		httpClient: newLoopbackHTTPClient(cdpListHTTPTimeout),
+		hudFP:      "agy-hud-" + hex.EncodeToString(hudSum[:])[:16],
+		lastSeen:   make(map[string]time.Time),
+		hudState:   make(map[string]hudTargetState),
 	}
-}
-
-// HasBuiltinZhScript reports whether the binary embeds the built-in Antigravity Chinese localization script.
-func HasBuiltinZhScript() bool {
-	return len(strings.TrimSpace(builtinZhScript)) > 0
-}
-
-// ResolveZhSource describes whether localization currently loads from a user override file or the built-in engine.
-func ResolveZhSource(path string) (label string, external bool) {
-	resolved := config.ExpandPath(strings.TrimSpace(path))
-	if resolved != "" {
-		if info, err := os.Stat(resolved); err == nil && !info.IsDir() && info.Size() > 0 {
-			return resolved, true
-		}
-	}
-	if HasBuiltinZhScript() {
-		return "builtin", false
-	}
-	return resolved, false
 }
 
 type cdpTarget struct {
@@ -305,45 +269,6 @@ type cdpTarget struct {
 	Title                string `json:"title"`
 	URL                  string `json:"url"`
 	WebSocketDebuggerURL string `json:"webSocketDebuggerUrl"`
-}
-
-func (w *Watcher) loadZhScript(path string) (src string, fp string, err error) {
-	resolved := config.ExpandPath(strings.TrimSpace(path))
-	if resolved != "" {
-		if info, statErr := os.Stat(resolved); statErr == nil && !info.IsDir() && info.Size() > 0 {
-			w.mu.Lock()
-			if w.zhPath == resolved && w.zhMtime == info.ModTime().UnixNano() && w.zhSize == info.Size() && w.zhSrc != "" {
-				cachedSrc, cachedFP := w.zhSrc, w.zhFP
-				w.mu.Unlock()
-				return cachedSrc, cachedFP, nil
-			}
-			w.mu.Unlock()
-
-			if info.Size() > maxExternalZhBytes {
-				if HasBuiltinZhScript() {
-					return builtinZhScript, w.builtinZhFP, nil
-				}
-				return "", "", fmt.Errorf("external zh script exceeds %d bytes", maxExternalZhBytes)
-			}
-			raw, readErr := os.ReadFile(resolved)
-			if readErr == nil && len(strings.TrimSpace(string(raw))) > 0 {
-				sum := sha256.Sum256(raw)
-				nextFP := "agy-zh-" + hex.EncodeToString(sum[:])[:16]
-				w.mu.Lock()
-				w.zhPath = resolved
-				w.zhMtime = info.ModTime().UnixNano()
-				w.zhSize = info.Size()
-				w.zhSrc = string(raw)
-				w.zhFP = nextFP
-				w.mu.Unlock()
-				return string(raw), nextFP, nil
-			}
-		}
-	}
-	if HasBuiltinZhScript() {
-		return builtinZhScript, w.builtinZhFP, nil
-	}
-	return "", "", os.ErrNotExist
 }
 
 // ScanTargets discovers live Antigravity page targets on instances with DevToolsActivePort.
@@ -481,7 +406,7 @@ func targetStatusSlicesEqual(a, b []TargetStatus) bool {
 	return true
 }
 
-// SyncAll scans live targets and injects Chinese localization + HUD when enabled.
+// SyncAll scans live targets and injects the window HUD when enabled.
 // When force is true, it bypasses per-target throttles and hash deduplication.
 func (w *Watcher) SyncAll(ctx context.Context, instList []instances.Instance, cfg config.Config, hudFn func(instID string) *HUDData, force bool) []TargetStatus {
 	return w.SyncAllDetailed(ctx, instList, cfg, hudFn, force).Targets
@@ -491,7 +416,6 @@ func (w *Watcher) SyncAll(ctx context.Context, instList []instances.Instance, cf
 //   - Reuses a single lazy WebSocket connection per target per pass (0 dials when unchanged).
 //   - Skips pushing HUDData when its SHA-256 fingerprint, hudFP, and URL are unchanged
 //     (with a tiny periodic liveness verify to self-heal manual page reloads).
-//   - Checks __agyZhFp via a tiny expression before resending the full localization script.
 //   - Reports TargetsChanged so callers broadcast SSE "cdp" strictly on real state transitions.
 func (w *Watcher) SyncAllDetailed(ctx context.Context, instList []instances.Instance, cfg config.Config, hudFn func(instID string) *HUDData, force bool) SyncResult {
 	if !cfg.CDP.Enabled {
@@ -499,18 +423,12 @@ func (w *Watcher) SyncAllDetailed(ctx context.Context, instList []instances.Inst
 		changed := len(w.lastStatus) > 0
 		w.lastStatus = nil
 		clear(w.lastSeen)
-		clear(w.lastZhFP)
 		clear(w.hudState)
 		w.mu.Unlock()
 		return SyncResult{TargetsChanged: changed}
 	}
 
 	targets := w.ScanTargets(ctx, instList)
-	var zhSrc, zhFP string
-	var zhErr error
-	if cfg.CDP.ZhInject {
-		zhSrc, zhFP, zhErr = w.loadZhScript(cfg.CDP.ZhScriptPath)
-	}
 
 	hudAllowed := make(map[string]bool, len(cfg.CDP.HUDInstances))
 	for _, id := range cfg.CDP.HUDInstances {
@@ -522,13 +440,6 @@ func (w *Watcher) SyncAllDetailed(ctx context.Context, instList []instances.Inst
 	if err != nil {
 		return SyncResult{}
 	}
-	var zhFPJSON []byte
-	if zhFP != "" {
-		zhFPJSON, err = json.Marshal(zhFP)
-		if err != nil {
-			zhErr = err
-		}
-	}
 
 	var (
 		hudPushed bool
@@ -536,7 +447,7 @@ func (w *Watcher) SyncAllDetailed(ctx context.Context, instList []instances.Inst
 		resMu     sync.Mutex
 	)
 	runTarget := func(tgt *TargetStatus) {
-		localPushed, localEvals := w.syncSingleTarget(ctx, tgt, cfg, zhSrc, zhFP, zhFPJSON, zhErr, hfpJSON, hudAllowed, hudFn, force, now)
+		localPushed, localEvals := w.syncSingleTarget(ctx, tgt, cfg, hfpJSON, hudAllowed, hudFn, force, now)
 		resMu.Lock()
 		if localPushed {
 			hudPushed = true
@@ -567,14 +478,9 @@ func (w *Watcher) SyncAllDetailed(ctx context.Context, instList []instances.Inst
 	}
 	w.mu.Lock()
 	for k := range w.lastSeen {
-		rawKey := strings.TrimPrefix(strings.TrimPrefix(k, "zh:"), "hudoff:")
+		rawKey := strings.TrimPrefix(k, "hudoff:")
 		if _, ok := activeKeys[rawKey]; !ok {
 			delete(w.lastSeen, k)
-		}
-	}
-	for k := range w.lastZhFP {
-		if _, ok := activeKeys[k]; !ok {
-			delete(w.lastZhFP, k)
 		}
 	}
 	for k := range w.hudState {
@@ -598,9 +504,6 @@ func (w *Watcher) syncSingleTarget(
 	ctx context.Context,
 	tgt *TargetStatus,
 	cfg config.Config,
-	zhSrc, zhFP string,
-	zhFPJSON []byte,
-	zhErr error,
 	hfpJSON []byte,
 	hudAllowed map[string]bool,
 	hudFn func(instID string) *HUDData,
@@ -612,70 +515,6 @@ func (w *Watcher) syncSingleTarget(
 	defer sess.close()
 	pushed := false
 	evals := 0
-
-	if cfg.CDP.ZhInject && zhErr == nil && zhSrc != "" {
-		w.mu.Lock()
-		last := w.lastSeen["zh:"+key]
-		prevZhFP := w.lastZhFP[key]
-		w.mu.Unlock()
-
-		needFullZh := force || prevZhFP == "" || prevZhFP != zhFP
-		if !needFullZh && now.Sub(last) >= zhCheckInterval {
-			// Tiny liveness check (~60 bytes) avoids resending & reparsing ~430KB zh_inject.js every 45s.
-			evals++
-			checkVal, checkErr := sess.eval(ctx, fmt.Sprintf(`window.__agyZhFp === %s`, zhFPJSON))
-			if checkErr != nil {
-				tgt.LastError = checkErr.Error()
-			} else if alive, ok := checkVal.(bool); ok && alive {
-				tgt.ZhInjected = true
-				w.mu.Lock()
-				w.lastSeen["zh:"+key] = now
-				w.mu.Unlock()
-			} else {
-				needFullZh = true
-			}
-		} else if !needFullZh {
-			tgt.ZhInjected = true
-		}
-
-		if needFullZh {
-			expr := fmt.Sprintf(`(()=>{
-				if (window.__agyZhFp === %s) return 'skip';
-				%s
-				window.__agyZhFp = %s;
-				return 'ok';
-			})()`, zhFPJSON, zhSrc, zhFPJSON)
-			evals++
-			if _, err := sess.eval(ctx, expr); err != nil {
-				tgt.LastError = err.Error()
-			} else {
-				tgt.ZhInjected = true
-				pushed = true
-				w.mu.Lock()
-				w.lastSeen["zh:"+key] = now
-				w.lastZhFP[key] = zhFP
-				w.mu.Unlock()
-			}
-		}
-	} else if !cfg.CDP.ZhInject {
-		w.mu.Lock()
-		hadZh := w.lastZhFP[key] != "" || !w.lastSeen["zh:"+key].IsZero()
-		w.mu.Unlock()
-		if force || hadZh {
-			evals++
-			if _, err := sess.eval(ctx, `if (typeof window.__agyZhCleanup === 'function') { try { window.__agyZhCleanup(); } catch (e) {} } try { delete window.__agyZhFp; } catch (e) { window.__agyZhFp = ''; }`); err != nil {
-				if tgt.LastError == "" {
-					tgt.LastError = err.Error()
-				}
-			} else {
-				pushed = true
-				w.mu.Lock()
-				delete(w.lastSeen, "zh:"+key)
-				delete(w.lastZhFP, key)
-				w.mu.Unlock()
-			}
-		}
-	}
 
 	wantHUD := cfg.CDP.WindowHUD && (len(hudAllowed) == 0 || hudAllowed[tgt.InstanceID])
 	if wantHUD && hudFn != nil {
@@ -810,20 +649,17 @@ func (w *Watcher) syncSingleTarget(
 	return pushed, evals
 }
 
-// ProbeTargetStatus inspects live window variables (__agyZhFp and #agymate-hud-host shadowRoot)
+// ProbeTargetStatus inspects live #agymate-hud-host shadowRoot state
 // on every reachable CDP page target.
 func (w *Watcher) ProbeTargetStatus(ctx context.Context, instList []instances.Instance) []TargetStatus {
 	targets := w.ScanTargets(ctx, instList)
 	for i := range targets {
-		val, err := Eval(ctx, targets[i].WSURL, `({zh: Boolean(window.__agyZhFp), hud: Boolean(document.getElementById('agymate-hud-host')?.shadowRoot)})`)
+		val, err := Eval(ctx, targets[i].WSURL, `({hud: Boolean(document.getElementById('agymate-hud-host')?.shadowRoot)})`)
 		if err != nil {
 			targets[i].LastError = err.Error()
 			continue
 		}
 		if m, ok := val.(map[string]any); ok {
-			if b, ok := m["zh"].(bool); ok {
-				targets[i].ZhInjected = b
-			}
 			if b, ok := m["hud"].(bool); ok {
 				targets[i].HUDActive = b
 			}

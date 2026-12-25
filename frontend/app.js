@@ -1780,7 +1780,7 @@
       const isBuiltinSlot = inst.kind === 'main' || inst.kind === 'ide';
       const missingCDP = !!inst.running && !inst.cdpPort && !!state.overview && (isBuiltinSlot || !isRO);
       const enableHudBtn = missingCDP
-        ? `<button type="button" class="text soft-blue" data-act="relaunch-cdp" data-id="${esc(inst.id)}" data-tip="优雅重启该窗口以启用悬浮窗与汉化">开启浮窗</button>`
+        ? `<button type="button" class="text soft-blue" data-act="relaunch-cdp" data-id="${esc(inst.id)}" data-tip="优雅重启该窗口以启用窗口悬浮窗">开启浮窗</button>`
         : '';
       if (isRO) {
         if (inst.running) {
@@ -1992,7 +1992,7 @@
             : staleSlot
               ? `<span class="badge pill warn" data-tip="${esc(`实例记录版本 ${staleSlot.recordedAppVersion || '未记录'}，当前客户端 ${staleSlot.appVersion}，点击「同步更新」清理旧版本缓存`)}">待同步</span>`
               : noCdpSlot
-                ? `<span class="badge pill warn" data-tip="${esc('该窗口未开启 CDP 调试口，点击「开启浮窗」即可优雅重启并启用悬浮窗与汉化')}">无浮窗</span>`
+                ? `<span class="badge pill warn" data-tip="${esc('该窗口未开启 CDP 调试口，点击「开启浮窗」即可优雅重启并启用窗口悬浮窗')}">无浮窗</span>`
                 : '';
       const stateLabel = !isOnline
         ? '<span class="badge pill">离线</span>'
@@ -3100,14 +3100,12 @@
     }).join('') : renderEmptyState('暂无体检项');
 
     const targets = state.overview?.cdpTargets || [];
-    const zhEnabled = !!state.overview?.cdpZhEnabled;
     const missingCDP = (state.overview?.instances || []).filter((inst) => inst.running && !inst.cdpPort);
     const targetRows = targets.map((t, idx) => `
       <tr class="clickable" data-cdp-idx="${idx}">
         <td class="mono">${esc(t.instanceId)}</td>
         <td class="mono">${t.port}</td>
         <td class="clip" data-tip="${esc(t.title)}">${esc(t.title || '客户端窗口')}</td>
-        <td>${t.zhInjected ? '<span class="badge pill ok">已加载</span>' : zhEnabled ? '<span class="badge pill warn">待注入</span>' : '<span class="badge pill">未开启</span>'}</td>
         <td>${t.hudActive ? '<span class="badge pill ok">已就绪</span>' : '<span class="badge pill">未挂载</span>'}</td>
         <td class="num">
           <button type="button" class="text cdp-act-btn ${t.lastError ? 'danger' : 'ghost'}" data-cdp-idx="${idx}">
@@ -3126,7 +3124,6 @@
         <td class="mono muted-text">—</td>
         <td class="clip" data-tip="${esc(hint)}">${esc(inst.label || inst.id)}</td>
         <td><span class="badge pill warn" data-tip="${esc(hint)}">未开 CDP</span></td>
-        <td><span class="badge pill warn" data-tip="${esc(hint)}">未开 CDP</span></td>
         <td class="num"><span class="badge" data-tip="${esc(hint)}">需重启</span></td>
       </tr>
     `;
@@ -3134,7 +3131,7 @@
     const allCdpRows = targetRows.concat(missingRows);
     $('cdp-table-body').innerHTML = allCdpRows.length
       ? allCdpRows.join('')
-      : '<tr><td colspan="6" class="td-empty">暂无 CDP 注入窗口</td></tr>';
+      : '<tr><td colspan="5" class="td-empty">暂无 CDP 注入窗口</td></tr>';
     syncActiveTipAfterRender();
   }
 
@@ -3194,10 +3191,8 @@
         window.AgyI18n.setPreference(cfg.language, { persist: false });
       }
       setSwitch('cfg-cdp-enabled', !!cfg.cdp?.enabled);
-      setSwitch('cfg-cdp-zh', !!cfg.cdp?.zhInject);
       setSwitch('cfg-cdp-hud', !!cfg.cdp?.windowHud);
       state.cdpPos = cfg.cdp?.hudPosition || 'top-right';
-      $('cfg-cdp-path').value = cfg.cdp?.zhScriptPath || '';
       $('cfg-cdp-insts').value = (cfg.cdp?.hudInstances || []).join(',');
 
       setSwitch('cfg-tg-enabled', !!cfg.telegram?.enabled);
@@ -5078,7 +5073,6 @@
           <div class="dtl-row"><span class="dtl-k">所属实例</span><span class="dtl-val mono">${esc(t.instanceId)}</span></div>
           <div class="dtl-row"><span class="dtl-k">远程端口</span><span class="dtl-val mono">${t.port}</span></div>
           <div class="dtl-row"><span class="dtl-k">监控浮窗</span><span class="dtl-val">${t.hudActive ? '已挂载就绪' : '未挂载'}</span></div>
-          <div class="dtl-row"><span class="dtl-k">中文汉化</span><span class="dtl-val">${t.zhInjected ? '已成功注入' : '未注入'}</span></div>
         </div>
         ${hasErr ? `
           <div class="dtl-codebox is-err">
@@ -5739,7 +5733,7 @@
           sub: instLabel,
           desc: hasBusy
             ? '当前仍有活跃任务，优雅重启会先关闭该窗口再重新打开（不会影响其他实例窗口与登录态）。'
-            : '将优雅退出并重新打开该窗口以启用悬浮窗与中文汉化，不会影响其他实例窗口与登录态。',
+            : '将优雅退出并重新打开该窗口以启用窗口悬浮窗，不会影响其他实例窗口与登录态。',
           tone: hasBusy ? 'danger' : 'warn',
           danger: hasBusy,
           okLabel: '重启开启浮窗',
@@ -6492,10 +6486,8 @@
         quotaWarnPct: numOr('cfg-warn-quota', 20),
         cdp: {
           enabled: getSwitch('cfg-cdp-enabled'),
-          zhInject: getSwitch('cfg-cdp-zh'),
           windowHud: getSwitch('cfg-cdp-hud'),
           hudPosition: state.cdpPos || 'top-right',
-          zhScriptPath: $('cfg-cdp-path').value.trim(),
           hudInstances: $('cfg-cdp-insts').value.split(',').map((s) => s.trim()).filter(Boolean),
         },
         telegram: {

@@ -324,14 +324,6 @@ func applyConfigKeyValue(cfg *config.Config, key, val string) error {
 		default:
 			return fmt.Errorf("cdp.hudPosition 无效: %q（可选: top-right|top-left|bottom-right|bottom-left）", val)
 		}
-	case "cdp.zhinject":
-		b, err := parseBool(val)
-		if err != nil {
-			return err
-		}
-		cfg.CDP.ZhInject = b
-	case "cdp.zhscriptpath":
-		cfg.CDP.ZhScriptPath = val
 	case "telegram.enabled":
 		b, err := parseBool(val)
 		if err != nil {

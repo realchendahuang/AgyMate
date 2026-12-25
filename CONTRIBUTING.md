@@ -18,7 +18,7 @@ cmd/
 embeds.go            Embeds antigravity-plugin/ & magpie-plugin/ into the binary
 frontend/            Embedded Web dashboard (vanilla HTML/CSS/JS, Tone UI tokens & fonts)
 internal/
-  cdp/               DevToolsActivePort discovery, Shadow-DOM window HUD & built-in Chinese UI engine
+  cdp/               DevToolsActivePort discovery & Shadow-DOM window HUD
   colab/             Multi-account Google Colab PKCE OAuth2, CCU collector & model workbench
   config/            Config, atomic persistence, 14-day quota state
   dock/              Pure Go Gemini.app Task mode background subagent engine & ax_helper.swift

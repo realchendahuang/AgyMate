@@ -61,9 +61,9 @@ func localizeAuthState(state string) string {
 }
 
 // describeMissingCDP detects running Antigravity instances that lack an active DevToolsActivePort
-// when CDP features (window HUD or Chinese localization) are enabled.
+// when CDP window HUD is enabled.
 func describeMissingCDP(cfg config.Config, instList []instances.Instance, cdpTargets []cdp.TargetStatus, hasApp bool, isDarwin bool) (missingIDs []string, note string) {
-	if !cfg.CDP.Enabled || (!cfg.CDP.WindowHUD && !cfg.CDP.ZhInject) {
+	if !cfg.CDP.Enabled || !cfg.CDP.WindowHUD {
 		return nil, ""
 	}
 	var mainMissing []string
@@ -95,9 +95,9 @@ func describeMissingCDP(cfg config.Config, instList []instances.Instance, cdpTar
 	}
 	if len(cdpTargets) == 0 && hasApp {
 		if isDarwin {
-			return nil, " | Antigravity 2.33+ 已关闭默认 CDP 端口，需通过 `agymate launch` 启动官方客户端以启用右上角悬浮窗与中文汉化，亦可直接使用原生插件 MCP App"
+			return nil, " | Antigravity 2.33+ 已关闭默认 CDP 端口，需通过 `agymate launch` 启动官方客户端以启用右上角悬浮窗，亦可直接使用原生插件 MCP App"
 		}
-		return nil, " | Antigravity 2.33+ 需通过 `agymate launch` 启动以开启浮窗与中文汉化"
+		return nil, " | Antigravity 2.33+ 需通过 `agymate launch` 启动以开启窗口悬浮窗"
 	}
 	return nil, ""
 }

@@ -267,7 +267,6 @@ func TestBuildProfileLaunchArgs(t *testing.T) {
 	cfg := config.DefaultConfig()
 	cfg.CDP.Enabled = true
 	cfg.CDP.WindowHUD = true
-	cfg.CDP.ZhInject = true
 
 	// On darwin, isolated profiles must pass --use-mock-keychain so Chromium/Electron
 	// os_crypt never triggers macOS "找不到用于储存“Chrome”的钥匙串" prompts when
@@ -301,30 +300,26 @@ func TestBuildProfileLaunchArgs(t *testing.T) {
 		}
 	}
 
-	// Only ZhInject enabled should still append CDP ephemeral port
+	// WindowHUD disabled should omit --remote-debugging-port=0 (keeping --use-mock-keychain on darwin)
 	cfg.CDP.WindowHUD = false
-	cfg.CDP.ZhInject = true
 	args, err := buildProfileLaunchArgs(cfg, dataDir, "")
 	if err != nil {
-		t.Fatalf("buildProfileLaunchArgs(zh-only) failed: %v", err)
-	}
-	wantZh := []string{"--user-data-dir=" + dataDir, "--remote-debugging-port=0"}
-	if runtime.GOOS == "darwin" {
-		wantZh = []string{"--user-data-dir=" + dataDir, "--use-mock-keychain", "--remote-debugging-port=0"}
-	}
-	if len(args) != len(wantZh) || args[len(args)-1] != "--remote-debugging-port=0" {
-		t.Fatalf("expected %v when ZhInject=true, got %v", wantZh, args)
-	}
-
-	// CDP disabled should omit --remote-debugging-port=0 (keeping --use-mock-keychain on darwin)
-	cfg.CDP.Enabled = false
-	args, err = buildProfileLaunchArgs(cfg, dataDir, "")
-	if err != nil {
-		t.Fatalf("buildProfileLaunchArgs(cdp-off) failed: %v", err)
+		t.Fatalf("buildProfileLaunchArgs(hud-off) failed: %v", err)
 	}
 	wantOff := []string{"--user-data-dir=" + dataDir}
 	if runtime.GOOS == "darwin" {
 		wantOff = []string{"--user-data-dir=" + dataDir, "--use-mock-keychain"}
+	}
+	if len(args) != len(wantOff) || args[0] != "--user-data-dir="+dataDir {
+		t.Fatalf("expected %v when WindowHUD disabled, got %v", wantOff, args)
+	}
+
+	// CDP disabled should also omit --remote-debugging-port=0
+	cfg.CDP.WindowHUD = true
+	cfg.CDP.Enabled = false
+	args, err = buildProfileLaunchArgs(cfg, dataDir, "")
+	if err != nil {
+		t.Fatalf("buildProfileLaunchArgs(cdp-off) failed: %v", err)
 	}
 	if len(args) != len(wantOff) || args[0] != "--user-data-dir="+dataDir {
 		t.Fatalf("expected %v when CDP disabled, got %v", wantOff, args)

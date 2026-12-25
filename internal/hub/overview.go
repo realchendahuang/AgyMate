@@ -181,7 +181,6 @@ func (s *Server) BuildOverview() OverviewPayload {
 		UpdatedAt:    updatedAt,
 		PollMs:       pollMs,
 		Pricing:      cfg.Pricing,
-		CDPZhEnabled: cfg.CDP.Enabled && cfg.CDP.ZhInject,
 		DoctorCounts: map[string]int{
 			"ok":    docRep.OKCount,
 			"warn":  docRep.WarnCount,

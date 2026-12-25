@@ -82,7 +82,6 @@ type OverviewPayload struct {
 	UpdatedAt     int64                      `json:"updatedAt"`
 	PollMs        float64                    `json:"pollMs"`
 	Pricing       config.PricingConfig       `json:"pricing"`
-	CDPZhEnabled  bool                       `json:"cdpZhEnabled"`
 	DoctorCounts  map[string]int             `json:"doctorCounts"`
 	Accounts      []AccountView              `json:"accounts"`
 	Instances     []InstanceView             `json:"instances"`

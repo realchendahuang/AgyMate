@@ -14,11 +14,8 @@ import (
 
 func TestDefaultConfigDeterministic(t *testing.T) {
 	cfg := DefaultConfig()
-	if cfg.CDP.ZhInject {
-		t.Fatalf("expected DefaultConfig CDP.ZhInject false (locale-aware portable default), got true")
-	}
-	if cfg.CDP.ZhScriptPath != "" {
-		t.Fatalf("expected DefaultConfig CDP.ZhScriptPath empty (use built-in), got %q", cfg.CDP.ZhScriptPath)
+	if !cfg.CDP.Enabled || !cfg.CDP.WindowHUD {
+		t.Fatalf("expected DefaultConfig CDP.Enabled and CDP.WindowHUD true, got %+v", cfg.CDP)
 	}
 	if cfg.Colab.Enabled {
 		t.Fatalf("expected DefaultConfig Colab.Enabled false, got true")
@@ -88,37 +85,16 @@ func TestLoadAutoDetectsFirstRunOptionalFeatures(t *testing.T) {
 	t.Setenv("LANGUAGE", "")
 	t.Setenv("LANG", "en_US.UTF-8")
 
-	// Case 1a: English locale clean environment disables zhInject by default.
+	// Case 1: clean environment disables optional colab integration by default.
 	cfg, err := Load()
 	if err != nil {
 		t.Fatalf("Load clean EN failed: %v", err)
-	}
-	if cfg.CDP.ZhInject || cfg.CDP.ZhScriptPath != "" {
-		t.Fatalf("expected ZhInject=false under en_US locale, got zh=%v path=%q", cfg.CDP.ZhInject, cfg.CDP.ZhScriptPath)
 	}
 	if cfg.Colab.Enabled {
 		t.Fatalf("expected Colab.Enabled false when colab-safe absent")
 	}
 
-	// Case 1b: Chinese locale clean environment enables built-in zhInject automatically.
-	t.Setenv("LANG", "zh_CN.UTF-8")
-	cfgZH, err := Load()
-	if err != nil {
-		t.Fatalf("Load clean ZH failed: %v", err)
-	}
-	if !cfgZH.CDP.ZhInject || cfgZH.CDP.ZhScriptPath != "" {
-		t.Fatalf("expected built-in ZhInject=true under zh_CN locale, got zh=%v path=%q", cfgZH.CDP.ZhInject, cfgZH.CDP.ZhScriptPath)
-	}
-
-	// Case 2: optional external inject.js and colab-safe installed under EN locale, no config.json yet.
-	t.Setenv("LANG", "en_US.UTF-8")
-	zhPath := filepath.Join(home, ".antigravity-zh", "inject.js")
-	if err := os.MkdirAll(filepath.Dir(zhPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(zhPath, []byte("// zh"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	// Case 2: optional colab-safe installed, no config.json yet.
 	colabPath := filepath.Join(home, ".local", "bin", "colab-safe")
 	if err := os.MkdirAll(filepath.Dir(colabPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -131,15 +107,12 @@ func TestLoadAutoDetectsFirstRunOptionalFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load with optional integrations failed: %v", err)
 	}
-	if !cfg.CDP.ZhInject || cfg.CDP.ZhScriptPath != "~/.antigravity-zh/inject.js" {
-		t.Fatalf("expected ZhInject enabled with external override detected, got zh=%v path=%q", cfg.CDP.ZhInject, cfg.CDP.ZhScriptPath)
-	}
 	if !cfg.Colab.Enabled {
 		t.Fatalf("expected Colab.Enabled true when colab-safe detected")
 	}
 
-	// Case 3: explicit config.json overrides environment detection and preserves 0/empty/true values.
-	cfg.CDP.ZhInject = false
+	// Case 3: explicit config.json overrides environment detection and preserves 0/false values.
+	cfg.CDP.WindowHUD = false
 	cfg.Colab.Enabled = false
 	cfg.Pricing.UltraMonthlyUSD = 0
 	if err := Save(cfg); err != nil {
@@ -149,25 +122,24 @@ func TestLoadAutoDetectsFirstRunOptionalFeatures(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load saved failed: %v", err)
 	}
-	if loaded.CDP.ZhInject || loaded.Colab.Enabled {
-		t.Fatalf("expected explicit disabled flags preserved, got zh=%v colab=%v", loaded.CDP.ZhInject, loaded.Colab.Enabled)
+	if loaded.CDP.WindowHUD || loaded.Colab.Enabled {
+		t.Fatalf("expected explicit disabled flags preserved, got hud=%v colab=%v", loaded.CDP.WindowHUD, loaded.Colab.Enabled)
 	}
 	if loaded.Pricing.UltraMonthlyUSD != 0 {
 		t.Fatalf("expected explicit 0 subscription baseline preserved, got %v", loaded.Pricing.UltraMonthlyUSD)
 	}
 
-	// Case 4: Existing saved config.json preserves explicit zhInject=true even under en_US locale.
-	savedCfg := DefaultConfig()
-	savedCfg.CDP.ZhInject = true
-	if err := Save(savedCfg); err != nil {
-		t.Fatalf("Save explicit config failed: %v", err)
+	// Case 4: Existing saved config.json with legacy unknown zhInject/zhScriptPath keys loads cleanly.
+	cfgPath := ConfigPath()
+	if err := os.WriteFile(cfgPath, []byte(`{"cdp":{"enabled":true,"zhInject":true,"zhScriptPath":"/tmp/legacy.js","windowHud":true}}`), 0o600); err != nil {
+		t.Fatalf("write legacy config failed: %v", err)
 	}
 	reloaded, err := Load()
 	if err != nil {
-		t.Fatalf("Load existing config failed: %v", err)
+		t.Fatalf("Load legacy config failed: %v", err)
 	}
-	if !reloaded.CDP.ZhInject {
-		t.Fatalf("expected saved zhInject=true to be preserved")
+	if !reloaded.CDP.Enabled || !reloaded.CDP.WindowHUD {
+		t.Fatalf("expected legacy config to load cleanly with WindowHUD=true, got %+v", reloaded.CDP)
 	}
 }
 
@@ -582,7 +554,7 @@ func TestConfigUpdateDeepMergeAndBounds(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{
 		"pricing": {"currency": "CNY"},
 		"colab": {"enabled": false},
-		"cdp": {"zhInject": true, "hudInstances": null}
+		"cdp": {"windowHud": false, "hudInstances": null}
 	}`), &upd); err != nil {
 		t.Fatalf("unmarshal partial ConfigUpdate: %v", err)
 	}
@@ -594,7 +566,7 @@ func TestConfigUpdateDeepMergeAndBounds(t *testing.T) {
 	if cfg.Colab.Enabled || cfg.Colab.CLIPath != "/custom/colab-safe" || cfg.Colab.PollIntervalSec != 45 {
 		t.Fatalf("colab partial disable failed or clobbered siblings: %+v", cfg.Colab)
 	}
-	if !cfg.CDP.ZhInject || cfg.CDP.HUDPosition != "bottom-left" || len(cfg.CDP.HUDInstances) != 2 {
+	if cfg.CDP.WindowHUD || cfg.CDP.HUDPosition != "bottom-left" || len(cfg.CDP.HUDInstances) != 2 {
 		t.Fatalf("cdp partial update clobbered siblings or null: %+v", cfg.CDP)
 	}
 
