@@ -77,23 +77,23 @@ type VersionUpdateView struct {
 
 // OverviewPayload is served by GET /api/overview for both the dashboard and menu bar.
 type OverviewPayload struct {
-	Version       string                     `json:"version"`
-	Language      string                     `json:"language,omitempty"`
-	UpdatedAt     int64                      `json:"updatedAt"`
-	PollMs        float64                    `json:"pollMs"`
-	Pricing       config.PricingConfig       `json:"pricing"`
-	DoctorCounts  map[string]int             `json:"doctorCounts"`
-	Accounts      []AccountView              `json:"accounts"`
-	Instances     []InstanceView             `json:"instances"`
-	TodaySummary  telemetry.TelemetrySummary `json:"todaySummary"`
-	BurnRate15m   telemetry.BurnRate         `json:"burnRate15m"`
-	MonthROI      telemetry.MonthlyROI       `json:"monthRoi"`
-	LiveSessions  []hooks.LiveSession        `json:"liveSessions"`
-	CDPTargets    []cdp.TargetStatus         `json:"cdpTargets"`
-	Colab           colab.Snapshot      `json:"colab"`
-	ColabAccounts   []colab.Snapshot    `json:"colabAccounts,omitempty"`
-	Dock            *dock.Snapshot      `json:"dock,omitempty"`
-	GeminiDockFleet *dock.FleetSnapshot `json:"geminiDockFleet,omitempty"`
+	Version         string                     `json:"version"`
+	Language        string                     `json:"language,omitempty"`
+	UpdatedAt       int64                      `json:"updatedAt"`
+	PollMs          float64                    `json:"pollMs"`
+	Pricing         config.PricingConfig       `json:"pricing"`
+	DoctorCounts    map[string]int             `json:"doctorCounts"`
+	Accounts        []AccountView              `json:"accounts"`
+	Instances       []InstanceView             `json:"instances"`
+	TodaySummary    telemetry.TelemetrySummary `json:"todaySummary"`
+	BurnRate15m     telemetry.BurnRate         `json:"burnRate15m"`
+	MonthROI        telemetry.MonthlyROI       `json:"monthRoi"`
+	LiveSessions    []hooks.LiveSession        `json:"liveSessions"`
+	CDPTargets      []cdp.TargetStatus         `json:"cdpTargets"`
+	Colab           colab.Snapshot             `json:"colab"`
+	ColabAccounts   []colab.Snapshot           `json:"colabAccounts,omitempty"`
+	Dock            *dock.Snapshot             `json:"dock,omitempty"`
+	GeminiDockFleet *dock.FleetSnapshot        `json:"geminiDockFleet,omitempty"`
 
 	// AppVersion is the installed official Antigravity bundle version.
 	AppVersion string `json:"appVersion,omitempty"`
