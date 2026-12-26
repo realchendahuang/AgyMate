@@ -27,6 +27,8 @@
     telSource: 'all',
     searchInst: 'all',
     searchWs: 'all',
+    sessionSelected: new Set(),
+    sessionPage: null,
     cacheInst: 'all',
     recapTheme: 'light',
     recapRedact: true,
@@ -2978,21 +2980,36 @@
     return Boolean(document.hidden || document.documentElement.classList.contains('magpie-out-of-sight'));
   }
 
-  async function loadSessions() {
+  async function loadSessions(reset = true) {
     if (sessionsInFlight) return sessionsInFlight;
     const run = (async () => {
       try {
         const q = $('session-search-input').value.trim();
+        const offset = reset ? 0 : (state.sessionPage?.offset || 0);
         const data = await api('/api/sessions?' + new URLSearchParams({
           q,
           instance: state.searchInst,
           workspace: state.searchWs || 'all',
           limit: '30',
+          offset: String(offset),
         }).toString());
         lastSessionsFetchAt = Date.now();
         pendingSessionsRefresh = false;
-        state.sessions = data;
-        const wsFromHits = (data.hits || [])
+        const incoming = data.hits || [];
+        if (reset || !state.sessions) {
+          state.sessions = data;
+          state.sessionSelected.clear();
+        } else {
+          state.sessions = {
+            ...data,
+            hits: [...(state.sessions.hits || []), ...incoming],
+          };
+        }
+        state.sessionPage = {
+          offset: offset + incoming.length,
+          hasMore: Boolean(data.hasMore),
+        };
+        const wsFromHits = incoming
           .filter((h) => h.workspace)
           .map((h) => ({ workspace: h.workspace, name: h.workspace.split(/[\\/]/).pop() || h.workspace }));
         if (wsFromHits.length > 0) syncWorkspaceSelectOptions(wsFromHits);
@@ -3066,18 +3083,44 @@
 
     const hits = data.hits || [];
     const hasQuery = $('session-search-input').value.trim().length > 0;
+    const selected = state.sessionSelected || new Set();
     $('session-hits').innerHTML = hits.length ? hits.map((h, idx) => {
       const hitTip = `${h.workspace || '无工作区'} · ${h.stepCount || 0} 步${h.modifiedAt ? ` · ${h.modifiedAt}` : ''}`;
+      const key = sessionHitKey(h);
       return `
         <div class="row clickable" data-hit-idx="${idx}" data-tip="${esc(hitTip)}">
+          <input type="checkbox" class="session-hit-check" data-hit-check="${idx}" aria-label="选择会话" ${selected.has(key) ? 'checked' : ''}>
           <div class="who">
             <div class="name" data-no-i18n>${esc(h.title || h.cascadeId || '未命名')}</div>
             ${hasQuery && h.snippet ? `<div class="sub hit-snippet" data-no-i18n>${esc(h.snippet)}</div>` : ''}
           </div>
           <span class="badge">${esc(h.account || h.instanceId)}</span>
+          <button type="button" class="text ghost" data-hit-handoff="${idx}">交接</button>
         </div>`;
     }).join('') : renderEmptyState(hasQuery ? '未找到匹配会话' : '暂无历史会话');
+
+    const bar = $('session-batch-bar');
+    if (bar) {
+      bar.hidden = hits.length === 0;
+      const countEl = $('session-selected-count');
+      if (countEl) countEl.textContent = `已选 ${selected.size} 条`;
+      const loadState = $('session-load-state');
+      if (loadState) loadState.textContent = `已加载 ${hits.length} 条`;
+      const loadMore = $('session-load-more');
+      if (loadMore) loadMore.hidden = !state.sessionPage?.hasMore;
+      const selectAll = $('session-select-all');
+      if (selectAll) {
+        const pageKeys = hits.map(sessionHitKey);
+        const chosen = pageKeys.filter((k) => selected.has(k)).length;
+        selectAll.checked = pageKeys.length > 0 && chosen === pageKeys.length;
+        selectAll.indeterminate = chosen > 0 && chosen < pageKeys.length;
+      }
+    }
     syncActiveTipAfterRender();
+  }
+
+  function sessionHitKey(hit) {
+    return `${hit?.instanceId || 'all'}|${hit?.cascadeId || ''}`;
   }
 
   // ---- 视图 4：体检与窗口注入 ----
@@ -5479,6 +5522,69 @@
     }
   }
 
+  async function copySessionHandoff(hit) {
+    if (!hit?.cascadeId) return;
+    const q = new URLSearchParams({
+      cascadeId: hit.cascadeId,
+      instance: hit.instanceId || 'all',
+      mode: 'handoff',
+      redact: '1',
+      lang: isEnglishUI() ? 'en' : 'zh',
+    }).toString();
+    try {
+      const res = await api('/api/conversation/export?' + q);
+      const md = res?.export?.markdown || '';
+      if (!md) throw new Error('导出内容为空');
+      await copyText(md, '交接简报');
+    } catch (e) {
+      showStatus('生成交接简报失败：' + humanizeError(e), 'err');
+    }
+  }
+
+  async function exportSelectedSessions(mode) {
+    const items = Array.from(state.sessionSelected || [])
+      .map((key) => {
+        const idx = key.indexOf('|');
+        return { instanceId: key.slice(0, idx), cascadeId: key.slice(idx + 1) };
+      })
+      .filter((it) => it.instanceId && it.cascadeId);
+    if (!items.length) {
+      showStatus('请先选择要导出的会话', 'warn');
+      return;
+    }
+    try {
+      const res = await fetch('/api/sessions/export', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(HUB_TOKEN ? { 'X-AgyMate-Token': HUB_TOKEN } : {}),
+        },
+        body: JSON.stringify({
+          items,
+          mode,
+          redact: true,
+          lang: isEnglishUI() ? 'en' : 'zh',
+        }),
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(text || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `agymate-sessions-${new Date().toISOString().replace(/[:T]/g, '-').slice(0, 19)}.zip`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showStatus(`已导出 ${items.length} 条会话`, 'ok');
+    } catch (e) {
+      showStatus('批量导出失败：' + humanizeError(e), 'err');
+    }
+  }
+
   function renderTurnCurveAndListHTML(detail, maxTok) {
     const exportBar = renderExportToolbarHTML(detail?.cascadeId, detail?.instanceId);
     const restoredHtml = renderRestoredTranscriptHTML(detail);
@@ -6161,8 +6267,39 @@
         return;
       }
 
+      const hitCheck = e.target.closest('input[data-hit-check]');
+      if (hitCheck) {
+        const h = state.sessions?.hits?.[Number(hitCheck.dataset.hitCheck)];
+        if (h) {
+          const key = sessionHitKey(h);
+          if (hitCheck.checked) state.sessionSelected.add(key);
+          else state.sessionSelected.delete(key);
+          renderSessions();
+        }
+        return;
+      }
+
+      const selectAll = e.target.closest('#session-select-all');
+      if (selectAll) {
+        const hits = state.sessions?.hits || [];
+        for (const h of hits) {
+          const key = sessionHitKey(h);
+          if (selectAll.checked) state.sessionSelected.add(key);
+          else state.sessionSelected.delete(key);
+        }
+        renderSessions();
+        return;
+      }
+
+      const handoffBtn = e.target.closest('button[data-hit-handoff]');
+      if (handoffBtn) {
+        const h = state.sessions?.hits?.[Number(handoffBtn.dataset.hitHandoff)];
+        if (h) await copySessionHandoff(h);
+        return;
+      }
+
       const hitRow = e.target.closest('[data-hit-idx]');
-      if (hitRow && !e.target.closest('button')) {
+      if (hitRow && !e.target.closest('button, input')) {
         const h = state.sessions?.hits?.[Number(hitRow.dataset.hitIdx)];
         showSessionHitDetailModal(h);
         return;
@@ -7021,8 +7158,11 @@
     // 会话检索提交
     $('session-search-form').addEventListener('submit', (e) => {
       e.preventDefault();
-      loadSessions();
+      loadSessions(true);
     });
+    $('session-load-more')?.addEventListener('click', () => loadSessions(false));
+    $('session-export-digest')?.addEventListener('click', () => exportSelectedSessions('digest'));
+    $('session-export-handoff')?.addEventListener('click', () => exportSelectedSessions('handoff'));
 
     // 体检页操作
     $('btn-doctor-fix').addEventListener('click', async () => {

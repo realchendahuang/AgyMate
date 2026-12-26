@@ -4844,3 +4844,39 @@ html.desktop-panel .mobile-nav-bar .mnav-btn {
     overflow: visible !important;
   }
 }
+
+/* Session library batch toolbar */
+.session-batch-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line-2);
+  color: var(--muted);
+  font-size: 12px;
+}
+.session-batch-bar[hidden] {
+  display: none;
+}
+.session-select-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+.session-selected-count,
+.session-load-state {
+  font-variant-numeric: tabular-nums;
+}
+.session-batch-spacer {
+  flex: 1;
+}
+.session-hit-check {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+  flex: none;
+  cursor: pointer;
+}

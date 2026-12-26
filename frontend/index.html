@@ -365,6 +365,15 @@
               <button type="submit" class="text primary">搜索</button>
             </form>
             <div class="list" id="session-hits"></div>
+            <div class="session-batch-bar" id="session-batch-bar" hidden>
+              <label class="session-select-all"><input type="checkbox" id="session-select-all"> 全选本页</label>
+              <span class="session-selected-count" id="session-selected-count">已选 0 条</span>
+              <span class="session-load-state" id="session-load-state"></span>
+              <button type="button" class="text ghost" id="session-load-more" hidden>加载更多</button>
+              <span class="session-batch-spacer"></span>
+              <button type="button" class="text ghost" id="session-export-digest">导出 Markdown</button>
+              <button type="button" class="text ghost" id="session-export-handoff">导出交接简报</button>
+            </div>
           </div>
         </section>
 
