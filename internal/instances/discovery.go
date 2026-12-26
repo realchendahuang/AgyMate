@@ -30,7 +30,7 @@ type HubInfo struct {
 	HTTPPort  int    `json:"httpPort"`
 	HTTPSPort int    `json:"httpsPort"`
 	LSVersion string `json:"lsVersion"`
-	CSRFToken string `json:"csrfToken"`
+	CSRFToken string `json:"-"`
 	FilePath  string `json:"filePath,omitempty"`
 }
 

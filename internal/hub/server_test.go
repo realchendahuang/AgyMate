@@ -181,8 +181,8 @@ exit 2
 		t.Fatalf("unexpected colab snapshot: %+v", snap)
 	}
 
-	// GET /api/overview reflects default 0 (auto) subscription baseline and cached Colab status
-	ovResp, err := http.Get(ts.URL + "/api/overview")
+	// GET /api/overview requires the local token and reflects default 0 (auto) baseline.
+	ovResp, err := authedRequest(http.MethodGet, ts.URL+"/api/overview", nil, srv.AuthToken())
 	if err != nil {
 		t.Fatalf("GET /api/overview failed: %v", err)
 	}
@@ -328,7 +328,7 @@ func TestHubSandboxedIframeCORSAndPreflight(t *testing.T) {
 		t.Fatalf("expected Access-Control-Allow-Methods to include PUT, got %q", acam)
 	}
 
-	// 2. Actual GET with Origin: null
+	// 2. Null-origin GET without a token must not read sensitive overview data.
 	getReq, err := http.NewRequest(http.MethodGet, ts.URL+"/api/overview", nil)
 	if err != nil {
 		t.Fatalf("NewRequest GET failed: %v", err)
@@ -339,11 +339,30 @@ func TestHubSandboxedIframeCORSAndPreflight(t *testing.T) {
 		t.Fatalf("GET /api/overview failed: %v", err)
 	}
 	getResp.Body.Close()
-	if getResp.StatusCode != http.StatusOK {
-		t.Fatalf("GET expected 200 OK, got %d", getResp.StatusCode)
+	if getResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("GET without token expected 401, got %d", getResp.StatusCode)
 	}
-	if acao := getResp.Header.Get("Access-Control-Allow-Origin"); acao != "null" {
-		t.Fatalf("GET expected Access-Control-Allow-Origin=null, got %q", acao)
+	if acao := getResp.Header.Get("Access-Control-Allow-Origin"); acao != "" {
+		t.Fatalf("GET without token must not grant CORS, got %q", acao)
+	}
+
+	// 2b. The sandboxed Magpie iframe may still read overview with the local token.
+	authedReq, err := http.NewRequest(http.MethodGet, ts.URL+"/api/overview", nil)
+	if err != nil {
+		t.Fatalf("NewRequest authed GET failed: %v", err)
+	}
+	authedReq.Header.Set("Origin", "null")
+	authedReq.Header.Set("X-AgyMate-Token", srv.AuthToken())
+	authedResp, err := client.Do(authedReq)
+	if err != nil {
+		t.Fatalf("authed GET /api/overview failed: %v", err)
+	}
+	authedResp.Body.Close()
+	if authedResp.StatusCode != http.StatusOK {
+		t.Fatalf("authed GET expected 200 OK, got %d", authedResp.StatusCode)
+	}
+	if acao := authedResp.Header.Get("Access-Control-Allow-Origin"); acao != "null" {
+		t.Fatalf("authed GET expected Access-Control-Allow-Origin=null, got %q", acao)
 	}
 
 	// 3. Evil external origin must remain blocked
@@ -778,7 +797,7 @@ func TestHubAccountGroupingOfflineQuotaAndColabOAuthRoutes(t *testing.T) {
 	defer ts.Close()
 
 	// Verify /api/overview groups main + ide into 1 dev@gmail.com AccountView with cached quota.
-	ovResp, err := http.Get(ts.URL + "/api/overview")
+	ovResp, err := authedRequest(http.MethodGet, ts.URL+"/api/overview", nil, srv.AuthToken())
 	if err != nil {
 		t.Fatalf("GET /api/overview: %v", err)
 	}
