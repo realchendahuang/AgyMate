@@ -2,6 +2,11 @@
 
 All notable changes to AgyMate are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Cross-instance session library**: paginated `GET /api/sessions` (`offset` / `hasMore`) and token-protected `POST /api/sessions/export` that bundles selected conversations into a redacted ZIP of Markdown files. The Sessions view now supports page selection, batch Markdown/handoff export, per-row handoff copy and incremental "load more".
+
 ## [0.10.0] - 2026-12-26
 
 ### Changed
