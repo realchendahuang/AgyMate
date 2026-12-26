@@ -326,7 +326,7 @@ func cmdDockResearch() *cobra.Command {
 	cmd.Flags().StringVar(&gem, "gem", "", "Gem 名称")
 	cmd.Flags().Float64Var(&timeoutMin, "timeout", 30, "等待/单任务超时（分钟）")
 	cmd.Flags().BoolVar(&allowLegacy, "allow-legacy", false, "即使 legacy Python 任务在跑也启动")
-	cmd.Flags().BoolVar(&watch, "watch", false, "等待完成并写 INDEX.md")
+	cmd.Flags().BoolVar(&watch, "watch", true, "等待完成并写 INDEX.md（--watch=false 可异步）")
 	cmd.Flags().BoolVar(&local, "local", false, "在本进程运行（不经 Hub）")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 输出")
 	return cmd
