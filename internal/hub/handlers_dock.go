@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/realchendahuang/AgyMate/internal/config"
 	"github.com/realchendahuang/AgyMate/internal/dock"
@@ -74,7 +75,12 @@ func (s *Server) handleGeminiDockFleet(w http.ResponseWriter, r *http.Request) {
 			limit = n
 		}
 	}
-	snap := s.fleetCollector.Collect(refresh, limit)
+	legacy := s.fleetCollector.Collect(refresh, limit)
+	native := dock.NativeSnapshotToFleet(s.dockMgr.Snapshot(r.Context(), false), time.Now())
+	snap := dock.MergeFleetSnapshots(native, legacy)
+	if refresh {
+		s.broadcast("dock")
+	}
 	writeJSON(w, http.StatusOK, snap)
 }
 

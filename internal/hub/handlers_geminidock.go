@@ -228,6 +228,23 @@ func (s *Server) handleGeminiDockTaskCancel(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// Native AgyMate Dock tasks are cancelled in-process; legacy GeminiDock
+	// tasks still fall back to the CLI bridge during the migration window.
+	if _, ok := s.dockMgr.FindTask(id); ok {
+		stopped, err := s.dockMgr.StopTask(r.Context(), id, "")
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.broadcast("dock")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":      true,
+			"stopped": stopped,
+			"result":  dock.CLIActionResult{OK: true, Command: "dock.cancel"},
+			"dock":    s.dockMgr.Snapshot(r.Context(), false),
+		})
+		return
+	}
 	res, err := s.getCLIBridge().CancelTask(r.Context(), id)
 	s.broadcast("dock")
 	writeCLIActionResponse(w, res, err)
@@ -251,6 +268,19 @@ func (s *Server) handleGeminiDockTaskSteer(w http.ResponseWriter, r *http.Reques
 	}
 	if err := dock.ValidateSteerMessage(req.Message); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if _, ok := s.dockMgr.FindTask(id); ok {
+		if err := s.dockMgr.SteerTask(r.Context(), id, "", req.Message); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.broadcast("dock")
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"result": dock.CLIActionResult{OK: true, Command: "dock.steer"},
+			"dock":   s.dockMgr.Snapshot(r.Context(), false),
+		})
 		return
 	}
 	res, err := s.getCLIBridge().SteerTask(r.Context(), id, req.Message)

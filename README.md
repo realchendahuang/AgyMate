@@ -173,6 +173,12 @@ agymate dock steer --conv-id <conv_id> --dir <project-dir> --text "Switch focus 
 agymate dock conv-health --conv-id <conv_id> [--json]
 agymate dock rename-conv --conv-id <conv_id> --title "<title>"
 agymate dock mcp                                      # Zero-dependency Pure Go stdio MCP server
+agymate dock batch --spec tasks.json [--watch]        # Native concurrent batch (Hub-owned)
+agymate dock watch --batch <batch-id> [--json]        # Wait for a batch or task set
+agymate dock cancel --task <task-id> | --batch <id>   # Cancel a native task/batch
+agymate dock status --fleet [--json]                  # Merged native + legacy GeminiDock view
+agymate dock migrate-legacy [--dry-run]               # Import /tmp GeminiDock state into persistent native state
+agymate dock install-shim [--dry-run]                 # Route geminidock/grun core commands to AgyMate
 
 # Health audit, cache & floating window HUD
 agymate launch [workspace] [--ide] [--no-cdp] [--restart] [--install-app]   # Launch official Antigravity with floating HUD

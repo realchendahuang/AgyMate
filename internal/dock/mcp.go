@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/realchendahuang/AgyMate/internal/version"
 )
@@ -39,12 +40,13 @@ type mcpError struct {
 // MCPServer exposes Pure Go native Gemini.app Task mode tools over stdio JSON-RPC 2.0.
 // Register via `agymate dock mcp` in Antigravity / Codex / Claude Code / Cursor.
 type MCPServer struct {
-	engine *Engine
+	engine  *Engine
+	manager *Manager
 }
 
 // NewMCPServer constructs a stdio MCP server backed by engine.
 func NewMCPServer(engine *Engine) *MCPServer {
-	return &MCPServer{engine: engine}
+	return &MCPServer{engine: engine, manager: NewManager(engine.cfg)}
 }
 
 // ServeStdio serves newline-delimited JSON-RPC 2.0 requests on os.Stdin/os.Stdout.
@@ -276,6 +278,51 @@ func dockMCPTools() []map[string]any {
 				"required": []string{"dir"},
 			},
 		},
+		{
+			"name":        "batch",
+			"description": "原生并发派发一批任务；spec 支持 {\"tasks\":[...],\"max_concurrent\":N} 或任务数组。",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"spec":           map[string]any{"type": "object", "description": "batch 规格（tasks 数组 / batch_id / max_concurrent）"},
+					"max_concurrent": map[string]any{"type": "number", "description": "覆盖最大并发数，默认 4"},
+				},
+				"required": []string{"spec"},
+			},
+		},
+		{
+			"name":        "watch",
+			"description": "等待一个 batch 完成并返回最终状态。",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"batch_id":    map[string]any{"type": "string", "description": "batch ID"},
+					"timeout_min": map[string]any{"type": "number", "description": "超时分钟数，默认 30", "default": 30},
+				},
+				"required": []string{"batch_id"},
+			},
+		},
+		{
+			"name":        "cancel",
+			"description": "取消一个原生 Dock 任务。",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"task_id": map[string]any{"type": "string", "description": "任务 ID"},
+				},
+				"required": []string{"task_id"},
+			},
+		},
+		{
+			"name":        "batches",
+			"description": "列出最近的原生 batch 状态。",
+			"inputSchema": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"limit": map[string]any{"type": "number", "description": "返回条数，默认 20", "default": 20},
+				},
+			},
+		},
 	}
 }
 
@@ -372,6 +419,59 @@ func (s *MCPServer) callTool(ctx context.Context, name string, args map[string]a
 			return mcpToolErr(string(raw)), false
 		}
 		return mcpToolOK(string(raw)), false
+
+	case "batch":
+		rawSpec, ok := args["spec"]
+		if !ok {
+			return mcpToolErr("batch 需要提供 spec"), false
+		}
+		raw, err := json.Marshal(rawSpec)
+		if err != nil {
+			return mcpToolErr("spec 无法序列化: " + err.Error()), false
+		}
+		spec, err := ParseBatchSpec(raw)
+		if err != nil {
+			return mcpToolErr(err.Error()), false
+		}
+		if mc := int(mcpFloat(args, "max_concurrent", 0)); mc > 0 {
+			spec.MaxConcurrent = mc
+		}
+		manifest, err := s.manager.StartBatch(ctx, spec)
+		if err != nil {
+			return mcpToolErr("batch 启动失败: " + err.Error()), false
+		}
+		out, _ := json.MarshalIndent(manifest, "", "  ")
+		return mcpToolOK(string(out)), true
+
+	case "watch":
+		batchID := mcpStr(args, "batch_id")
+		if batchID == "" {
+			return mcpToolErr("watch 需要提供 batch_id"), false
+		}
+		timeout := time.Duration(mcpFloat(args, "timeout_min", 30) * float64(time.Minute))
+		status, err := s.manager.WatchBatch(ctx, batchID, timeout)
+		if err != nil {
+			return mcpToolErr("watch 失败: " + err.Error()), false
+		}
+		out, _ := json.MarshalIndent(status, "", "  ")
+		return mcpToolOK(string(out)), false
+
+	case "cancel":
+		taskID := mcpStr(args, "task_id")
+		if taskID == "" {
+			return mcpToolErr("cancel 需要提供 task_id"), false
+		}
+		stopped, err := s.manager.StopTask(ctx, taskID, "")
+		if err != nil {
+			return mcpToolErr("取消失败: " + err.Error()), false
+		}
+		out, _ := json.MarshalIndent(map[string]any{"ok": true, "task_id": taskID, "stopped": stopped}, "", "  ")
+		return mcpToolOK(string(out)), false
+
+	case "batches":
+		limit := int(mcpFloat(args, "limit", 20))
+		out, _ := json.MarshalIndent(s.manager.ListBatches(limit), "", "  ")
+		return mcpToolOK(string(out)), false
 
 	default:
 		return nil, true

@@ -27,6 +27,8 @@ type Manager struct {
 	cachedSnapAt    time.Time
 	runningCancels  map[string]context.CancelFunc
 	runningSteerMap map[string]string
+	batchMu         sync.Mutex
+	batchCancels    map[string]context.CancelFunc
 }
 
 // NewManager constructs a thread-safe Manager backed by a Pure Go Engine.
@@ -36,6 +38,7 @@ func NewManager(cfg EngineConfig) *Manager {
 		enabled:         true,
 		runningCancels:  map[string]context.CancelFunc{},
 		runningSteerMap: map[string]string{},
+		batchCancels:    map[string]context.CancelFunc{},
 	}
 	m.engine = NewEngine(m.wrapEngineConfig(cfg))
 	return m
@@ -82,6 +85,9 @@ func (m *Manager) Configure(enabled bool, cfg EngineConfig) {
 		strings.TrimSpace(cfg.HelperBin) != strings.TrimSpace(m.cfg.HelperBin)
 	m.cfg = cfg
 	m.engine = NewEngine(m.wrapEngineConfig(cfg))
+	if m.batchCancels == nil {
+		m.batchCancels = map[string]context.CancelFunc{}
+	}
 	m.cachedSnap = nil
 	m.cachedSnapAt = time.Time{}
 	if stateChanged {

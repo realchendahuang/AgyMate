@@ -33,7 +33,7 @@ func cmdDock() *cobra.Command {
 		Long: "把 macOS 本机 /Applications/Gemini.app（任务模式）封装为纯后台、零弹窗的原生 CLI 与 stdio MCP 子代理。\n" +
 			"支持复用会话池、两级公平派发锁、自动续跑、五段式质量门禁、草稿防丢重启与跨端通知。",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runDockStatus(false, false)
+			return runDockStatus(false, false, false)
 		},
 	}
 
@@ -56,29 +56,40 @@ func cmdDock() *cobra.Command {
 		cmdDockConvActivity(),
 		cmdDockRenameConv(),
 		cmdDockReadModel(),
+		cmdDockBatch(),
+		cmdDockWatch(),
+		cmdDockCancel(),
+		cmdDockBatches(),
 		cmdDockDismissBackup(),
 		cmdDockDump(),
 		cmdDockMCP(),
 		cmdDockPrintMCPConfig(),
+		cmdDockInstallShim(),
+		cmdDockMigrateLegacy(),
 	)
 	return root
 }
 
 func cmdDockRun() *cobra.Command {
 	var (
-		dir             string
-		briefPath       string
-		briefText       string
-		convID          string
-		convTitle       string
-		appTag          string
-		line            string
-		steerFile       string
-		qualityGate     bool
-		timeoutMin      float64
-		pollSec         float64
-		allowFolderMenu bool
-		allowOpenPanel  bool
+		dir              string
+		briefPath        string
+		briefText        string
+		convID           string
+		convTitle        string
+		appTag           string
+		line             string
+		steerFile        string
+		qualityGate      bool
+		timeoutMin       float64
+		pollSec          float64
+		allowFolderMenu  bool
+		allowOpenPanel   bool
+		compatTier       string
+		compatProfile    string
+		compatModel      string
+		compatLockNeon   bool
+		compatNoFallback bool
 	)
 	cmd := &cobra.Command{
 		Use:   "run",
@@ -92,6 +103,9 @@ func cmdDockRun() *cobra.Command {
 				} else {
 					timeoutMin = dock.DefaultTimeoutMin
 				}
+			}
+			if compatTier != "" || compatProfile != "" || compatModel != "" || compatLockNeon || compatNoFallback {
+				fmt.Fprintln(os.Stderr, "提示：原生 Dock 使用 Gemini.app 当前模型档位；--tier/--profile/--model/--lock-neon/--no-fallback 仅记录，不切换模型。")
 			}
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
@@ -110,6 +124,8 @@ func cmdDockRun() *cobra.Command {
 				PollSec:         pollSec,
 				AllowFolderMenu: allowFolderMenu,
 				AllowOpenPanel:  allowOpenPanel,
+				RequestedTier:   compatTier,
+				Profile:         compatProfile,
 			})
 			if res.ExitCode == dock.ExitOK {
 				fmt.Println(res.ResultPath)
@@ -134,6 +150,11 @@ func cmdDockRun() *cobra.Command {
 	cmd.Flags().Float64Var(&pollSec, "poll", dock.DefaultPollSec, "轮询 result.md 间隔秒数")
 	cmd.Flags().BoolVar(&allowFolderMenu, "allow-folder-menu", false, "无空闲槽位时允许短暂弹文件夹菜单建槽")
 	cmd.Flags().BoolVar(&allowOpenPanel, "allow-open-panel", false, "未连目录时允许回退系统文件选择框")
+	cmd.Flags().StringVar(&compatTier, "tier", "", "兼容 GeminiDock：请求档位（原生引擎使用 Gemini.app 当前档位）")
+	cmd.Flags().StringVar(&compatProfile, "profile", "", "兼容 GeminiDock：能力 Profile（原生引擎记录但不切换）")
+	cmd.Flags().StringVar(&compatModel, "model", "", "兼容 GeminiDock：模型名（原生引擎记录但不切换）")
+	cmd.Flags().BoolVar(&compatLockNeon, "lock-neon", false, "兼容 GeminiDock：锁定 Neon（原生引擎忽略）")
+	cmd.Flags().BoolVar(&compatNoFallback, "no-fallback", false, "兼容 GeminiDock：禁用降级（原生引擎忽略）")
 	return cmd
 }
 
@@ -183,7 +204,10 @@ func cmdDockFollowup() *cobra.Command {
 	return cmd
 }
 
-func runDockStatus(showAll, asJSON bool) error {
+func runDockStatus(showAll, asJSON, fleetMode bool) error {
+	if fleetMode {
+		return runDockFleetStatus(asJSON)
+	}
 	cfg := loadCfg()
 	mgr := dock.NewManager(dock.EngineConfig{
 		StateDir:        cfg.Dock.StateDir,
@@ -269,16 +293,17 @@ func runDockStatus(showAll, asJSON bool) error {
 }
 
 func cmdDockStatus() *cobra.Command {
-	var showAll, asJSON bool
+	var showAll, asJSON, fleetMode bool
 	cmd := &cobra.Command{
 		Use:   "status",
 		Short: "查看当前排队、运行中及最近任务与槽位池状态",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			return runDockStatus(showAll, asJSON)
+			return runDockStatus(showAll, asJSON, fleetMode)
 		},
 	}
 	cmd.Flags().BoolVar(&showAll, "all", false, "显示全部历史任务记录")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
+	cmd.Flags().BoolVar(&fleetMode, "fleet", false, "合并显示原生与遗留 GeminiDock 任务（迁移期）")
 	return cmd
 }
 
@@ -715,7 +740,7 @@ func cmdDockDump() *cobra.Command {
 func cmdDockMCP() *cobra.Command {
 	return &cobra.Command{
 		Use:   "mcp",
-		Short: "启动纯 Go 零依赖 stdio MCP Server（暴露 dispatch / followup / status / pool_status / resolve_mount）",
+		Short: "启动纯 Go 零依赖 stdio MCP Server（dispatch / followup / status / pool_status / resolve_mount / batch / watch / cancel / batches）",
 		RunE: func(_ *cobra.Command, _ []string) error {
 			cfg := loadCfg()
 			eng := newDockEngineFromConfig(cfg)

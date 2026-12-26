@@ -174,6 +174,12 @@ type TaskState struct {
 	AppTag                  string   `json:"app_tag,omitempty"`
 	ConvTitle               string   `json:"conv_title,omitempty"`
 	TaskID                  string   `json:"task_id"`
+	BatchID                 string   `json:"batch_id,omitempty"`
+	Profile                 string   `json:"profile,omitempty"`
+	RequestedTier           string   `json:"requested_tier,omitempty"`
+	ResolvedTier            string   `json:"resolved_tier,omitempty"`
+	ActualModel             string   `json:"actual_model,omitempty"`
+	FallbackFrom            string   `json:"fallback_from,omitempty"`
 	PID                     int      `json:"pid"`
 	Status                  string   `json:"status"`    // queued | dispatching | running | done | failed | timeout | cancelled | exited
 	AppState                string   `json:"app_state"` // queued | working | needs_attention | stopped_retrying | done | failed | lost
@@ -371,6 +377,9 @@ type RunOptions struct {
 	AllowFolderMenu bool
 	AllowOpenPanel  bool
 	ManagedByHub    bool
+	BatchID         string
+	Profile         string
+	RequestedTier   string
 }
 
 // RunResult summarizes the outcome of Engine.Run.
