@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+func legacyPythonTasksActive() bool {
+	return NewFleetCollector("").Collect(true, 1).ActiveCount > 0
+}
+
 // ChatOptions configures a lightweight Gemini.app chat turn (no project task dir).
 type ChatOptions struct {
 	Dir         string
@@ -54,6 +58,9 @@ func (e *Engine) RunChat(ctx context.Context, opts ChatOptions) ChatResult {
 	timeoutMin := opts.TimeoutMin
 	if timeoutMin <= 0 {
 		timeoutMin = DefaultTimeoutMin
+	}
+	if !opts.NewConv && legacyPythonTasksActive() {
+		opts.NewConv = true
 	}
 	deadline := time.Now().Add(time.Duration(timeoutMin * float64(time.Minute)))
 	dir := ""
@@ -187,6 +194,9 @@ func (e *Engine) RunMedia(ctx context.Context, opts MediaOptions) MediaResult {
 	timeoutMin := opts.TimeoutMin
 	if timeoutMin <= 0 {
 		timeoutMin = DefaultTimeoutMin
+	}
+	if !opts.NewConv && legacyPythonTasksActive() {
+		opts.NewConv = true
 	}
 	deadline := time.Now().Add(time.Duration(timeoutMin * float64(time.Minute)))
 
