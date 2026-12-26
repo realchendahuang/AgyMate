@@ -4536,6 +4536,295 @@ html.desktop-panel .mobile-nav-bar .mnav-btn {
   color: var(--tone-ink-muted);
 }
 
+/* ==========================================================================
+ * AGY Updater Assistant Card & GeminiDock Deep Control Plane (Tone UI v1.3)
+ * ========================================================================== */
+.updater-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 16px;
+  margin-bottom: 14px;
+  border-radius: var(--tone-radius-lg);
+  corner-shape: var(--tone-corner-shape);
+  border: 1px solid var(--tone-border);
+  background: var(--tone-bg-surface);
+  box-shadow: var(--tone-shadow-card);
+  font-size: var(--tone-text-sm);
+}
+:is(.dark, [data-theme="dark"], [data-tone-mode="dark"]) .updater-card {
+  box-shadow: var(--tone-specular-top), var(--tone-shadow-xs);
+}
+.updater-card.is-ok {
+  padding: 9px 14px;
+  gap: 6px;
+  background: var(--tone-bg-subtle);
+  box-shadow: none;
+}
+.updater-card.is-warn {
+  border-color: var(--tone-warning-border);
+  background: var(--tone-warning-soft);
+}
+.updater-card.is-err {
+  border-color: var(--tone-danger-border);
+  background: var(--tone-danger-soft);
+}
+.updater-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.updater-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.updater-head-left b {
+  font-size: var(--tone-text-sm);
+  font-weight: 600;
+  color: var(--tone-ink);
+}
+.updater-meta {
+  font-size: var(--tone-text-xs);
+  color: var(--tone-ink-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.updater-acts {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  flex: none;
+}
+.updater-issues {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.updater-issue-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--tone-radius-md);
+  corner-shape: var(--tone-corner-shape);
+  background: var(--tone-bg-surface);
+  border: 1px solid var(--tone-border-subtle);
+  font-size: var(--tone-text-xs);
+}
+.updater-issue-item strong {
+  color: var(--tone-ink);
+  font-weight: 600;
+}
+.updater-issue-item span {
+  color: var(--tone-ink-secondary);
+}
+.updater-cmd-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.updater-cmd-row .dock-alert-cmd {
+  margin-top: 0;
+  flex: 1 1 240px;
+}
+
+/* ---- GeminiDock Deep Control Plane ---- */
+.dock-cp-tabs {
+  margin-bottom: 12px;
+}
+.dock-cp-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.dock-cp-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--tone-radius-lg);
+  corner-shape: var(--tone-corner-shape);
+  border: 1px solid var(--tone-border);
+  background: var(--tone-bg-surface);
+  box-shadow: var(--tone-shadow-card);
+}
+:is(.dark, [data-theme="dark"], [data-tone-mode="dark"]) .dock-cp-card {
+  box-shadow: var(--tone-specular-top), var(--tone-shadow-xs);
+}
+.dock-cp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dock-cp-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.dock-cp-head-left b {
+  font-size: var(--tone-text-sm);
+  font-weight: 600;
+  color: var(--tone-ink);
+}
+.dock-cp-sub {
+  font-size: var(--tone-text-xs);
+  color: var(--tone-ink-secondary);
+}
+.dock-cp-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.dock-cp-mode-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--tone-radius-md);
+  corner-shape: var(--tone-corner-shape);
+  background: var(--tone-bg-subtle);
+  border: 1px solid var(--tone-border-subtle);
+}
+.dock-cp-mode-btn {
+  border: 0;
+  background: transparent;
+  color: var(--tone-ink-secondary);
+  font-size: var(--tone-text-xs);
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: var(--tone-radius-sm);
+  corner-shape: var(--tone-corner-shape);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+.dock-cp-mode-btn:hover:not(:disabled) {
+  color: var(--tone-ink);
+}
+.dock-cp-mode-btn.on {
+  background: var(--tone-bg-surface);
+  color: var(--tone-ink);
+  box-shadow: var(--tone-shadow-xs);
+  font-weight: 600;
+}
+.dock-cp-mode-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.dock-cp-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.dock-cp-toolbar-left,
+.dock-cp-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dock-cp-gc-box {
+  padding: 10px 12px;
+  border-radius: var(--tone-radius-md);
+  corner-shape: var(--tone-corner-shape);
+  background: var(--tone-bg-subtle);
+  border: 1px solid var(--tone-border-subtle);
+  font-size: var(--tone-text-xs);
+  color: var(--tone-ink-secondary);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dock-cp-gc-box strong {
+  color: var(--tone-ink);
+  font-weight: 600;
+}
+.dock-conv-preview-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 3px 8px;
+  border-radius: var(--tone-radius-sm);
+  corner-shape: var(--tone-corner-shape);
+  border: 1px solid var(--tone-border-subtle);
+  background: var(--tone-bg-subtle);
+  color: var(--tone-ink-secondary);
+  font-size: var(--tone-text-xs);
+  cursor: pointer;
+  max-width: 100%;
+  text-align: left;
+}
+.dock-conv-preview-btn:hover {
+  border-color: var(--tone-border);
+  color: var(--tone-ink);
+}
+.dock-conv-preview-snippet {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 460px;
+}
+.dock-conv-preview-full {
+  margin-top: 6px;
+  padding: 9px 11px;
+  border-radius: var(--tone-radius-md);
+  corner-shape: var(--tone-corner-shape);
+  background: var(--tone-bg-subtle);
+  border: 1px solid var(--tone-border-subtle);
+  font-family: var(--tone-font-mono);
+  font-size: var(--tone-text-xs);
+  color: var(--tone-ink);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+.dock-skills-search {
+  width: 240px;
+  max-width: 60vw;
+}
+.dock-skill-paths {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+  font-size: var(--tone-text-xs);
+  color: var(--tone-ink-muted);
+}
+.dock-skill-path-chip {
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: bottom;
+}
+
+@media (max-width: 760px) {
+  .dock-conv-preview-snippet {
+    max-width: 240px;
+  }
+  .dock-skills-search {
+    width: 100%;
+    max-width: 100%;
+  }
+}
+
 @media print {
   .sidebar,
   .page-top,
