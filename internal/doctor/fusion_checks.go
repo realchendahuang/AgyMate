@@ -3,7 +3,6 @@ package doctor
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"time"
 
@@ -17,10 +16,17 @@ var (
 		return updater.Diagnose(ctx, opts)
 	}
 	cliToolchainStatusFn = func() dock.FleetToolchain {
-		return dock.NewCLIBridge("").ToolchainStatus()
+		return dock.FleetToolchain{
+			Installed: true,
+			BinDir:    "builtin",
+			Commands:  map[string]string{"agymate": "native"},
+		}
 	}
 	fleetCollectFn = func() dock.FleetSnapshot {
 		return dock.NewFleetCollector("").Collect(false, 5)
+	}
+	guardianStatusFn = func() *dock.FleetGuardianSnapshot {
+		return dock.GuardianStatusSnapshot()
 	}
 )
 
@@ -112,14 +118,13 @@ func buildAgyUpdaterCheck(cfg config.Config) CheckResult {
 func buildGeminiDockFusionCheck() CheckResult {
 	tc := cliToolchainStatusFn()
 	snap := fleetCollectFn()
+	g := guardianStatusFn()
 
 	c := CheckResult{
 		ID:    "geminidock-fusion",
-		Title: "GeminiDock 工具链与 Guardian 融合",
+		Title: "AgyMate Dock 引擎与 Guardian 融合",
 	}
-
-	g := snap.Guardian
-	guardianMode := "unknown"
+	guardianMode := "managed"
 	guardianRunning := false
 	guardianInstalled := false
 	approvedCount := 0
@@ -133,37 +138,26 @@ func buildGeminiDockFusionCheck() CheckResult {
 		approvedCount = g.ApprovedCount
 		blockedCount = g.BlockedCount
 	}
-
 	if !tc.Installed {
 		c.Status = "warn"
-		c.Summary = "未检测到 geminidock CLI 工具链"
-		c.Detail = fmt.Sprintf("未在 PATH 或 ~/.local/bin 发现 geminidock 命令 · Guardian 运行=%v (模式: %s)", guardianRunning, guardianMode)
+		c.Summary = "原生 Dock 引擎未就绪"
 		return c
 	}
-
-	cmdNames := make([]string, 0, len(tc.Commands))
-	for name := range tc.Commands {
-		cmdNames = append(cmdNames, name)
-	}
-	sort.Strings(cmdNames)
-
 	guardianLabel := "未运行"
 	if guardianRunning {
 		guardianLabel = "运行中"
 	} else if !guardianInstalled {
 		guardianLabel = "未安装"
 	}
-
 	if guardianInstalled && !guardianRunning {
 		c.Status = "warn"
-		c.Summary = fmt.Sprintf("工具链已就绪 (%d 项) · Guardian 已安装但未运行（模式: %s）", len(cmdNames), guardianMode)
-		c.Detail = fmt.Sprintf("目录: %s · 命令: %s · 可运行 agymate fleet guardian 检查或重启", tc.BinDir, strings.Join(cmdNames, ", "))
+		c.Summary = fmt.Sprintf("原生 Dock 引擎就绪 · Guardian 已安装但未运行（模式: %s）", guardianMode)
+		c.Detail = "可运行 agymate dock guardian install 或重启 LaunchAgent"
 		return c
 	}
-
 	c.Status = "ok"
-	c.Summary = fmt.Sprintf("工具链已就绪 (%d 项) · Guardian %s（模式: %s · 24h 审批 %d / 拦截 %d）",
-		len(cmdNames), guardianLabel, guardianMode, approvedCount, blockedCount)
-	c.Detail = fmt.Sprintf("目录: %s · 命令: %s · 状态目录: %s", tc.BinDir, strings.Join(cmdNames, ", "), snap.StateDir)
+	c.Summary = fmt.Sprintf("原生 Dock 引擎就绪 · Guardian %s（模式: %s · 24h 审批 %d / 拦截 %d）",
+		guardianLabel, guardianMode, approvedCount, blockedCount)
+	c.Detail = fmt.Sprintf("内置命令: agymate dock · legacy 状态目录: %s", snap.StateDir)
 	return c
 }

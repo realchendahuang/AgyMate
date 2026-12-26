@@ -83,9 +83,11 @@ func TestBuildAgyUpdaterCheck(t *testing.T) {
 func TestBuildGeminiDockFusionCheck(t *testing.T) {
 	origTC := cliToolchainStatusFn
 	origFleet := fleetCollectFn
+	origGuardian := guardianStatusFn
 	t.Cleanup(func() {
 		cliToolchainStatusFn = origTC
 		fleetCollectFn = origFleet
+		guardianStatusFn = origGuardian
 	})
 
 	// 1. Missing toolchain -> warn
@@ -93,7 +95,10 @@ func TestBuildGeminiDockFusionCheck(t *testing.T) {
 		return dock.FleetToolchain{Installed: false, Commands: map[string]string{}}
 	}
 	fleetCollectFn = func() dock.FleetSnapshot {
-		return dock.FleetSnapshot{StateDir: "/tmp/state", Guardian: &dock.FleetGuardianSnapshot{Mode: "balanced"}}
+		return dock.FleetSnapshot{StateDir: "/tmp/state"}
+	}
+	guardianStatusFn = func() *dock.FleetGuardianSnapshot {
+		return &dock.FleetGuardianSnapshot{Mode: "balanced"}
 	}
 	c := buildGeminiDockFusionCheck()
 	if c.ID != "geminidock-fusion" || c.Status != "warn" {
@@ -104,18 +109,18 @@ func TestBuildGeminiDockFusionCheck(t *testing.T) {
 	cliToolchainStatusFn = func() dock.FleetToolchain {
 		return dock.FleetToolchain{
 			Installed: true,
-			BinDir:    "/Users/alice/.local/bin",
-			Commands:  map[string]string{"geminidock": "/Users/alice/.local/bin/geminidock"},
+			BinDir:    "builtin",
+			Commands:  map[string]string{"agymate": "native"},
 		}
 	}
 	fleetCollectFn = func() dock.FleetSnapshot {
-		return dock.FleetSnapshot{
-			StateDir: "/tmp/state",
-			Guardian: &dock.FleetGuardianSnapshot{
-				Mode:                 "balanced",
-				LaunchAgentInstalled: true,
-				Running:              false,
-			},
+		return dock.FleetSnapshot{StateDir: "/tmp/state"}
+	}
+	guardianStatusFn = func() *dock.FleetGuardianSnapshot {
+		return &dock.FleetGuardianSnapshot{
+			Mode:                 "balanced",
+			LaunchAgentInstalled: true,
+			Running:              false,
 		}
 	}
 	c = buildGeminiDockFusionCheck()
@@ -124,16 +129,13 @@ func TestBuildGeminiDockFusionCheck(t *testing.T) {
 	}
 
 	// 3. Installed toolchain + Guardian running -> ok
-	fleetCollectFn = func() dock.FleetSnapshot {
-		return dock.FleetSnapshot{
-			StateDir: "/tmp/state",
-			Guardian: &dock.FleetGuardianSnapshot{
-				Mode:                 "strict",
-				LaunchAgentInstalled: true,
-				Running:              true,
-				ApprovedCount:        12,
-				BlockedCount:         2,
-			},
+	guardianStatusFn = func() *dock.FleetGuardianSnapshot {
+		return &dock.FleetGuardianSnapshot{
+			Mode:                 "strict",
+			LaunchAgentInstalled: true,
+			Running:              true,
+			ApprovedCount:        12,
+			BlockedCount:         2,
 		}
 	}
 	c = buildGeminiDockFusionCheck()

@@ -25,7 +25,7 @@ func cmdDockInstallShim() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "install-shim",
-		Short: "把 geminidock/grun 安装为 AgyMate 原生 Dock 的兼容 shim（未迁完的命令回退 Python）",
+		Short: "把 geminidock/grun/gswarm 安装为原生 AgyMate shim（零 Python 回退）",
 		RunE: func(_ *cobra.Command, _ []string) error {
 			home, err := os.UserHomeDir()
 			if err != nil {
@@ -56,9 +56,9 @@ func cmdDockInstallShim() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&binDir, "bin-dir", "", "安装目录（默认 ~/.local/bin）")
 	cmd.Flags().StringVar(&nativeBin, "native-bin", "", "agymate 可执行文件路径（默认 ~/.local/bin/agymate）")
-	cmd.Flags().StringVar(&legacyBin, "legacy-bin", "", "GeminiDock Python 回退入口（默认 ~/.local/share/geminidock/gemini-app-run）")
+	cmd.Flags().StringVar(&legacyBin, "legacy-bin", "", "旧 GeminiDock 入口（仅用于备份/恢复，不参与执行）")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "只打印将要执行的动作")
-	cmd.Flags().BoolVar(&uninstall, "uninstall", false, "移除 shim 并恢复原 geminidock/grun")
+	cmd.Flags().BoolVar(&uninstall, "uninstall", false, "移除 shim 并恢复原 geminidock/grun 备份")
 	cmd.Flags().BoolVar(&force, "force", false, "即使仍有活跃 Python 任务也强制安装")
 	return cmd
 }
@@ -73,7 +73,16 @@ func installDockShims(binDir, nativeBin, legacyBin string, dryRun, uninstall boo
 		}
 	}
 
-	for _, name := range []string{"geminidock", "grun"} {
+	shims := []struct {
+		name    string
+		content string
+	}{
+		{name: "geminidock", content: dockShimScript(nativeBin, legacyBin)},
+		{name: "grun", content: dockShimScript(nativeBin, legacyBin)},
+		{name: "gswarm", content: swarmShimScript(nativeBin, legacyBin)},
+	}
+	for _, shim := range shims {
+		name := shim.name
 		path := filepath.Join(binDir, name)
 		backup := path + "-legacy"
 
@@ -111,7 +120,7 @@ func installDockShims(binDir, nativeBin, legacyBin string, dryRun, uninstall boo
 			}
 		}
 
-		content := dockShimScript(nativeBin, legacyBin)
+		content := shim.content
 		if dryRun {
 			fmt.Printf("[dry-run] 写入 shim %s -> %s\n", path, nativeBin)
 			continue
@@ -119,69 +128,82 @@ func installDockShims(binDir, nativeBin, legacyBin string, dryRun, uninstall boo
 		if err := writeDockShim(path, content); err != nil {
 			return err
 		}
-		fmt.Printf("已安装 shim %s -> %s（未迁完的子命令回退 %s）\n", path, nativeBin, legacyBin)
+		fmt.Printf("已安装 shim %s -> %s（全部原生，零 Python 回退）\n", path, nativeBin)
 	}
 	if !uninstall {
-		fmt.Println("提示：batch/watch/cancel/status/pool/conv 等已走原生 AgyMate Dock；swarm/nightshift/research/media/gc 等仍回退 GeminiDock Python。")
+		fmt.Println("提示：geminidock/grun/gswarm 全部命令已路由到原生 AgyMate；Python 仅作为旧二进制备份保留，不再参与执行。")
 	}
 	return nil
 }
 
-func dockShimScript(nativeBin, legacyBin string) string {
+func swarmShimScript(nativeBin, legacyBin string) string {
+	_ = legacyBin
 	return fmt.Sprintf(`#!/bin/sh
 # %s
-# Native core commands go to AgyMate Dock; unsupported/advanced commands fall back to GeminiDock.
 NATIVE=%s
-LEGACY=%s
+case "${1:-}" in
+  ""|-h|--help) exec "$NATIVE" swarm --help ;;
+  *) exec "$NATIVE" swarm "$@" ;;
+esac
+`, dockShimMarker, shellQuote(nativeBin))
+}
+
+func dockShimScript(nativeBin, legacyBin string) string {
+	_ = legacyBin
+	return fmt.Sprintf(`#!/bin/sh
+# %s
+# AgyMate native Dock compatibility shim (zero Python fallback).
+NATIVE=%s
 sub="${1:-}"
 case "$sub" in
-  watch|check|pool-status|pool-free|resolve-mount|connect-folder|setup-roots|prepare-pool|conv-health|conv-activity|rename-conv|read-model|dump)
-    exec "$NATIVE" dock "$@" ;;
-  batch)
-    spec=""
-    prev=""
-    for arg in "$@"; do
-      if [ "$prev" = "--spec" ]; then spec="$arg"; fi
-      prev="$arg"
-    done
-    if [ -z "$spec" ] || [ "$spec" = "-" ]; then
-      exec "$LEGACY" "$@"
-    fi
-    if grep -Eq '"(worktree|attachments|attach|profile|tier|model|tool|notebook|gem|mode|new_conv|reuse_conv|lock_neon|no_fallback)"' "$spec" 2>/dev/null; then
-      exec "$LEGACY" "$@"
-    fi
-    exec "$NATIVE" dock "$@" ;;
-  status)
+  "")
+    exec "$NATIVE" dock status ;;
+  -h|--help)
+    exec "$NATIVE" dock --help ;;
+  --version|-v)
+    exec "$NATIVE" --version ;;
+  status|fleet-status)
     shift
     exec "$NATIVE" dock status --fleet "$@" ;;
-  batches)
+  swarm)
     shift
-    exec "$NATIVE" dock batches "$@" ;;
+    exec "$NATIVE" swarm "$@" ;;
+  nightshift)
+    shift
+    exec "$NATIVE" nightshift "$@" ;;
+  list-tools)
+    shift
+    exec "$NATIVE" dock list tools "$@" ;;
+  list-models)
+    shift
+    exec "$NATIVE" dock list models "$@" ;;
+  notebooks)
+    shift
+    exec "$NATIVE" dock list notebooks "$@" ;;
+  gems)
+    shift
+    exec "$NATIVE" dock list gems "$@" ;;
+  library)
+    shift
+    exec "$NATIVE" dock list library "$@" ;;
+  scheduled)
+    shift
+    exec "$NATIVE" dock list scheduled "$@" ;;
+  approve-all)
+    shift
+    exec "$NATIVE" dock guardian approve-all "$@" ;;
   cancel)
     shift
     exec "$NATIVE" dock cancel --task "$@" ;;
   dismiss-backup-prompt)
     shift
     exec "$NATIVE" dock dismiss-backup "$@" ;;
-  run)
-    case " $* " in
-      *" --attach "*|*" --chat "*|*" --tool "*|*" --notebook "*|*" --gem "*|*" --mode "*|*" --async "*|*" --json "*|*" --out "*|*" --tasks "*|*" --batch "*|*" --msg "*|*" --tail "*|*" --spec "*|*" --new-conv "*|*" --reuse-conv "*)
-        exec "$LEGACY" "$@" ;;
-      *)
-        exec "$NATIVE" dock "$@" ;;
-    esac ;;
   -*)
-    # GeminiDock allows omitting the subcommand (implicit run).
-    case " $* " in
-      *" --attach "*|*" --chat "*|*" --tool "*|*" --notebook "*|*" --gem "*|*" --mode "*|*" --async "*|*" --json "*|*" --out "*|*" --tasks "*|*" --batch "*|*" --msg "*|*" --tail "*|*" --spec "*|*" --new-conv "*|*" --reuse-conv "*)
-        exec "$LEGACY" "$@" ;;
-      *)
-        exec "$NATIVE" dock run "$@" ;;
-    esac ;;
+    exec "$NATIVE" dock run "$@" ;;
   *)
-    exec "$LEGACY" "$@" ;;
+    exec "$NATIVE" dock "$@" ;;
 esac
-`, dockShimMarker, shellQuote(nativeBin), shellQuote(legacyBin))
+`, dockShimMarker, shellQuote(nativeBin))
 }
 
 func shellQuote(s string) string {

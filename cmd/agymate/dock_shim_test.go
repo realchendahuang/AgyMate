@@ -22,9 +22,13 @@ func TestDockInstallShimBackupAndUninstall(t *testing.T) {
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Simulate the existing Python symlink and a grun symlink.
-	for _, name := range []string{"geminidock", "grun"} {
-		if err := os.Symlink(legacy, filepath.Join(binDir, name)); err != nil {
+	// Simulate the existing Python symlinks.
+	legacySwarm := filepath.Join(dir, "geminidock_swarm.py")
+	if err := os.WriteFile(legacySwarm, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"geminidock": legacy, "grun": legacy, "gswarm": legacySwarm} {
+		if err := os.Symlink(target, filepath.Join(binDir, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -32,7 +36,7 @@ func TestDockInstallShimBackupAndUninstall(t *testing.T) {
 	if err := installDockShims(binDir, native, legacy, false, false); err != nil {
 		t.Fatalf("install: %v", err)
 	}
-	for _, name := range []string{"geminidock", "grun"} {
+	for _, name := range []string{"geminidock", "grun", "gswarm"} {
 		path := filepath.Join(binDir, name)
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -53,7 +57,7 @@ func TestDockInstallShimBackupAndUninstall(t *testing.T) {
 	if err := installDockShims(binDir, native, legacy, false, true); err != nil {
 		t.Fatalf("uninstall: %v", err)
 	}
-	for _, name := range []string{"geminidock", "grun"} {
+	for _, name := range []string{"geminidock", "grun", "gswarm"} {
 		info, err := os.Lstat(filepath.Join(binDir, name))
 		if err != nil {
 			t.Fatalf("expected restored %s: %v", name, err)
@@ -94,6 +98,10 @@ func TestDockShimRouting(t *testing.T) {
 	if err := os.WriteFile(legacy, []byte("#!/bin/sh\necho \"legacy:$@\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	legacySwarm := filepath.Join(dir, "geminidock_swarm.py")
+	if err := os.WriteFile(legacySwarm, []byte("#!/bin/sh\necho \"legacy:$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	binDir := filepath.Join(dir, "bin")
 	_ = os.MkdirAll(binDir, 0o755)
 	if err := installDockShims(binDir, native, legacy, false, false); err != nil {
@@ -123,9 +131,9 @@ func TestDockShimRouting(t *testing.T) {
 		t.Fatalf("simple batch routing = %q", got)
 	}
 	advancedSpec := filepath.Join(dir, "advanced.json")
-	_ = os.WriteFile(advancedSpec, []byte(`{"tasks":[{"dir":".","brief_text":"x","profile":"code"}]}`), 0o600)
-	if got := run("batch", "--spec", advancedSpec); !strings.HasPrefix(got, "legacy:batch --spec ") {
-		t.Fatalf("advanced batch should fall back to legacy, got %q", got)
+	_ = os.WriteFile(advancedSpec, []byte(`{"tasks":[{"dir":".","brief_text":"x","worktree":true}]}`), 0o600)
+	if got := run("batch", "--spec", advancedSpec); got != "native:dock batch --spec "+advancedSpec {
+		t.Fatalf("worktree batch routing = %q", got)
 	}
 	if got := run("run", "--dir", ".", "--brief", "b.md", "--tier", "balanced"); got != "native:dock run --dir . --brief b.md --tier balanced" {
 		t.Fatalf("simple run routing = %q", got)
@@ -133,10 +141,42 @@ func TestDockShimRouting(t *testing.T) {
 	if got := run("--dir", ".", "--brief", "b.md", "--tier", "balanced"); got != "native:dock run --dir . --brief b.md --tier balanced" {
 		t.Fatalf("implicit run routing = %q", got)
 	}
-	if got := run("run", "--dir", ".", "--brief", "b.md", "--attach", "x.png"); !strings.HasPrefix(got, "legacy:run ") {
-		t.Fatalf("advanced run should fall back to legacy, got %q", got)
+	if got := run("run", "--dir", ".", "--brief", "b.md", "--attach", "x.png"); got != "native:dock run --dir . --brief b.md --attach x.png" {
+		t.Fatalf("attach run routing = %q", got)
 	}
-	if got := run("--dir", ".", "--brief", "b.md", "--attach", "x.png"); !strings.HasPrefix(got, "legacy:--dir ") {
-		t.Fatalf("advanced implicit run should fall back to legacy, got %q", got)
+	if got := run("--dir", ".", "--brief", "b.md", "--attach", "x.png"); got != "native:dock run --dir . --brief b.md --attach x.png" {
+		t.Fatalf("implicit attach run routing = %q", got)
+	}
+	if got := run("run", "--dir", ".", "--brief", "b.md", "--json"); got != "native:dock run --dir . --brief b.md --json" {
+		t.Fatalf("json run routing = %q", got)
+	}
+	if got := run("chat", "--prompt", "hi"); got != "native:dock chat --prompt hi" {
+		t.Fatalf("chat routing = %q", got)
+	}
+	if got := run("media", "--kind", "image", "--prompt", "cat"); got != "native:dock media --kind image --prompt cat" {
+		t.Fatalf("media routing = %q", got)
+	}
+	if got := run("media", "--batch", "x.json"); got != "native:dock media --batch x.json" {
+		t.Fatalf("media batch routing = %q", got)
+	}
+	if got := run("list-models"); got != "native:dock list models" {
+		t.Fatalf("list-models routing = %q", got)
+	}
+	if got := run("approve-all"); got != "native:dock guardian approve-all" {
+		t.Fatalf("approve-all routing = %q", got)
+	}
+	runSwarm := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("sh", append([]string{filepath.Join(binDir, "gswarm")}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("gswarm %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if got := runSwarm("run", "plan.json"); got != "native:swarm run plan.json" {
+		t.Fatalf("gswarm run routing = %q", got)
+	}
+	if got := runSwarm("--help"); got != "native:swarm --help" {
+		t.Fatalf("gswarm help routing = %q", got)
 	}
 }

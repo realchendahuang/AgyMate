@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/realchendahuang/AgyMate/internal/dock"
@@ -90,28 +89,14 @@ func TestUpdateAgyCommandFlagsAndDispatch(t *testing.T) {
 
 func TestFleetCommandDispatch(t *testing.T) {
 	origCol := newFleetCollectorFn
-	origBr := newFleetCLIBridgeFn
 	t.Cleanup(func() {
 		newFleetCollectorFn = origCol
-		newFleetCLIBridgeFn = origBr
 	})
 
 	stateDir := t.TempDir()
+	t.Setenv("AGYMATE_DOCK_STATE_DIR", stateDir)
 	newFleetCollectorFn = func() *dock.FleetCollector {
 		return dock.NewFleetCollector(stateDir)
-	}
-
-	var calls []string
-	newFleetCLIBridgeFn = func() *dock.CLIBridge {
-		return &dock.CLIBridge{
-			ExecFn: func(_ context.Context, _ string, args []string) (string, string, int, error) {
-				calls = append(calls, strings.Join(args, " "))
-				if len(args) >= 2 && args[0] == "nightshift" && args[1] == "recipes" {
-					return `{"ok":true,"recipes":[]}`, "", 0, nil
-				}
-				return `{"ok":true}`, "", 0, nil
-			},
-		}
 	}
 
 	// 1. fleet status
@@ -121,7 +106,7 @@ func TestFleetCommandDispatch(t *testing.T) {
 		t.Fatalf("fleet status failed: %v", err)
 	}
 
-	// 2. fleet guardian
+	// 2. fleet guardian status
 	root = buildRootCmd()
 	root.SetArgs([]string{"fleet", "guardian", "--json"})
 	if err := root.Execute(); err != nil {
@@ -146,15 +131,5 @@ func TestFleetCommandDispatch(t *testing.T) {
 	root.SetArgs([]string{"fleet", "nightshift", "sidebar-gc", "--dry-run", "--json"})
 	if err := root.Execute(); err != nil {
 		t.Fatalf("fleet nightshift run failed: %v", err)
-	}
-
-	want := []string{
-		"guardian status --json",
-		"gc --max-age-hours 6 --keep 15 --dry-run --json",
-		"nightshift recipes --json",
-		"nightshift run --recipe sidebar-gc --dry-run --json",
-	}
-	if strings.Join(calls, " | ") != strings.Join(want, " | ") {
-		t.Fatalf("unexpected CLI calls:\ngot:  %v\nwant: %v", calls, want)
 	}
 }

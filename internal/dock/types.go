@@ -146,6 +146,12 @@ type HelperResponse struct {
 	ComposerDraftText     string             `json:"composer_draft_text,omitempty"`
 	SlotIdleReady         *bool              `json:"slot_idle_ready,omitempty"`
 	StepTimingsMs         map[string]float64 `json:"step_timings_ms,omitempty"`
+	ReplyText             string             `json:"reply_text,omitempty"`
+	DownloadedFiles       []string           `json:"downloaded_files,omitempty"`
+	ApprovedCount         int                `json:"approved_count,omitempty"`
+	BlockedCount          int                `json:"blocked_count,omitempty"`
+	Approvals             []map[string]any   `json:"approvals,omitempty"`
+	AvailableModels       []string           `json:"available_models,omitempty"`
 }
 
 // PoolEntry stores lease and reuse metadata for one Gemini.app Task conversation.
@@ -176,6 +182,12 @@ type TaskState struct {
 	TaskID                  string   `json:"task_id"`
 	BatchID                 string   `json:"batch_id,omitempty"`
 	Profile                 string   `json:"profile,omitempty"`
+	Mode                    string   `json:"mode,omitempty"`
+	Tool                    string   `json:"tool,omitempty"`
+	Notebook                string   `json:"notebook,omitempty"`
+	Gem                     string   `json:"gem,omitempty"`
+	Model                   string   `json:"model,omitempty"`
+	Attachments             []string `json:"attachments,omitempty"`
 	RequestedTier           string   `json:"requested_tier,omitempty"`
 	ResolvedTier            string   `json:"resolved_tier,omitempty"`
 	ActualModel             string   `json:"actual_model,omitempty"`
@@ -380,6 +392,14 @@ type RunOptions struct {
 	BatchID         string
 	Profile         string
 	RequestedTier   string
+	Mode            string
+	Tool            string
+	Notebook        string
+	Gem             string
+	Model           string
+	Attachments     []string
+	NewConv         bool
+	ChatOut         string
 }
 
 // RunResult summarizes the outcome of Engine.Run.

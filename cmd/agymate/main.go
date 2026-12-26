@@ -60,6 +60,8 @@ func buildRootCmd() *cobra.Command {
 		cmdColab(),
 		cmdPerks(),
 		cmdDock(),
+		cmdSwarm(),
+		cmdNightshift(),
 		cmdFleet(),
 		cmdUpdateAgy(),
 		cmdTokens(),

@@ -5,11 +5,17 @@ All notable changes to AgyMate are documented in this file.
 ## [Unreleased]
 
 ### Changed
+- **Native Dock P1 fusion — zero Python control plane**:
+  - Embedded the full GeminiDock AX helper and added native `chat` / `media` / `research` / `list` / `gc` / `guardian` / `nightshift` commands.
+  - Added `agymate swarm` native DAG scheduler with worktree isolation, dependency waves, state/board, squash merge and rollback.
+  - Added `agymate nightshift` native recipes + LaunchAgent scheduler, and `agymate dock guardian` native approve-all/loop/install/mode/policy.
+  - `geminidock` / `grun` / `gswarm` shims now route 100% to native AgyMate; Python fallback removed.
+  - MCP server grew to 19 tools (chat/media/research/gc/swarm/guardian/nightshift/list).
 - **Native Dock P0 fusion (GeminiDock → AgyMate)**:
   - Added native `agymate dock batch/watch/cancel/batches` backed by the in-process Go engine, exposed via Hub `/api/dock/batch*` (with `/api/geminidock/batch*` aliases) and MCP tools `batch` / `watch` / `cancel` / `batches`.
   - `GET /api/geminidock/fleet` now merges native and legacy GeminiDock tasks/batches into one read model with `source: native|legacy` markers.
   - Added `agymate dock migrate-legacy` to import GeminiDock pool/ledger/terminal history into the persistent native state directory.
-  - Added `agymate dock install-shim` to route `geminidock`/`grun` core commands to native Dock while falling back to Python for not-yet-ported features.
+  - Added `agymate dock install-shim` to route `geminidock`/`grun` to native Dock.
 
 ## [0.9.0] - 2026-12-23
 
