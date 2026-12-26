@@ -41,7 +41,7 @@
 
 | 平台 | Hub / CLI / 账单 / MCP App | 后台常驻服务 | 多开沙盒 | 支持等级 |
 | :--- | :---: | :---: | :---: | :--- |
-| **macOS** (`arm64` / `amd64`) | 支持（100% Pure Go，无需 Xcode） | LaunchAgent (`io.agymate.hub`) | 支持（含 `~/Applications` 启动器） | **Tier 1** |
+| **macOS** (`arm64` / `amd64`) | 支持（Core/Hub 纯 Go；Dock helper 需 Xcode CLT + 辅助功能权限） | LaunchAgent (`io.agymate.hub`) | 支持（含 `~/Applications` 启动器） | **Tier 1** |
 | **Linux** (`amd64` / `arm64`) | 支持 | `systemd --user` (`agymate.service`) | 支持 | **Tier 1** |
 | **Windows** (`amd64` / `arm64`) | 支持（Pure Go；插件 `run-mcp.sh` 需 Git Bash 或 WSL） | 手动前台（`agymate serve`） | 实验性支持 | **Beta** |
 
@@ -79,9 +79,12 @@ make install
 ```bash
 agymate setup --dry-run      # 只读预览将要写入的每个文件与服务路径，绝不改盘
 agymate setup --minimal      # 极简模式：仅装配置与后台 Hub，不改动 Antigravity/Magpie
-agymate uninstall            # 一键干净卸载服务、Hooks（仅移除 agymate 键）、Sidecar 与插件（保留配置）
+agymate uninstall            # 卸载服务、Hooks/Sidecar/插件，并移除 /Applications/AgyMate.app、~/Applications 启动器与日志（保留配置）
+agymate uninstall --keep-app # 同上但保留桌面应用与启动器
 agymate uninstall --purge    # 彻底清理 ~/.config/agymate 与 ~/.local/share/agymate
 ```
+
+> **macOS Dock 首次运行**：`agymate dock` 会在首次使用时用 `swiftc` 编译内置 Swift 辅助功能助手，请先安装 Xcode Command Line Tools（`xcode-select --install`），并在「系统设置 → 隐私与安全性 → 辅助功能」中授权终端/宿主应用与 `gemini-ax-helper`。
 
 ---
 
@@ -128,7 +131,9 @@ agymate config set webhook.url "https://open.feishu.cn/open-apis/bot/v2/hook/...
 ```bash
 # 安装部署、卸载、配置与后台服务
 agymate setup [--dry-run | --minimal | --no-hooks | --no-sidecar | --no-plugin | --with-magpie]
-agymate uninstall [--dry-run | --purge]
+agymate uninstall [--dry-run | --purge | --keep-app]
+agymate update-agy [--apply]                          # 诊断/应用官方 Antigravity 更新
+agymate fleet [status|guardian|gc|nightshift]          # 原生 Dock 运维控制面
 agymate config path | show [--unmasked] | set <key> <value> | reset --yes
 agymate service status | install | restart | uninstall
 agymate serve [--addr 127.0.0.1:3778]

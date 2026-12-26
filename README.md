@@ -37,7 +37,7 @@ English | [简体中文](README_ZH.md)
 
 | Platform | Hub / CLI / Billing / MCP App | Background Service | Multi-Profile | Status |
 | :--- | :---: | :---: | :---: | :--- |
-| **macOS** (`arm64` / `amd64`) | Yes | LaunchAgent (`io.agymate.hub`) | Yes (`~/Applications` launcher) | **Tier 1** |
+| **macOS** (`arm64` / `amd64`) | Yes (Core/Hub pure Go; Dock helper needs Xcode CLT + Accessibility) | LaunchAgent (`io.agymate.hub`) | Yes (`~/Applications` launcher) | **Tier 1** |
 | **Linux** (`amd64` / `arm64`) | Yes | `systemd --user` (`agymate.service`) | Yes | **Tier 1** |
 | **Windows** (`amd64` / `arm64`) | Yes (Pure Go; plugin `run-mcp.sh` requires Git Bash or WSL) | Manual (`agymate serve`) | Experimental | **Beta** |
 
@@ -75,9 +75,12 @@ make install
 ```bash
 agymate setup --dry-run      # Preview every file & service path before writing anything
 agymate setup --minimal      # Hub + background service only (skip Antigravity Hooks/Plugin/Sidecar)
-agymate uninstall            # Cleanly remove service, AgyMate hook key, Sidecar & plugins (keeps user config)
+agymate uninstall            # Remove service/hooks/sidecar/plugins plus /Applications/AgyMate.app, launchers & logs (keeps config)
+agymate uninstall --keep-app # Same, but keep the desktop app and launchers
 agymate uninstall --purge    # Also remove ~/.config/agymate and ~/.local/share/agymate
 ```
+
+> **First native Dock run on macOS**: `agymate dock` compiles the embedded Swift Accessibility helper with `swiftc` on first use. Install Xcode Command Line Tools (`xcode-select --install`) and grant Accessibility permission to your terminal/host app and `gemini-ax-helper` under System Settings → Privacy & Security → Accessibility.
 
 ---
 
@@ -124,7 +127,9 @@ agymate config set webhook.url "https://hooks.slack.com/services/..."
 ```bash
 # Setup, configuration & daemon
 agymate setup [--dry-run | --minimal | --no-hooks | --no-sidecar | --no-plugin | --with-magpie]
-agymate uninstall [--dry-run | --purge]
+agymate uninstall [--dry-run | --purge | --keep-app]
+agymate update-agy [--apply]                          # Diagnose/apply official Antigravity updates
+agymate fleet [status|guardian|gc|nightshift]          # Native Dock ops control plane
 agymate config path | show [--unmasked] | set <key> <val> | reset --yes
 agymate service status | install | restart | uninstall
 agymate serve [--addr 127.0.0.1:3778]

@@ -49,6 +49,7 @@ type UninstallOptions struct {
 	DryRun    bool
 	PurgeData bool
 	NoService bool
+	KeepApp   bool
 	HomeDir   string // optional override for testing
 }
 
@@ -528,6 +529,56 @@ func Uninstall(ctx context.Context, opts UninstallOptions) Report {
 		}
 	}
 
+	// 1b. Desktop app, launchers and logs
+	if opts.KeepApp {
+		rep.Steps = append(rep.Steps, StepResult{
+			ID:      "desktop",
+			Title:   "移除 AgyMate 桌面应用、启动器与日志",
+			Status:  "skipped",
+			Summary: "已通过 --keep-app 保留桌面应用与启动器",
+		})
+	} else {
+		targets := desktopCleanupTargets(home)
+		if len(targets) == 0 {
+			rep.Steps = append(rep.Steps, StepResult{
+				ID:      "desktop",
+				Title:   "移除 AgyMate 桌面应用、启动器与日志",
+				Status:  "skipped",
+				Summary: "未发现 AgyMate 桌面应用、启动器或日志",
+			})
+		} else if opts.DryRun {
+			rep.Steps = append(rep.Steps, StepResult{
+				ID:      "desktop",
+				Title:   "移除 AgyMate 桌面应用、启动器与日志",
+				Status:  "dry_run",
+				Summary: fmt.Sprintf("将安全移除 %d 处桌面应用/启动器/日志", len(targets)),
+				Paths:   targets,
+			})
+		} else {
+			var removed, failed []string
+			for _, target := range targets {
+				if err := os.RemoveAll(target); err != nil {
+					failed = append(failed, fmt.Sprintf("%s: %v", target, err))
+					continue
+				}
+				removed = append(removed, target)
+			}
+			status := "ok"
+			summary := fmt.Sprintf("已移除 %d 处桌面应用/启动器/日志", len(removed))
+			if len(failed) > 0 {
+				status = "warn"
+				summary = fmt.Sprintf("已移除 %d 处，%d 处失败: %s", len(removed), len(failed), strings.Join(failed, "; "))
+			}
+			rep.Steps = append(rep.Steps, StepResult{
+				ID:      "desktop",
+				Title:   "移除 AgyMate 桌面应用、启动器与日志",
+				Status:  status,
+				Summary: summary,
+				Paths:   removed,
+			})
+		}
+	}
+
 	// 2. Non-destructive Hooks cleanup
 	if skipHostComponents {
 		rep.Steps = append(rep.Steps, StepResult{
@@ -816,6 +867,40 @@ func loadConfigFromPath(cfgPath string) (config.Config, error) {
 
 // collectPurgeTargets returns dedicated `agymate` parent directories to RemoveAll,
 // or individual files when an env override points inside a shared directory like /tmp or ~/.config.
+// desktopCleanupTargets returns only fixed AgyMate-owned desktop app, launcher
+// and log paths. Launcher bundles are accepted only when their Info.plist carries
+// an io.agymate.* bundle id, so unrelated apps are never removed.
+func desktopCleanupTargets(home string) []string {
+	var out []string
+	mainApp := "/Applications/AgyMate.app"
+	if _, err := os.Stat(mainApp); err == nil {
+		out = append(out, mainApp)
+	}
+	appsDir := filepath.Join(home, "Applications")
+	entries, _ := os.ReadDir(appsDir)
+	for _, ent := range entries {
+		name := ent.Name()
+		if !strings.HasPrefix(name, "Antigravity (") || !strings.HasSuffix(name, ".app") {
+			continue
+		}
+		p := filepath.Join(appsDir, name)
+		info, err := os.ReadFile(filepath.Join(p, "Contents", "Info.plist"))
+		if err != nil || !strings.Contains(string(info), "io.agymate.") {
+			continue
+		}
+		out = append(out, p)
+	}
+	logDir := filepath.Join(home, "Library", "Logs", "agymate")
+	if _, err := os.Stat(logDir); err == nil {
+		out = append(out, logDir)
+	}
+	launcherLog := filepath.Join(home, "Library", "Logs", "AgyMate-launcher.log")
+	if _, err := os.Stat(launcherLog); err == nil {
+		out = append(out, launcherLog)
+	}
+	return out
+}
+
 func collectPurgeTargets(home, cfgPath, tokPath, statePath string) []string {
 	cleanHome := filepath.Clean(home)
 	seen := make(map[string]bool)

@@ -3780,7 +3780,7 @@
       <div class="fleet-card">
         <div class="fleet-head">
           <div class="fleet-head-left">
-            <b data-no-i18n>GeminiDock Fleet</b>
+            <b data-no-i18n>Dock Fleet 遥测</b>
             ${statusPill}
             ${fbBadge}
           </div>
@@ -3825,7 +3825,7 @@
         renderDockFleet();
         renderDockGuardianPane();
       } catch (err) {
-        if (refresh) showStatus('加载 GeminiDock 舰队遥测失败：' + humanizeError(err), 'err');
+        if (refresh) showStatus('加载 Dock 舰队遥测失败：' + humanizeError(err), 'err');
       } finally {
         fleetInFlight = null;
       }
@@ -3846,7 +3846,7 @@
         metaHost.innerHTML = `<span class="badge">空闲</span>${fl?.stateDir ? `<span class="badge mono" data-no-i18n>${esc(fl.stateDir)}</span>` : ''}<button type="button" class="text ghost" data-fleet-act="refresh">刷新遥测</button>`;
       }
       summaryHost.innerHTML = '';
-      tasksHost.innerHTML = renderEmptyState('暂无 GeminiDock CLI 遥测记录');
+      tasksHost.innerHTML = renderEmptyState('暂无 Dock 任务记录');
       return;
     }
 
@@ -3906,7 +3906,7 @@
 
     const recent = fl.recentTasks || [];
     if (recent.length === 0) {
-      tasksHost.innerHTML = renderEmptyState('暂无 GeminiDock CLI 遥测记录');
+      tasksHost.innerHTML = renderEmptyState('暂无 Dock 任务记录');
       return;
     }
 

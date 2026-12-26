@@ -305,3 +305,44 @@ func TestUninstallSkipsHostServiceAndMagpieWhenIsolated(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopCleanupTargets(t *testing.T) {
+	home := t.TempDir()
+	appsDir := filepath.Join(home, "Applications")
+	agymateApp := filepath.Join(appsDir, "Antigravity (AgyMate).app")
+	otherApp := filepath.Join(appsDir, "Antigravity (Other).app")
+	for _, dir := range []string{
+		filepath.Join(agymateApp, "Contents"),
+		filepath.Join(otherApp, "Contents"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(agymateApp, "Contents", "Info.plist"), []byte(`<key>CFBundleIdentifier</key><string>io.agymate.launcher.main</string>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(otherApp, "Contents", "Info.plist"), []byte(`<key>CFBundleIdentifier</key><string>com.example.other</string>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logDir := filepath.Join(home, "Library", "Logs", "agymate")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launcherLog := filepath.Join(home, "Library", "Logs", "AgyMate-launcher.log")
+	if err := os.WriteFile(launcherLog, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	targets := desktopCleanupTargets(home)
+	joined := strings.Join(targets, "\n")
+	if !strings.Contains(joined, agymateApp) {
+		t.Fatalf("expected AgyMate launcher in targets: %v", targets)
+	}
+	if strings.Contains(joined, otherApp) {
+		t.Fatalf("unrelated launcher must not be removed: %v", targets)
+	}
+	if !strings.Contains(joined, logDir) || !strings.Contains(joined, launcherLog) {
+		t.Fatalf("expected logs in targets: %v", targets)
+	}
+}

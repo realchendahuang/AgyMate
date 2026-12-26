@@ -189,6 +189,9 @@ func cmdServe() *cobra.Command {
 			if strings.TrimSpace(addr) != "" {
 				cfg.ListenAddr = strings.TrimSpace(addr)
 			}
+			if err := config.ValidateListenAddr(cfg.ListenAddr); err != nil {
+				return err
+			}
 			srv := hub.NewServer(cfg, frontend.FS())
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()

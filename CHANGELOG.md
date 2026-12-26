@@ -2,9 +2,14 @@
 
 All notable changes to AgyMate are documented in this file.
 
-## [Unreleased]
+## [0.10.0] - 2026-12-26
 
 ### Changed
+- **0.10.0 hardening & polish**:
+  - `listenAddr` now rejects non-loopback bindings at startup and on config PUT.
+  - `agymate uninstall` removes `/Applications/AgyMate.app`, `~/Applications` launchers and logs; `--keep-app` preserves them.
+  - Hardened MCP App rendering (single-quote escaping, loopback-only hub links) and aligned `open_dashboard` tabs with the shipped UI.
+  - Unified Dock naming across the Web UI, MCP tool titles and docs; refreshed README platform matrix, uninstall and first-run notes.
 - **Native Dock P1 fusion — zero Python control plane**:
   - Embedded the full GeminiDock AX helper and added native `chat` / `media` / `research` / `list` / `gc` / `guardian` / `nightshift` commands.
   - Added `agymate swarm` native DAG scheduler with worktree isolation, dependency waves, state/board, squash merge and rollback.
