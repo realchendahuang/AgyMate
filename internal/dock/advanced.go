@@ -65,23 +65,29 @@ func (e *Engine) RunChat(ctx context.Context, opts ChatOptions) ChatResult {
 	if err != nil || !ok {
 		return ChatResult{ExitCode: ExitMountOrPoolFailed, Error: "等待派发锁超时"}
 	}
-	args := []string{"dispatch", "--mode", "chat", "--prompt", prompt, "--skip-post-wait"}
-	if dir != "" {
-		args = append(args, "--dir", dir)
+	targetConv := strings.TrimSpace(opts.ConvID)
+	var args []string
+	if targetConv != "" {
+		args = []string{"continue-conv", "--conv-id", targetConv, "--mode", "chat", "--prompt", prompt}
+		if dir != "" {
+			args = append(args, "--mount-dir", dir)
+		}
+	} else {
+		args = []string{"dispatch", "--mode", "chat", "--prompt", prompt, "--skip-post-wait"}
+		if dir != "" {
+			args = append(args, "--dir", dir)
+		}
 	}
 	args = appendRunHelperOptions(args, RunOptions{
 		Model: opts.Model, Tool: opts.Tool, Notebook: opts.Notebook, Gem: opts.Gem,
-		Attachments: opts.Attachments, NewConv: opts.NewConv,
+		Attachments: opts.Attachments, NewConv: opts.NewConv && targetConv == "",
 	})
 	code, resp := e.RunHelperJSON(ctx, args, e.helperCallTimeout())
 	lease.Release()
 	if code != 0 || !resp.OK {
 		return ChatResult{ExitCode: firstNonZero(code, ExitSendFailed), ConvID: resp.ConvID, Error: firstNonEmptyStr(resp.Error, resp.Message, "chat 派发失败")}
 	}
-	convID := strings.TrimSpace(resp.ConvID)
-	if convID == "" && strings.TrimSpace(opts.ConvID) != "" {
-		convID = strings.TrimSpace(opts.ConvID)
-	}
+	convID := firstNonEmptyStr(strings.TrimSpace(resp.ConvID), targetConv)
 	if convID == "" {
 		return ChatResult{ExitCode: ExitSendFailed, Error: "chat 派发未返回 conv_id"}
 	}
