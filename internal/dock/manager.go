@@ -250,6 +250,9 @@ func (m *Manager) StartAsyncTask(parentCtx context.Context, opts RunOptions) (st
 	if opts.TimeoutMin <= 0 {
 		opts.TimeoutMin = DefaultTimeoutMin
 	}
+	if !opts.NewConv && legacyPythonTasksActive() {
+		opts.NewConv = true
+	}
 
 	runCtx, cancel := context.WithCancel(parentCtx)
 	// Reserve a lightweight handle ID mapped once task_id is created; also wrap OnEvent to register cancel by real taskID.

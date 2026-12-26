@@ -45,10 +45,10 @@ func cmdDockInstallShim() *cobra.Command {
 			if strings.TrimSpace(legacyBin) == "" {
 				legacyBin = filepath.Join(home, ".local", "share", "geminidock", "gemini-app-run")
 			}
-			if !uninstall && !dryRun && !force {
+			if !uninstall && !dryRun {
 				legacy := dock.NewFleetCollector("").Collect(true, 5)
 				if legacy.ActiveCount > 0 {
-					return fmt.Errorf("检测到 %d 个 Python 任务仍在运行；等它们结束后再安装 shim，或加 --force", legacy.ActiveCount)
+					fmt.Printf("提示：检测到 %d 个 Python 任务仍在运行；原生新任务会自动强制新建会话，旧任务继续在 Python 中收尾。\n", legacy.ActiveCount)
 				}
 			}
 			return installDockShims(binDir, nativeBin, legacyBin, dryRun, uninstall)

@@ -755,6 +755,9 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if !opts.NewConv && legacyPythonTasksActive() {
+		opts.NewConv = true
+	}
 	if err := e.ensureStateDirs(); err != nil {
 		return RunResult{ExitCode: ExitBadArgs, Status: "failed", Error: fmt.Sprintf("初始化状态目录失败：%v", err)}
 	}
