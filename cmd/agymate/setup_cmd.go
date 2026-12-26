@@ -100,6 +100,7 @@ func cmdUninstall() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.DryRun, "dry-run", false, "仅预览将要移除的项目，不执行删除")
 	cmd.Flags().BoolVar(&opts.PurgeData, "purge", false, "同时删除 ~/.config/agymate 与 ~/.local/share/agymate 数据目录")
 	cmd.Flags().BoolVar(&opts.NoService, "no-service", false, "跳过后台服务卸载")
+	cmd.Flags().BoolVar(&opts.KeepApp, "keep-app", false, "保留 /Applications/AgyMate.app 与 ~/Applications 启动器（默认移除）")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
 	return cmd
 }

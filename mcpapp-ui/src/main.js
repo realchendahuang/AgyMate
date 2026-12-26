@@ -298,12 +298,26 @@ function applyHostCtx(ctx) {
   if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 }
 
+function safeHubUrl(raw) {
+  const fallback = "http://127.0.0.1:3778";
+  try {
+    const u = new URL(String(raw || fallback));
+    if (u.protocol !== "http:" && u.protocol !== "https:") return fallback;
+    if (u.username || u.password) return fallback;
+    if (!["127.0.0.1", "localhost", "::1", "[::1]"].includes(u.hostname)) return fallback;
+    return u.toString();
+  } catch {
+    return fallback;
+  }
+}
+
 function esc(v) {
   return String(v ?? "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 function renderToneBadge(label, tone = "neutral", opts = {}) {
@@ -496,7 +510,7 @@ function applyStructuredPayload(sc) {
     state.view = sc.view;
   }
   if (sc.tab) state.tab = sc.tab;
-  if (sc.hubUrl) state.hubUrl = sc.hubUrl;
+  if (sc.hubUrl) state.hubUrl = safeHubUrl(sc.hubUrl);
   if (typeof sc.hubOnline === "boolean") state.hubOnline = sc.hubOnline;
   if (sc.overview) {
     state.overview = sc.overview;
@@ -1351,7 +1365,7 @@ function bindEvents(curNext) {
   const webBtn = document.getElementById("mcp-open-web");
   if (webBtn) {
     webBtn.addEventListener("click", () => {
-      void app.openLink({ url: state.hubUrl || "http://127.0.0.1:3778" });
+      void app.openLink({ url: safeHubUrl(state.hubUrl) });
     });
   }
 

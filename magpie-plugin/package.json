@@ -1,6 +1,6 @@
 {
   "name": "agymate",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "AgyMate 控制台：Antigravity 多账号配额余量、SQLite Token 等效账单、上下文水位、子代理中枢、隔离多开实例、Google Colab 云算力工作台与 Ultra 权益体检面板（默认端口 3778，可通过插件选项 port 自定义）。",
   "author": {
     "name": "chendahuang",

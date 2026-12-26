@@ -121,6 +121,11 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 	if next.ListenAddr == "" {
 		next.ListenAddr = cur.ListenAddr
 	}
+	if err := config.ValidateListenAddr(next.ListenAddr); err != nil {
+		s.cfgSaveMu.Unlock()
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	next.Language = config.NormalizeLanguage(next.Language)
 	if next.PollIntervalSec < 5 {
 		next.PollIntervalSec = 5

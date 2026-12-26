@@ -303,8 +303,8 @@ func toolDefinitions() []map[string]any {
 				"properties": map[string]any{
 					"tab": map[string]any{
 						"type":        "string",
-						"enum":        []string{"overview", "telemetry", "sessions", "profiles", "dock", "colab", "perks", "doctor"},
-						"description": "可选默认展示页签（overview / telemetry / sessions / profiles / dock / colab / perks / doctor）",
+						"enum":        []string{"overview", "telemetry", "sessions", "profiles", "doctor"},
+						"description": "可选默认展示页签（overview / telemetry / sessions / profiles / doctor）；Dock / Colab / Perks 请在桌面端 Web 控制台查看",
 					},
 				},
 			},
@@ -456,8 +456,8 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "get_geminidock_fleet",
-			"title":       "GeminiDock 舰队遥测",
-			"description": "只读获取本机 GeminiDock CLI 后台工作队列的实时负载、24h/7d 运行次数、成功率、Helium/Neon/Carbon 模型分布、平均耗时、回退次数与最近任务。",
+			"title":       "Dock 舰队遥测",
+			"description": "只读获取本机原生 Dock 引擎后台工作队列的实时负载、24h/7d 运行次数、成功率、Helium/Neon/Carbon 模型分布、平均耗时、回退次数与最近任务。",
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{

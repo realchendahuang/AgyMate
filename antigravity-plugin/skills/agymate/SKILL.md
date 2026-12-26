@@ -11,6 +11,7 @@ description: >-
 
 本机已部署 **AgyMate** 插件与统一守护服务：
 - **原生 MCP App（`agymate_hub`）**：可在 Antigravity 2.34+ 中调用 `get_status`（内联卡片）、`open_dashboard`（右侧面板 / 全页看板）、`get_tokens`（支持 `source` / `workspace`）、`search_sessions`（支持 `workspace`）、`recommend_quota`（最佳实例与待命满血候选）、`export_session`（默认脱敏导出 / Handoff 交接）、`run_doctor`；用户也可从左侧边栏 **Plugins > AgyMate** 或右侧辅助面板 **`+` > AgyMate** 直接打开。
+- **原生 Dock MCP（`agymate dock mcp`）**：19 个工具，含 `dispatch`/`followup`/`status`/`pool_status`/`resolve_mount`/`batch`/`watch`/`cancel`/`batches`/`chat`/`media`/`research`/`gc`/`swarm_run`/`swarm_status`/`swarm_merge`/`guardian_approve`/`nightshift_run`/`list`；`geminidock`/`grun`/`gswarm` 已由 shim 全量路由到原生 AgyMate，不再执行 Python。
 - **可执行文件**：`~/.local/bin/agymate`（若 `PATH` 未包含 `~/.local/bin`，请直接调用 `~/.local/bin/agymate`）
 - **本地控制台与 API**：`http://127.0.0.1:3778`（后台守护服务 macOS `io.agymate.hub` / Linux `agymate.service`）
 - **配置文件**：`~/.config/agymate/config.json`
