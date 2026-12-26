@@ -75,7 +75,9 @@ build-app: build-desktop
 		if [ "$$SIGN_ID" = "-" ]; then \
 			codesign --force --deep --sign - bin/AgyMate.app >/dev/null 2>&1 || echo "warn: ad-hoc codesign failed for bin/AgyMate.app" >&2; \
 		else \
+			codesign --force --options runtime --timestamp --sign "$$SIGN_ID" bin/AgyMate.app/Contents/MacOS/AgyMate; \
 			codesign --force --options runtime --timestamp --sign "$$SIGN_ID" bin/AgyMate.app; \
+			codesign --verify --deep --strict bin/AgyMate.app; \
 		fi
 	@echo "Built bin/AgyMate.app"
 

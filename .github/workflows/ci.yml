@@ -9,8 +9,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -24,8 +29,20 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Setup Bun
+        if: matrix.os == 'ubuntu-latest'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
       - name: Verify embedded MCP App asset exists
         run: test -s internal/mcpapp/dist/app.html
+
+      - name: Verify MCP App source/dist sync
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          (cd mcpapp-ui && bun install --frozen-lockfile && bun run build)
+          git diff --exit-code -- internal/mcpapp/dist/app.html magpie-plugin/page/tone.css
 
       - name: Verify go.mod/go.sum are tidy
         if: matrix.os == 'ubuntu-latest'
@@ -63,16 +80,8 @@ jobs:
 
       - name: Cross-compile Pure Go (CGO_ENABLED=0) matrix
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o /dev/null ./cmd/agymate
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -o /dev/null ./cmd/agymate
-          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o /dev/null ./cmd/agymate
-          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -o /dev/null ./cmd/agymate
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o /dev/null ./cmd/agymate
+        run: make cross-check
 
       - name: Check JS syntax
         if: matrix.os == 'ubuntu-latest'
-        run: |
-          for f in frontend/i18n.js frontend/app.js internal/cdp/hud.js magpie-plugin/page/boot.js magpie-plugin/index.mjs mcpapp-ui/src/main.js mcpapp-ui/build.mjs; do
-            node --check "$f"
-          done
+        run: make js-check

@@ -10,6 +10,8 @@ All notable changes to AgyMate are documented in this file.
   - `agymate uninstall` removes `/Applications/AgyMate.app`, `~/Applications` launchers and logs; `--keep-app` preserves them.
   - Hardened MCP App rendering (single-quote escaping, loopback-only hub links) and aligned `open_dashboard` tabs with the shipped UI.
   - Unified Dock naming across the Web UI, MCP tool titles and docs; refreshed README platform matrix, uninstall and first-run notes.
+  - CI now verifies `mcpapp-ui` source/dist sync with Bun, cancels superseded PR runs and enforces job timeouts; release verification runs the cross-compile matrix.
+  - macOS desktop releases are built for both `arm64` and `amd64`, with optional Developer ID signing and notarization when repository secrets are configured.
 - **Native Dock P1 fusion — zero Python control plane**:
   - Embedded the full GeminiDock AX helper and added native `chat` / `media` / `research` / `list` / `gc` / `guardian` / `nightshift` commands.
   - Added `agymate swarm` native DAG scheduler with worktree isolation, dependency waves, state/board, squash merge and rollback.
