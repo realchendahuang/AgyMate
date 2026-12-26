@@ -333,6 +333,101 @@ func FixPermissions(ctx context.Context, opts Options, interactive bool) (Action
 	return res, fmt.Errorf("%w: ownership of %s is still %s", ErrPermissionDenied, appPath, after.OwnerName)
 }
 
+// LaunchTerminalUpdater opens macOS Terminal.app in the foreground to run the
+// sudo chown / agymate update-agy command interactively so background LaunchAgents
+// never hang on hidden authtrampoline dialogs or time out HTTP requests.
+func LaunchTerminalUpdater(ctx context.Context, opts Options, apply bool) (ActionResult, error) {
+	appPath := resolveAppPath(opts)
+	action := "fix_permissions"
+	if apply {
+		action = "apply_update"
+	}
+	res := ActionResult{
+		Action:  action,
+		AppPath: appPath,
+	}
+	if err := validateAppPath(appPath); err != nil {
+		res.Summary = err.Error()
+		return res, err
+	}
+	if err := ensureNotSymlink(appPath); err != nil {
+		res.Summary = err.Error()
+		return res, err
+	}
+
+	st := Diagnose(ctx, opts)
+	res.Status = &st
+	res.PreviousVersion = st.InstalledVersion
+	res.NewVersion = st.PendingVersion
+	res.FixCommand = st.FixCommand
+
+	if !st.AppExists {
+		res.Summary = fmt.Sprintf("%s is not installed", appPath)
+		return res, fmt.Errorf("%w: %s", ErrAppNotInstalled, appPath)
+	}
+	if apply {
+		if !st.PendingExists {
+			res.Summary = "No pending update archive found"
+			return res, ErrNoPendingUpdate
+		}
+		if st.ExpectedSHA512 == "" {
+			res.Summary = "Refusing to apply update: missing or unreadable SHA-512 checksum"
+			return res, ErrMissingSHA512
+		}
+		if !st.SHA512Valid {
+			res.Summary = "Refusing to apply update: SHA-512 checksum mismatch"
+			return res, ErrSHA512Mismatch
+		}
+	}
+	if err := validateUsername(st.CurrentUser); err != nil {
+		res.Summary = err.Error()
+		return res, err
+	}
+
+	agymateBin := "agymate"
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		cand := filepath.Join(home, ".local", "bin", "agymate")
+		if _, serr := os.Stat(cand); serr == nil {
+			agymateBin = cand
+		}
+	}
+
+	var cmds []string
+	if st.OwnershipMismatch {
+		cmds = append(cmds, fmt.Sprintf("sudo chown -R %s %s",
+			shellSingleQuote(st.CurrentUser+":staff"),
+			shellSingleQuote(appPath),
+		))
+	}
+	if apply {
+		cmds = append(cmds, fmt.Sprintf("%s update-agy --apply --interactive=false", shellSingleQuote(agymateBin)))
+	} else {
+		cmds = append(cmds, fmt.Sprintf("%s update-agy", shellSingleQuote(agymateBin)))
+	}
+	shellLine := strings.Join(cmds, " && ")
+	script := fmt.Sprintf(
+		`tell application "Terminal"
+activate
+do script "%s"
+end tell`,
+		appleScriptEscape(shellLine),
+	)
+	out, err := runCommand(ctx, opts.RunCommandFunc, "osascript", "-e", script)
+	if err != nil {
+		res.Summary = fmt.Sprintf("Failed to open Terminal: %v", err)
+		return res, fmt.Errorf("open Terminal failed: %w (output: %s)", err, strings.TrimSpace(string(out)))
+	}
+	res.OK = true
+	res.Changed = false
+	res.Steps = append(res.Steps, "Opened Terminal.app in foreground to complete privileged update")
+	if apply {
+		res.Summary = "已打开终端执行一键安全更新，请在终端中输入密码或使用触控 ID 确认"
+	} else {
+		res.Summary = "已打开终端修复目录权限，请在终端中输入密码或使用触控 ID 确认"
+	}
+	return res, nil
+}
+
 // ApplyPendingUpdate validates and applies a downloaded Antigravity pending zip
 // archive with fail-closed SHA-512 verification, zip-slip protection, fail-closed
 // codesign verification, DryRun planning, and atomic backup/rollback replacement.

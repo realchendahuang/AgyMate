@@ -20,12 +20,21 @@ func (s *Server) fixUpdaterPermissions(ctx context.Context, interactive bool) (u
 	if s.updaterFixPermsFn != nil {
 		return s.updaterFixPermsFn(ctx, s.updaterBaseOpts, interactive)
 	}
-	return updater.FixPermissions(ctx, s.updaterBaseOpts, interactive)
+	if interactive {
+		return updater.LaunchTerminalUpdater(ctx, s.updaterBaseOpts, false)
+	}
+	return updater.FixPermissions(ctx, s.updaterBaseOpts, false)
 }
 
 func (s *Server) applyUpdaterPending(ctx context.Context, opts updater.ApplyOptions) (updater.ActionResult, error) {
 	if s.updaterApplyFn != nil {
 		return s.updaterApplyFn(ctx, opts)
+	}
+	if !opts.DryRun && opts.AllowPrivilegePrompt {
+		st := updater.Diagnose(ctx, opts.Options)
+		if st.OwnershipMismatch {
+			return updater.LaunchTerminalUpdater(ctx, opts.Options, true)
+		}
 	}
 	return updater.ApplyPendingUpdate(ctx, opts)
 }

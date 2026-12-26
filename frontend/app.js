@@ -3463,11 +3463,11 @@
         onConfirm: async () => {
           setBtnBusy(btn, true, '修复中…');
           try {
-            await api('/api/updater/fix-permissions', {
+            const res = await api('/api/updater/fix-permissions', {
               method: 'POST',
               body: JSON.stringify({ interactive: true }),
             });
-            showStatus('目录权限已修复，正在重新检测状态', 'ok');
+            showStatus(res?.result?.summary || '目录权限已修复，正在重新检测状态', 'ok');
             await loadUpdaterStatus(true);
             loadOverview(false);
           } finally {
@@ -3487,7 +3487,7 @@
         onConfirm: async () => {
           setBtnBusy(btn, true, '更新中…');
           try {
-            await api('/api/updater/apply', {
+            const res = await api('/api/updater/apply', {
               method: 'POST',
               body: JSON.stringify({
                 dryRun: false,
@@ -3496,7 +3496,7 @@
                 allowPrivilegePrompt: true,
               }),
             });
-            showStatus('AGY 安全更新已应用并重新拉起', 'ok');
+            showStatus(res?.result?.summary || 'AGY 安全更新已应用并重新拉起', 'ok');
             await loadUpdaterStatus(true);
             loadOverview(true);
           } finally {
