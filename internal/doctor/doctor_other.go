@@ -173,6 +173,9 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	// Read-only Agent config integrity check (MCP / Hooks / Skills / Rules)
 	checks = append(checks, buildAgentConfigCheck(cfg, instList))
 
+	// Antigravity updater diagnostics & GeminiDock fusion toolchain/guardian check
+	checks = append(checks, buildAgyUpdaterCheck(cfg), buildGeminiDockFusionCheck())
+
 	rep := Report{
 		CheckedAt: time.Now().Unix(),
 		Checks:    checks,
