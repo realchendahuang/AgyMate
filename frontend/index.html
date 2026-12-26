@@ -216,6 +216,7 @@
         <section class="view-panel" id="view-overview">
           <div class="stats" id="overview-kpis"></div>
 
+          <div id="updater-card-overview-host"></div>
           <div id="version-sync-banner" class="forensics-banner" hidden></div>
 
           <div id="recommend-strip-host"></div>
@@ -388,6 +389,23 @@
             </div>
             <div id="dock-fleet-summary"></div>
             <div class="list" id="dock-fleet-tasks"></div>
+          </div>
+
+          <div class="section-block" id="dock-control-plane">
+            <div class="row-head">
+              <span class="label">GeminiDock 控制平面</span>
+              <div class="acts" id="dock-cp-meta">
+                <button type="button" class="text ghost" id="btn-dock-cp-refresh">刷新控制面</button>
+              </div>
+            </div>
+            <div class="settings-tabs dock-cp-tabs" id="dock-cp-tabs" role="tablist" aria-label="GeminiDock 控制平面分页">
+              <button type="button" class="settings-tab on" role="tab" aria-selected="true" data-dcptab="guardian">Guardian &amp; 运维总控</button>
+              <button type="button" class="settings-tab" role="tab" aria-selected="false" data-dcptab="conversations">Gemini.app 对话台账 &amp; 归档</button>
+              <button type="button" class="settings-tab" role="tab" aria-selected="false" data-dcptab="skills">本机 Skills 可视化清单</button>
+            </div>
+            <div class="dock-cp-pane" data-dcppane="guardian" id="dock-cp-guardian"></div>
+            <div class="dock-cp-pane" data-dcppane="conversations" id="dock-cp-conversations" hidden></div>
+            <div class="dock-cp-pane" data-dcppane="skills" id="dock-cp-skills" hidden></div>
           </div>
 
           <div class="section-block" id="dock-folders-section">
@@ -680,6 +698,7 @@
 
         <!-- 视图 6：设置 -->
         <section class="view-panel" id="view-settings" hidden>
+          <div id="updater-card-settings-host"></div>
           <div class="settings-tabs" id="settings-nav" role="tablist" aria-label="设置分组">
             <button type="button" class="settings-tab on" role="tab" aria-selected="true" data-stab="general">常规与计价</button>
             <button type="button" class="settings-tab" role="tab" aria-selected="false" data-stab="window">窗口浮窗</button>

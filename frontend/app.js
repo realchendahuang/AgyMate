@@ -46,6 +46,20 @@
     defaultChartMeta: '',
     syncMeta: '',
     recommend: null,
+    updater: null,
+    updaterError: '',
+    dockCpTab: 'guardian',
+    dockGuardian: null,
+    dockGuardianErr: '',
+    dockGcResult: null,
+    dockConversations: null,
+    dockConversationsErr: '',
+    dockConvFilter: 'all',
+    dockConvExpanded: {},
+    dockSkills: null,
+    dockSkillsErr: '',
+    dockSkillsQuery: '',
+    dockSkillsFilter: 'all',
   };
   let lastRecommendFetchAt = 0;
   let recommendInFlight = false;
@@ -848,6 +862,9 @@
       }
       res = await fetch(url, { ...opts, headers });
     } catch (netErr) {
+      if (url.startsWith('/api/updater/')) {
+        throw new Error('更新请求中断，结果尚未确认，请重新检测版本');
+      }
       throw new Error(humanizeError(netErr));
     }
     const ct = res.headers.get('content-type') || '';
@@ -1645,7 +1662,10 @@
     if (view === 'perks') loadPerks(false);
     if (view === 'doctor') loadDoctor();
     if (view === 'storage') loadCache();
-    if (view === 'settings') loadConfig();
+    if (view === 'settings') {
+      loadConfig();
+      loadUpdaterStatus(false);
+    }
   }
 
   function syncSSEPillTooltip() {
@@ -2922,6 +2942,12 @@
   let sessionsInFlight = null;
   let dockInFlight = null;
   let fleetInFlight = null;
+  let updaterInFlight = null;
+  let updaterCheckedAt = 0;
+  let updaterBusy = false;
+  let dockGuardianInFlight = null;
+  let dockConversationsInFlight = null;
+  let dockSkillsInFlight = null;
   let colabInFlight = null;
   let perksInFlight = null;
   let lastOverviewFetchAt = 0;
@@ -3250,6 +3276,7 @@
     if (!force && overviewInFlight) return overviewInFlight;
     const refreshBtn = $('btn-refresh');
     if (force && refreshBtn) refreshBtn.classList.add('spin');
+    if (!updaterBusy && (force || Date.now() - updaterCheckedAt > 60000)) loadUpdaterStatus(force);
     const run = (async () => {
       try {
         const ov = await api('/api/overview' + (force ? '?refresh=1' : ''));
@@ -3267,6 +3294,221 @@
     })();
     overviewInFlight = run;
     return run;
+  }
+
+  // ---- AGY 更新助手卡片 (Overview & Settings) ----
+  async function loadUpdaterStatus(refresh = false) {
+    if (updaterInFlight) return updaterInFlight;
+    const run = (async () => {
+      try {
+        const res = await api('/api/updater/status' + (refresh ? '?refresh=1' : ''));
+        state.updater = res?.updater || null;
+        updaterCheckedAt = Date.now();
+        state.updaterError = '';
+        renderUpdaterCards();
+        if (refresh) showStatus('已完成 AGY 更新状态检测', 'ok');
+      } catch (err) {
+        state.updaterError = humanizeError(err);
+        renderUpdaterCards();
+        if (refresh) showStatus('检测 AGY 更新状态失败：' + state.updaterError, 'err');
+      } finally {
+        updaterInFlight = null;
+      }
+    })();
+    updaterInFlight = run;
+    return run;
+  }
+
+  function buildUpdaterCardHtml(mode) {
+    const u = state.updater;
+    const isSettings = mode === 'settings';
+    if (!u) {
+      if (!isSettings || !state.updaterError) return '';
+      return `
+        <div class="updater-card is-ok">
+          <div class="updater-head">
+            <div class="updater-head-left">
+              <b>AGY 更新助手</b>
+              <span class="badge">暂不可用</span>
+              <span class="updater-meta">${esc(state.updaterError)}</span>
+            </div>
+            <div class="updater-acts">
+              <button type="button" class="text ghost" data-updater-act="refresh">重新检测</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+    if (u.supported === false) {
+      if (!isSettings) return '';
+      return `
+        <div class="updater-card is-ok">
+          <div class="updater-head">
+            <div class="updater-head-left">
+              <b>AGY 更新助手</b>
+              <span class="badge">当前环境不支持</span>
+            </div>
+            <div class="updater-acts">
+              <button type="button" class="text ghost" data-updater-act="refresh">重新检测</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    const issues = Array.isArray(u.issues) ? u.issues : [];
+    const hasMismatch = !!u.ownershipMismatch;
+    const hasUpdate = !!u.updateAvailable && u.sha512Valid && u.state !== 'corrupted_pending';
+    const hasErrorIssue = issues.some((it) => it && (it.severity === 'error' || it.severity === 'critical'));
+    const needsAttention = hasMismatch || hasUpdate || issues.length > 0;
+    const toneCls = (hasMismatch || hasErrorIssue) ? 'is-err' : (needsAttention ? 'is-warn' : 'is-ok');
+
+    let statusBadge = '<span class="badge ok">已是最新</span>';
+    if (hasMismatch) statusBadge = '<span class="badge err">目录属主异常</span>';
+    else if (hasUpdate) statusBadge = '<span class="badge warn">发现新版本</span>';
+    else if (issues.length > 0) statusBadge = `<span class="badge warn">待处理 (${issues.length})</span>`;
+
+    const verParts = [];
+    if (u.installedVersion) verParts.push(`当前 v${u.installedVersion}`);
+    else if (u.appExists === false) verParts.push('未检测到 Antigravity.app');
+    if (u.pendingExists && u.pendingVersion) {
+      const sizeTxt = Number(u.pendingSizeBytes || 0) > 0 ? ` (${fmtBytes(u.pendingSizeBytes)})` : '';
+      verParts.push(`待装 v${u.pendingVersion}${sizeTxt}`);
+    }
+    if (u.ownerName) {
+      verParts.push(hasMismatch && u.currentUser ? `属主 ${u.ownerName} ≠ ${u.currentUser}` : `属主 ${u.ownerName}`);
+    }
+    const shaBadge = u.pendingExists
+      ? (u.sha512Valid === false
+        ? '<span class="badge err">校验失败</span>'
+        : (u.sha512Valid === true ? '<span class="badge ok">SHA-512 已校验</span>' : ''))
+      : '';
+
+    const issueItems = [];
+    if (hasMismatch) {
+      const ownerTxt = u.ownerName || 'root:wheel';
+      const userTxt = u.currentUser || '当前用户';
+      issueItems.push(`
+        <div class="updater-issue-item">
+          <strong>应用归属 ${esc(ownerTxt)}，可能影响自动更新</strong>
+          <span>可直接更新或单独修复属主为 ${esc(userTxt)}，原应用将保留备份。</span>
+        </div>
+      `);
+    }
+    issues.forEach((it) => {
+      if (!it || (!it.summary && !it.hint)) return;
+      issueItems.push(`
+        <div class="updater-issue-item">
+          ${it.summary ? `<strong>${esc(it.summary)}</strong>` : ''}
+          ${it.hint ? `<span>${esc(it.hint)}</span>` : ''}
+        </div>
+      `);
+    });
+
+    const cmdHtml = (needsAttention && u.fixCommand)
+      ? `<div class="updater-cmd-row">
+          <pre class="dock-alert-cmd mono" data-no-i18n><code>${esc(u.fixCommand)}</code></pre>
+          <button type="button" class="text ghost" data-updater-act="copy-cmd">复制命令</button>
+        </div>`
+      : '';
+
+    const acts = [];
+    if (hasMismatch) {
+      acts.push(`<button type="button" class="text ${hasUpdate ? '' : 'primary'}" data-updater-act="fix-permissions">修复目录权限</button>`);
+    }
+    if (hasUpdate) {
+      acts.push('<button type="button" class="text primary" data-updater-act="apply">一键安全更新</button>');
+    }
+    acts.push('<button type="button" class="text ghost" data-updater-act="refresh">重新检测</button>');
+
+    return `
+      <div class="updater-card ${toneCls}">
+        <div class="updater-head">
+          <div class="updater-head-left">
+            <b>AGY 更新助手</b>
+            ${statusBadge}
+            ${shaBadge}
+            ${verParts.length ? `<span class="updater-meta mono" data-no-i18n>${esc(verParts.join(' · '))}</span>` : ''}
+          </div>
+          <div class="updater-acts">${acts.join('')}</div>
+        </div>
+        ${issueItems.length ? `<div class="updater-issues">${issueItems.join('')}</div>` : ''}
+        ${cmdHtml}
+      </div>
+    `;
+  }
+
+  function renderUpdaterCards() {
+    const ovHost = $('updater-card-overview-host');
+    if (ovHost) ovHost.innerHTML = buildUpdaterCardHtml('overview');
+    const setHost = $('updater-card-settings-host');
+    if (setHost) setHost.innerHTML = buildUpdaterCardHtml('settings');
+  }
+
+  function handleUpdaterCardClick(e) {
+    const btn = e.target.closest('button[data-updater-act]');
+    if (!btn) return;
+    const act = btn.dataset.updaterAct;
+    if (act === 'refresh') {
+      loadUpdaterStatus(true);
+      return;
+    }
+    if (act === 'copy-cmd') {
+      const cmd = state.updater?.fixCommand || '';
+      if (cmd) copyText(cmd, '权限修复命令');
+      return;
+    }
+    if (updaterBusy || !['fix-permissions', 'apply'].includes(act)) return;
+    const apply = act === 'apply';
+    openConfirmModal({
+      title: apply ? '一键安全更新 Antigravity' : '修复 Antigravity 目录权限',
+      sub: apply ? `目标版本 ${state.updater?.pendingVersion || ''}` : state.updater?.appPath,
+      desc: apply
+        ? '请先保存工作。将校验安装包和 Google 签名，正常退出应用后更新并重新打开。退出失败时会停止更新。'
+        : '请先退出 Antigravity。将验证应用副本的签名并替换原应用，保留原版备份。',
+      okLabel: apply ? '立即更新' : '确认修复',
+      busyLabel: apply ? '更新中…' : '修复中…',
+      onConfirm: async () => {
+        updaterBusy = true;
+        try {
+          const result = await runUpdaterAction(act);
+          // Let any pre-action read finish before publishing the final status.
+          await updaterInFlight;
+          await loadUpdaterStatus();
+          if (state.updaterError) throw new Error(state.updaterError);
+          const current = state.updater;
+          if (!current?.appExists || current.ownershipMismatch ||
+              (apply && (!result.newVersion || current.installedVersion !== result.newVersion))) {
+            throw new Error('尚未确认安装结果，请重新检测版本和属主');
+          }
+          showStatus(result.summary + (result.backupPath ? ' · '+result.backupPath : ''), 'ok', 6500);
+        } finally {
+          updaterBusy = false;
+        }
+      },
+    });
+  }
+
+  async function runUpdaterAction(act) {
+    const opts = act === 'apply'
+      ? { dryRun: false, quitRunning: true, relaunch: true, allowPrivilegePrompt: true }
+      : { interactive: true };
+    const request = (path, options = {}) => api('/api/updater/' + path, {
+      ...options, signal: AbortSignal.timeout(10000),
+    });
+    // Never retry a mutation after a lost response. Only poll its job ID.
+    const ack = await request(act, { method: 'POST', body: JSON.stringify({ ...opts, async: true }) });
+    const id = ack?.job?.id;
+    if (!id) throw new Error('未收到更新任务编号，请重新检测版本并检查 Hub 版本');
+    const deadline = Date.now() + 130000;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 700));
+      const job = await request('job?id=' + encodeURIComponent(id));
+      if (job.running) continue;
+      if (!job.result?.ok || job.error) throw new Error(job.error || job.result?.summary || '更新失败');
+      return job.result;
+    }
+    throw new Error('尚未确认安装结果，请重新检测版本和属主');
   }
 
   function scheduleLiveRefresh(kind = 'overview') {
@@ -3581,6 +3823,7 @@
         const snap = await api('/api/geminidock/fleet' + (refresh ? '?refresh=1' : ''));
         state.fleet = snap;
         renderDockFleet();
+        renderDockGuardianPane();
       } catch (err) {
         if (refresh) showStatus('加载 GeminiDock 舰队遥测失败：' + humanizeError(err), 'err');
       } finally {
@@ -3693,11 +3936,438 @@
     }).join('');
   }
 
+  // ---- GeminiDock 深度控制平面 (Guardian / 对话台账 / Skills 清单) ----
+  function fmtCpTime(val) {
+    if (val === null || val === undefined || val === '') return '--';
+    let d = null;
+    if (typeof val === 'number') {
+      d = new Date(val > 1e12 ? val : val * 1000);
+    } else if (/^\d+$/.test(String(val).trim())) {
+      const n = Number(val);
+      d = new Date(n > 1e12 ? n : n * 1000);
+    } else {
+      d = new Date(val);
+    }
+    if (!d || Number.isNaN(d.getTime())) return String(val);
+    return d.toLocaleString(activeLocale(), {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  }
+
+  function isActiveConvStatus(status) {
+    const s = String(status || '').toLowerCase();
+    return s === 'running' || s === 'queued' || s === 'starting' || s === 'active' || s === 'in_progress' || s === 'waiting_approval' || s === 'pending';
+  }
+
+  function setDockCpTab(tab) {
+    const next = (tab === 'conversations' || tab === 'skills') ? tab : 'guardian';
+    state.dockCpTab = next;
+    document.querySelectorAll('#dock-cp-tabs .settings-tab[data-dcptab]').forEach((b) => {
+      const on = b.dataset.dcptab === next;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    document.querySelectorAll('#dock-control-plane .dock-cp-pane[data-dcppane]').forEach((p) => {
+      p.hidden = p.dataset.dcppane !== next;
+    });
+    if (next === 'guardian') {
+      if (!state.dockGuardian) loadDockGuardian(false);
+      else renderDockGuardianPane();
+    } else if (next === 'conversations') {
+      if (!state.dockConversations) loadDockConversations(false);
+      else renderDockConversationsPane();
+    } else if (next === 'skills') {
+      if (!state.dockSkills) loadDockSkills(false);
+      else renderDockSkillsPane();
+    }
+  }
+
+  async function loadDockGuardian(refresh = false) {
+    if (!refresh && dockGuardianInFlight) return dockGuardianInFlight;
+    const run = (async () => {
+      try {
+        const res = await api('/api/geminidock/guardian' + (refresh ? '?refresh=1' : ''));
+        state.dockGuardian = res?.guardian || res || null;
+        state.dockGuardianErr = '';
+        renderDockGuardianPane();
+      } catch (err) {
+        state.dockGuardianErr = humanizeError(err);
+        renderDockGuardianPane();
+        if (refresh) showStatus('加载 Guardian 状态失败：' + state.dockGuardianErr, 'err');
+      } finally {
+        dockGuardianInFlight = null;
+      }
+    })();
+    dockGuardianInFlight = run;
+    return run;
+  }
+
+  async function loadDockConversations(refresh = false) {
+    if (!refresh && dockConversationsInFlight) return dockConversationsInFlight;
+    const run = (async () => {
+      try {
+        const res = await api('/api/geminidock/conversations' + (refresh ? '?refresh=1' : ''));
+        state.dockConversations = res || { total: 0, conversations: [] };
+        state.dockConversationsErr = '';
+        renderDockConversationsPane();
+      } catch (err) {
+        state.dockConversationsErr = humanizeError(err);
+        renderDockConversationsPane();
+        if (refresh) showStatus('加载对话台账失败：' + state.dockConversationsErr, 'err');
+      } finally {
+        dockConversationsInFlight = null;
+      }
+    })();
+    dockConversationsInFlight = run;
+    return run;
+  }
+
+  async function loadDockSkills(refresh = false) {
+    if (!refresh && dockSkillsInFlight) return dockSkillsInFlight;
+    const run = (async () => {
+      try {
+        const res = await api('/api/geminidock/skills' + (refresh ? '?refresh=1' : ''));
+        state.dockSkills = res || { total: 0, visibleCount: 0, isolatedCount: 0, skills: [] };
+        state.dockSkillsErr = '';
+        renderDockSkillsPane();
+      } catch (err) {
+        state.dockSkillsErr = humanizeError(err);
+        renderDockSkillsPane();
+        if (refresh) showStatus('加载本机 Skills 清单失败：' + state.dockSkillsErr, 'err');
+      } finally {
+        dockSkillsInFlight = null;
+      }
+    })();
+    dockSkillsInFlight = run;
+    return run;
+  }
+
+  function loadDockControlPlane(refresh = false) {
+    loadDockGuardian(refresh);
+    if (state.dockCpTab === 'conversations' || refresh) loadDockConversations(refresh);
+    if (state.dockCpTab === 'skills' || refresh) loadDockSkills(refresh);
+  }
+
+  function renderDockGuardianPane() {
+    const host = $('dock-cp-guardian');
+    if (!host) return;
+    const fl = state.fleet || state.overview?.geminiDockFleet || {};
+    const tc = fl.toolchain || state.dockGuardian?.toolchain || null;
+    const gd = state.dockGuardian || fl.guardian || null;
+
+    const tcInstalled = !!tc?.installed;
+    const tcCmds = Array.isArray(tc?.commands) ? tc.commands : [];
+    const tcHtml = `
+      <div class="dock-cp-card">
+        <div class="dock-cp-head">
+          <div class="dock-cp-head-left">
+            <b>工具链就绪度</b>
+            ${tc ? (tcInstalled ? '<span class="badge pill ok"><i class="b-dot"></i>已就绪</span>' : '<span class="badge warn">未安装</span>') : '<span class="badge">未检测到</span>'}
+            ${tc?.binDir ? `<span class="badge mono" data-no-i18n>${esc(tc.binDir)}</span>` : ''}
+          </div>
+          <div class="dock-cp-chips">
+            ${tcCmds.length > 0 ? tcCmds.map((c) => `<span class="badge mono" data-no-i18n>${esc(c)}</span>`).join('') : '<span class="dock-cp-sub">暂无已注册 CLI 命令</span>'}
+          </div>
+        </div>
+      </div>
+    `;
+
+    if (!gd && state.dockGuardianErr) {
+      host.innerHTML = tcHtml + renderEmptyState('Guardian 接口暂不可用', state.dockGuardianErr);
+      return;
+    }
+    const installed = !!gd?.installed;
+    const running = !!gd?.running;
+    const mode = String(gd?.mode || 'balanced').toLowerCase();
+    const approved24 = Number(gd?.approvedCount24h || 0);
+    const blocked24 = Number(gd?.blockedCount24h || 0);
+    const approvals = Array.isArray(gd?.recentApprovals) ? gd.recentApprovals : [];
+
+    let statusBadge = '<span class="badge">未安装</span>';
+    if (installed && running) statusBadge = '<span class="badge pill ok"><i class="b-dot"></i>运行中</span>';
+    else if (installed) statusBadge = '<span class="badge warn">已停止</span>';
+
+    const modes = [
+      { id: 'strict', label: '严格 (strict)' },
+      { id: 'balanced', label: '均衡 (balanced)' },
+      { id: 'auto', label: '自动 (auto)' },
+    ];
+
+    const gc = state.dockGcResult;
+    let gcBoxHtml = '';
+    if (gc) {
+      const title = gc._dryRun ? 'GC 预览结果（未删除）' : 'GC 执行完成';
+      const summary = gc.summary || gc.message || `扫描 ${Number(gc.scanned ?? gc.total ?? 0)} 项 · 候选/清理 ${Number(gc.removed ?? gc.deleted ?? gc.candidates ?? 0)} 项 · 保留 ${Number(gc.kept ?? gc.retained ?? 0)} 项`;
+      gcBoxHtml = `
+        <div class="dock-cp-gc-box">
+          <strong>${esc(title)}</strong>
+          <span class="mono" data-no-i18n>${esc(summary)}</span>
+        </div>
+      `;
+    }
+
+    const auditHtml = approvals.length > 0
+      ? `<div class="list">${approvals.map((a) => {
+          const dec = String(a.decision || a.action || a.status || 'approved').toLowerCase();
+          const isBlocked = dec.includes('block') || dec.includes('deny') || dec.includes('reject');
+          const badge = isBlocked ? '<span class="badge err">已拦截</span>' : '<span class="badge ok">已审批</span>';
+          const title = a.title || a.cardTitle || a.tool || a.command || a.summary || a.reason || '审批事件';
+          const subParts = [];
+          if (a.reason && a.reason !== title) subParts.push(esc(a.reason));
+          if (a.convId) subParts.push(`<span data-no-i18n>${esc(a.convId)}</span>`);
+          if (a.mode) subParts.push(`<span data-no-i18n>${esc(a.mode)}</span>`);
+          if (a.timestamp || a.at || a.createdAt) subParts.push(`<span data-no-i18n>${esc(fmtCpTime(a.timestamp || a.at || a.createdAt))}</span>`);
+          return `
+            <div class="row">
+              <div class="who">
+                <div class="name" data-no-i18n>${esc(title)}</div>
+                ${subParts.length ? `<div class="sub mono">${subParts.join(' · ')}</div>` : ''}
+              </div>
+              <div class="acts">${badge}</div>
+            </div>
+          `;
+        }).join('')}</div>`
+      : renderEmptyState('暂无近期自动审批审计记录');
+
+    host.innerHTML = `
+      ${tcHtml}
+      <div class="dock-cp-card">
+        <div class="dock-cp-head">
+          <div class="dock-cp-head-left">
+            <b>Guardian 守护进程</b>
+            ${statusBadge}
+            <span class="badge mono" data-no-i18n>mode: ${esc(mode)}</span>
+          </div>
+          <div class="dock-cp-toolbar-right">
+            <div class="dock-cp-mode-group" role="group" aria-label="Guardian 审批模式">
+              ${modes.map((m) => `<button type="button" class="dock-cp-mode-btn ${mode === m.id ? 'on' : ''}" data-guardian-act="mode" data-mode="${m.id}">${m.label}</button>`).join('')}
+            </div>
+            ${installed
+              ? '<button type="button" class="text danger-outline" data-guardian-act="uninstall">卸载 Guardian</button>'
+              : '<button type="button" class="text primary" data-guardian-act="install">安装 Guardian</button>'}
+          </div>
+        </div>
+        <div class="fleet-metrics">
+          <div class="fleet-metric">
+            <span class="fleet-metric-label">守护状态</span>
+            <span class="fleet-metric-val">${running ? '运行中' : (installed ? '已停止' : '未安装')}</span>
+            <span class="fleet-metric-sub">模式 ${esc(mode)}</span>
+          </div>
+          <div class="fleet-metric">
+            <span class="fleet-metric-label">24h 自动审批</span>
+            <span class="fleet-metric-val">${approved24}</span>
+            <span class="fleet-metric-sub">放行安全操作</span>
+          </div>
+          <div class="fleet-metric">
+            <span class="fleet-metric-label">24h 拦截次数</span>
+            <span class="fleet-metric-val">${blocked24}</span>
+            <span class="fleet-metric-sub">高危卡片阻断</span>
+          </div>
+          <div class="fleet-metric">
+            <span class="fleet-metric-label">审计记录</span>
+            <span class="fleet-metric-val">${approvals.length}</span>
+            <span class="fleet-metric-sub">最近审批流水</span>
+          </div>
+        </div>
+        <div class="dock-cp-toolbar">
+          <div class="dock-cp-toolbar-left">
+            <button type="button" class="text primary" data-guardian-act="approve-all">审批当前卡片</button>
+            <button type="button" class="text" data-guardian-act="gc-preview">预览 GC</button>
+            <button type="button" class="text danger-outline" data-guardian-act="gc-exec">执行 GC</button>
+          </div>
+          <span class="dock-cp-sub">默认策略：保留最近 15 条，清理超过 6 小时的旧归档</span>
+        </div>
+        ${gcBoxHtml}
+      </div>
+      <div class="section-block" style="margin-bottom:0">
+        <div class="row-head">
+          <span class="label">近期自动审批审计</span>
+          <span class="badge mono" data-no-i18n>${approvals.length}</span>
+        </div>
+        ${auditHtml}
+      </div>
+    `;
+  }
+
+  function renderDockConversationsPane() {
+    const host = $('dock-cp-conversations');
+    if (!host) return;
+    if (!state.dockConversations && state.dockConversationsErr) {
+      host.innerHTML = renderEmptyState('对话台账暂不可用', state.dockConversationsErr);
+      return;
+    }
+    const data = state.dockConversations || { total: 0, conversations: [] };
+    const all = Array.isArray(data.conversations) ? data.conversations : [];
+    const filter = state.dockConvFilter || 'all';
+    const filtered = all.filter((c) => {
+      if (filter === 'dock') return !!c.ownedByGeminiDock;
+      if (filter === 'active') return isActiveConvStatus(c.status);
+      return true;
+    });
+    const dockCount = all.filter((c) => c.ownedByGeminiDock).length;
+    const activeCount = all.filter((c) => isActiveConvStatus(c.status)).length;
+
+    const rowsHtml = filtered.length > 0
+      ? `<div class="list">${filtered.map((c, idx) => {
+          const key = c.convId || c.taskId || `conv-${idx}`;
+          const actionId = c.taskId || c.convId || '';
+          const active = isActiveConvStatus(c.status);
+          const expanded = !!state.dockConvExpanded[key];
+          const preview = String(c.resultPreview || '').trim();
+          const subParts = [];
+          if (c.dir) subParts.push(`<span data-no-i18n>${esc(c.dir)}</span>`);
+          if (c.createdAt) subParts.push(`<span>创建 ${esc(fmtCpTime(c.createdAt))}</span>`);
+          if (c.finishedAt) subParts.push(`<span>结束 ${esc(fmtCpTime(c.finishedAt))}</span>`);
+          const previewHtml = preview
+            ? (expanded
+              ? `<button type="button" class="dock-conv-preview-btn" data-conv-act="toggle-preview" data-key="${esc(key)}">收起结果预览</button><div class="dock-conv-preview-full" data-no-i18n>${esc(preview)}</div>`
+              : `<button type="button" class="dock-conv-preview-btn" data-conv-act="toggle-preview" data-key="${esc(key)}"><span class="dock-conv-preview-snippet" data-no-i18n>${esc(preview)}</span><span>展开</span></button>`)
+            : '';
+          const activeBtns = (active && actionId)
+            ? `<button type="button" class="text" data-conv-act="steer" data-id="${esc(actionId)}">纠偏</button><button type="button" class="text danger-outline" data-conv-act="cancel" data-id="${esc(actionId)}">取消</button>`
+            : '';
+          return `
+            <div class="row">
+              <div class="who">
+                <div class="name" data-no-i18n>
+                  ${esc(fmtFleetDir(c.dir) || c.convId || '未命名会话')}
+                  ${c.taskId ? `<span class="mono dock-task-id">${esc(c.taskId)}</span>` : ''}
+                  ${c.convId && c.convId !== c.taskId ? `<span class="mono dock-task-id">${esc(c.convId)}</span>` : ''}
+                </div>
+                ${subParts.length ? `<div class="sub mono">${subParts.join(' · ')}</div>` : ''}
+                ${previewHtml}
+              </div>
+              <div class="acts">
+                ${c.ownedByGeminiDock ? '<span class="badge accent">AI 工单</span>' : '<span class="badge">普通对话</span>'}
+                ${c.model ? fleetModelBadge(c.model) : ''}
+                ${fleetStatusBadge(c.status)}
+                ${activeBtns}
+              </div>
+            </div>
+          `;
+        }).join('')}</div>`
+      : renderEmptyState('暂无符合条件的对话记录');
+
+    host.innerHTML = `
+      <div class="dock-cp-toolbar">
+        <div class="dock-cp-toolbar-left">
+          <div class="dock-cp-mode-group" role="group" aria-label="对话筛选">
+            <button type="button" class="dock-cp-mode-btn ${filter === 'all' ? 'on' : ''}" data-conv-act="filter" data-filter="all">全部 (${data.total || all.length})</button>
+            <button type="button" class="dock-cp-mode-btn ${filter === 'dock' ? 'on' : ''}" data-conv-act="filter" data-filter="dock">AI 工单 (${dockCount})</button>
+            <button type="button" class="dock-cp-mode-btn ${filter === 'active' ? 'on' : ''}" data-conv-act="filter" data-filter="active">活跃中 (${activeCount})</button>
+          </div>
+        </div>
+        <div class="dock-cp-toolbar-right">
+          <button type="button" class="text ghost" data-conv-act="refresh">刷新台账</button>
+        </div>
+      </div>
+      ${rowsHtml}
+    `;
+  }
+
+  function renderDockSkillsListOnly() {
+    const listHost = $('dock-skills-list');
+    if (!listHost) return;
+    const data = state.dockSkills || { skills: [] };
+    const all = Array.isArray(data.skills) ? data.skills : [];
+    const q = String(state.dockSkillsQuery || '').trim().toLowerCase();
+    const filter = state.dockSkillsFilter || 'all';
+    const filtered = all.filter((s) => {
+      if (filter === 'visible' && !s.visibleInGeminiApp) return false;
+      if (filter === 'isolated' && !s.isolatedAntiRecursion) return false;
+      if (!q) return true;
+      return String(s.name || '').toLowerCase().includes(q)
+        || String(s.path || '').toLowerCase().includes(q)
+        || String(s.targetPath || '').toLowerCase().includes(q);
+    });
+    if (filtered.length === 0) {
+      listHost.innerHTML = renderEmptyState('未找到匹配的本机 Skill');
+      return;
+    }
+    listHost.innerHTML = filtered.map((s) => {
+      const tipParts = [];
+      if (s.path) tipParts.push(`源路径: ${s.path}`);
+      if (s.targetPath) tipParts.push(`目标路径: ${s.targetPath}`);
+      const tipText = tipParts.join(' → ');
+      return `
+        <div class="row">
+          <div class="who">
+            <div class="name mono" data-no-i18n>${esc(s.name || 'unnamed')}</div>
+            <div class="dock-skill-paths mono" data-no-i18n title="${esc(tipText)}">
+              ${s.path ? `<span class="dock-skill-path-chip" data-tip="${esc(s.path)}">${esc(s.path)}</span>` : ''}
+              ${s.targetPath ? `<span>→</span><span class="dock-skill-path-chip" data-tip="${esc(s.targetPath)}">${esc(s.targetPath)}</span>` : ''}
+            </div>
+          </div>
+          <div class="acts">
+            ${s.visibleInGeminiApp ? '<span class="badge ok">Gemini.app 可见</span>' : '<span class="badge">未暴露</span>'}
+            ${s.inAgentsDir ? '<span class="badge mono" data-no-i18n>.agents</span>' : ''}
+            ${s.isolatedAntiRecursion ? '<span class="badge warn">防递归隔离</span>' : ''}
+            ${s.path ? `<button type="button" class="text ghost" data-skill-copy="${esc(s.path)}">复制路径</button>` : ''}
+          </div>
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderDockSkillsPane() {
+    const host = $('dock-cp-skills');
+    if (!host) return;
+    if (!state.dockSkills && state.dockSkillsErr) {
+      host.innerHTML = renderEmptyState('本机 Skills 清单暂不可用', state.dockSkillsErr);
+      return;
+    }
+    const data = state.dockSkills || { total: 0, visibleCount: 0, isolatedCount: 0, skills: [] };
+    const total = Number(data.total ?? (data.skills || []).length);
+    const visible = Number(data.visibleCount ?? 0);
+    const isolated = Number(data.isolatedCount ?? 0);
+    const filter = state.dockSkillsFilter || 'all';
+
+    host.innerHTML = `
+      <div class="fleet-metrics" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+        <div class="fleet-metric">
+          <span class="fleet-metric-label">本机 Skills 总数</span>
+          <span class="fleet-metric-val">${total}</span>
+          <span class="fleet-metric-sub">已扫描技能目录</span>
+        </div>
+        <div class="fleet-metric">
+          <span class="fleet-metric-label">Gemini.app 可见</span>
+          <span class="fleet-metric-val">${visible}</span>
+          <span class="fleet-metric-sub">可直接调用</span>
+        </div>
+        <div class="fleet-metric">
+          <span class="fleet-metric-label">防递归隔离</span>
+          <span class="fleet-metric-val">${isolated}</span>
+          <span class="fleet-metric-sub">子代理安全隔离</span>
+        </div>
+      </div>
+      <div class="dock-cp-toolbar">
+        <div class="dock-cp-toolbar-left">
+          <input type="search" class="set-field dock-skills-search" id="dock-skills-search" placeholder="按名称或路径筛选 Skills…" value="${esc(state.dockSkillsQuery || '')}">
+          <div class="dock-cp-mode-group" role="group" aria-label="Skills 筛选">
+            <button type="button" class="dock-cp-mode-btn ${filter === 'all' ? 'on' : ''}" data-skill-filter="all">全部</button>
+            <button type="button" class="dock-cp-mode-btn ${filter === 'visible' ? 'on' : ''}" data-skill-filter="visible">可见 (${visible})</button>
+            <button type="button" class="dock-cp-mode-btn ${filter === 'isolated' ? 'on' : ''}" data-skill-filter="isolated">已隔离 (${isolated})</button>
+          </div>
+        </div>
+        <div class="dock-cp-toolbar-right">
+          <button type="button" class="text ghost" data-skill-act="refresh">刷新清单</button>
+        </div>
+      </div>
+      <div class="list" id="dock-skills-list"></div>
+    `;
+    renderDockSkillsListOnly();
+  }
+
   async function loadDock(refresh = false) {
     if (!refresh && dockInFlight) return dockInFlight;
     const btn = $('btn-dock-check');
     if (refresh && btn) setBtnBusy(btn, true, '检测中…');
     loadGeminiDockFleet(refresh);
+    loadDockControlPlane(refresh);
     const run = (async () => {
       try {
         const snap = await api('/api/dock' + (refresh ? '?refresh=1' : ''));
@@ -5328,7 +5998,12 @@
       });
     });
 
-    $('btn-refresh').addEventListener('click', () => loadOverview(true));
+    $('btn-refresh').addEventListener('click', () => {
+      loadOverview(true);
+      if (state.view === 'dock') loadDock(true);
+    });
+    $('updater-card-overview-host')?.addEventListener('click', handleUpdaterCardClick);
+    $('updater-card-settings-host')?.addEventListener('click', handleUpdaterCardClick);
     $('btn-cdp-now').addEventListener('click', async () => {
       const btn = $('btn-cdp-now');
       btn.disabled = true;
@@ -6581,6 +7256,209 @@
       if (!btn) return;
       if (btn.dataset.fleetAct === 'refresh') {
         loadGeminiDockFleet(true);
+      }
+    });
+    $('dock-cp-tabs')?.addEventListener('click', (e) => {
+      const tabBtn = e.target.closest('button[data-dcptab]');
+      if (!tabBtn) return;
+      setDockCpTab(tabBtn.dataset.dcptab);
+    });
+    $('btn-dock-cp-refresh')?.addEventListener('click', () => {
+      loadGeminiDockFleet(true);
+      loadDockControlPlane(true);
+    });
+    $('dock-cp-guardian')?.addEventListener('click', async (e) => {
+      const btn = e.target.closest('button[data-guardian-act]');
+      if (!btn) return;
+      const act = btn.dataset.guardianAct;
+      if (act === 'install') {
+        setBtnBusy(btn, true, '安装中…');
+        try {
+          await api('/api/geminidock/guardian/install', { method: 'POST', body: '{}' });
+          showStatus('Guardian 已安装并启动', 'ok');
+          await Promise.all([loadDockGuardian(true), loadGeminiDockFleet(true)]);
+        } catch (err) {
+          showStatus('安装 Guardian 失败：' + humanizeError(err), 'err');
+        } finally {
+          setBtnBusy(btn, false);
+        }
+      } else if (act === 'uninstall') {
+        openConfirmModal({
+          title: '卸载 Guardian 守护进程',
+          desc: '将停止并移除 Guardian 后台审批守护进程，之后所有卡片需手动审批。',
+          danger: true,
+          okLabel: '确认卸载',
+          onConfirm: async () => {
+            setBtnBusy(btn, true, '卸载中…');
+            try {
+              await api('/api/geminidock/guardian/uninstall', { method: 'POST', body: '{}' });
+              showStatus('Guardian 已卸载', 'ok');
+              await Promise.all([loadDockGuardian(true), loadGeminiDockFleet(true)]);
+            } finally {
+              setBtnBusy(btn, false);
+            }
+          },
+        });
+      } else if (act === 'mode') {
+        const nextMode = btn.dataset.mode;
+        if (!nextMode) return;
+        btn.disabled = true;
+        try {
+          await api('/api/geminidock/guardian/mode', {
+            method: 'POST',
+            body: JSON.stringify({ mode: nextMode }),
+          });
+          showStatus(`Guardian 模式已切换为 ${nextMode}`, 'ok');
+          await Promise.all([loadDockGuardian(true), loadGeminiDockFleet(true)]);
+        } catch (err) {
+          showStatus('切换 Guardian 模式失败：' + humanizeError(err), 'err');
+        } finally {
+          btn.disabled = false;
+        }
+      } else if (act === 'approve-all') {
+        setBtnBusy(btn, true, '审批中…');
+        try {
+          const res = await api('/api/geminidock/guardian/approve-all', {
+            method: 'POST',
+            body: JSON.stringify({ dryRun: false }),
+          });
+          const cnt = Number(res?.approved ?? res?.count ?? 0);
+          showStatus(cnt > 0 ? `已审批当前 ${cnt} 张卡片` : '已执行当前卡片审批', 'ok');
+          await Promise.all([loadDockGuardian(true), loadGeminiDockFleet(true)]);
+        } catch (err) {
+          showStatus('审批当前卡片失败：' + humanizeError(err), 'err');
+        } finally {
+          setBtnBusy(btn, false);
+        }
+      } else if (act === 'gc-preview') {
+        setBtnBusy(btn, true, '预览中…');
+        try {
+          const res = await api('/api/geminidock/gc', {
+            method: 'POST',
+            body: JSON.stringify({ maxAgeHours: 6, keep: 15, dryRun: true }),
+          });
+          state.dockGcResult = Object.assign({ _dryRun: true }, res || {});
+          renderDockGuardianPane();
+          showStatus('已生成 GC 清理预览', 'ok');
+        } catch (err) {
+          showStatus('GC 预览失败：' + humanizeError(err), 'err');
+        } finally {
+          setBtnBusy(btn, false);
+        }
+      } else if (act === 'gc-exec') {
+        openConfirmModal({
+          title: '执行 GeminiDock 归档 GC',
+          desc: '将按默认策略（保留最近 15 条，清理超过 6 小时的旧归档）执行真实清理。',
+          danger: true,
+          okLabel: '执行清理',
+          onConfirm: async () => {
+            setBtnBusy(btn, true, '清理中…');
+            try {
+              const res = await api('/api/geminidock/gc', {
+                method: 'POST',
+                body: JSON.stringify({ maxAgeHours: 6, keep: 15, dryRun: false }),
+              });
+              state.dockGcResult = Object.assign({ _dryRun: false }, res || {});
+              renderDockGuardianPane();
+              showStatus('GC 清理已完成', 'ok');
+              loadDockConversations(true);
+              loadGeminiDockFleet(true);
+            } finally {
+              setBtnBusy(btn, false);
+            }
+          },
+        });
+      }
+    });
+    $('dock-cp-conversations')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('button[data-conv-act]');
+      if (!btn) return;
+      const act = btn.dataset.convAct;
+      if (act === 'filter') {
+        state.dockConvFilter = btn.dataset.filter || 'all';
+        renderDockConversationsPane();
+      } else if (act === 'refresh') {
+        loadDockConversations(true);
+      } else if (act === 'toggle-preview') {
+        const key = btn.dataset.key || '';
+        if (!key) return;
+        state.dockConvExpanded[key] = !state.dockConvExpanded[key];
+        renderDockConversationsPane();
+      } else if (act === 'cancel') {
+        const id = btn.dataset.id || '';
+        if (!id) return;
+        openConfirmModal({
+          title: '取消活跃任务',
+          sub: id,
+          desc: '将向 GeminiDock 发送取消指令以中止该活跃任务。',
+          danger: true,
+          okLabel: '确认取消',
+          onConfirm: async () => {
+            await api(`/api/geminidock/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST', body: '{}' });
+            showStatus(`已取消任务 (${id})`, 'ok');
+            loadDockConversations(true);
+            loadGeminiDockFleet(true);
+          },
+        });
+      } else if (act === 'steer') {
+        const id = btn.dataset.id || '';
+        if (!id) return;
+        openDetailModal({
+          title: '运行中纠偏指令',
+          sub: `任务 ${id}`,
+          bodyHtml: `
+            <div class="dock-brief-block" style="border-top:none;padding:0">
+              <label class="label" for="dock-cp-steer-input">输入新的纠偏或补充指令</label>
+              <textarea id="dock-cp-steer-input" class="dock-textarea" rows="5" placeholder="例如：聚焦修复测试失败，忽略无关文件。"></textarea>
+            </div>
+          `,
+          actions: [
+            {
+              label: '发送纠偏',
+              cls: 'primary',
+              closeOnDone: true,
+              onClick: async () => {
+                const msg = $('dock-cp-steer-input')?.value.trim() || '';
+                if (!msg) {
+                  showStatus('纠偏内容不能为空', 'warn');
+                  $('dock-cp-steer-input')?.focus();
+                  return false;
+                }
+                await api(`/api/geminidock/tasks/${encodeURIComponent(id)}/steer`, {
+                  method: 'POST',
+                  body: JSON.stringify({ message: msg }),
+                });
+                showStatus('已发送纠偏指令', 'ok');
+                loadDockConversations(true);
+                loadGeminiDockFleet(true);
+              },
+            },
+          ],
+        });
+      }
+    });
+    $('dock-cp-skills')?.addEventListener('input', (e) => {
+      if (e.target && e.target.id === 'dock-skills-search') {
+        state.dockSkillsQuery = e.target.value || '';
+        renderDockSkillsListOnly();
+      }
+    });
+    $('dock-cp-skills')?.addEventListener('click', (e) => {
+      const filterBtn = e.target.closest('button[data-skill-filter]');
+      if (filterBtn) {
+        state.dockSkillsFilter = filterBtn.dataset.skillFilter || 'all';
+        renderDockSkillsPane();
+        return;
+      }
+      const actBtn = e.target.closest('button[data-skill-act]');
+      if (actBtn && actBtn.dataset.skillAct === 'refresh') {
+        loadDockSkills(true);
+        return;
+      }
+      const copyBtn = e.target.closest('button[data-skill-copy]');
+      if (copyBtn) {
+        const p = copyBtn.dataset.skillCopy || '';
+        if (p) copyText(p, 'Skill 路径');
       }
     });
     $('btn-dock-check')?.addEventListener('click', () => loadDock(true));

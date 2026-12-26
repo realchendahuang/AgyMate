@@ -61,6 +61,15 @@ func (s *Server) hasValidAuthToken(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(provided), []byte(s.authToken)) == 1
 }
 
+// requireMutationAuth enforces X-AgyMate-Token / Bearer auth on mutating HTTP handlers.
+func (s *Server) requireMutationAuth(w http.ResponseWriter, r *http.Request) bool {
+	if !s.hasValidAuthToken(r) {
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized: missing or invalid X-AgyMate-Token")
+		return false
+	}
+	return true
+}
+
 func isPublicNullOriginReadPath(path string) bool {
 	switch path {
 	case "/api/health", "/api/overview", "/api/events":

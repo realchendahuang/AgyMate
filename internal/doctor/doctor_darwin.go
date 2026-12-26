@@ -299,16 +299,18 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	// CLI codesign, Agent config scan) concurrently to reduce total doctor latency.
 	hostHome := config.HostHomeDir()
 	var (
-		agyScheme     string
-		keychainOut   []byte
-		keychainErr   error
-		dockPlat      dock.PlatformInfo
-		cliCodeCheck  CheckResult
-		cliCodeOK     bool
-		agentCfgCheck CheckResult
-		wg            sync.WaitGroup
+		agyScheme       string
+		keychainOut     []byte
+		keychainErr     error
+		dockPlat        dock.PlatformInfo
+		cliCodeCheck    CheckResult
+		cliCodeOK       bool
+		agentCfgCheck   CheckResult
+		agyUpdaterCheck CheckResult
+		fusionCheck     CheckResult
+		wg              sync.WaitGroup
 	)
-	wg.Add(4)
+	wg.Add(6)
 	go func() {
 		defer wg.Done()
 		agyScheme = getURLHandler("antigravity")
@@ -324,6 +326,14 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	go func() {
 		defer wg.Done()
 		agentCfgCheck = buildAgentConfigCheck(cfg, instList)
+	}()
+	go func() {
+		defer wg.Done()
+		agyUpdaterCheck = buildAgyUpdaterCheck(cfg)
+	}()
+	go func() {
+		defer wg.Done()
+		fusionCheck = buildGeminiDockFusionCheck()
 	}()
 	if hostHome != "" {
 		cliPath := config.ResolveCLIBinary(hostHome, "")
@@ -622,6 +632,9 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 
 	// 9. Read-only Agent config integrity check (MCP / Hooks / Skills / Rules)
 	checks = append(checks, agentCfgCheck)
+
+	// 10. Antigravity updater diagnostics & GeminiDock fusion toolchain/guardian check
+	checks = append(checks, agyUpdaterCheck, fusionCheck)
 
 	for _, c := range checks {
 		switch c.Status {

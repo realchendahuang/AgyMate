@@ -19,6 +19,7 @@ import (
 	"github.com/realchendahuang/AgyMate/internal/perks"
 	"github.com/realchendahuang/AgyMate/internal/rpc"
 	"github.com/realchendahuang/AgyMate/internal/telemetry"
+	"github.com/realchendahuang/AgyMate/internal/updater"
 	"io"
 	"io/fs"
 	"net/http"
@@ -118,23 +119,32 @@ type ContextEntry struct {
 
 // Server orchestrates AgyMate's local HTTP server and background telemetry loops.
 type Server struct {
-	cfgMu          sync.RWMutex
-	cfgSaveMu      sync.Mutex
-	cfg            config.Config
-	state          *config.PersistentState
-	rpcClient      *rpc.Client
-	store          *telemetry.Store
-	tracker        *hooks.Tracker
-	cdpWatcher     *cdp.Watcher
-	colabCollector *colab.Collector
-	colabWB        *colab.Workbench
-	dockMgr        *dock.Manager
-	fleetCollector *dock.FleetCollector
-	perksMgr       *perks.Manager
-	notifier       *notify.Client
-	frontendFS     fs.FS
-	authToken      string
-	startedAt      int64
+	cfgMu             sync.RWMutex
+	cfgSaveMu         sync.Mutex
+	cfg               config.Config
+	state             *config.PersistentState
+	rpcClient         *rpc.Client
+	store             *telemetry.Store
+	tracker           *hooks.Tracker
+	cdpWatcher        *cdp.Watcher
+	colabCollector    *colab.Collector
+	colabWB           *colab.Workbench
+	dockMgr           *dock.Manager
+	fleetCollector    *dock.FleetCollector
+	cliBridge         *dock.CLIBridge
+	geminiSkillsDir   string
+	agentsSkillsDir   string
+	updaterMu         sync.Mutex
+	updaterJob        updateJob
+	updaterBaseOpts   updater.Options
+	updaterDiagnoseFn func(context.Context, updater.Options) updater.Status
+	updaterFixPermsFn func(context.Context, updater.Options, bool) (updater.ActionResult, error)
+	updaterApplyFn    func(context.Context, updater.ApplyOptions) (updater.ActionResult, error)
+	perksMgr          *perks.Manager
+	notifier          *notify.Client
+	frontendFS        fs.FS
+	authToken         string
+	startedAt         int64
 
 	bgWG         sync.WaitGroup
 	pollMu       sync.Mutex
@@ -176,22 +186,23 @@ func NewServer(cfg config.Config, frontendFS fs.FS) *Server {
 		authTok = hex.EncodeToString(buf)
 	}
 	s := &Server{
-		cfg:            cfg,
-		state:          config.LoadState(""),
-		rpcClient:      rpcCli,
-		store:          telemetry.NewStore(rpcCli.ModelLabel),
-		cdpWatcher:     cdp.NewWatcher(),
-		colabCollector: colab.NewCollector(),
-		perksMgr:       perks.NewManager(),
-		notifier:       notify.NewClient(),
-		frontendFS:     frontendFS,
-		authToken:      authTok,
-		startedAt:      time.Now().Unix(),
-		runCtx:         context.Background(),
-		snapshots:      make(map[string]rpc.InstanceSnapshot),
-		instToday:      make(map[string]telemetry.InstAggregate),
-		alertSem:       make(chan struct{}, 8),
-		subs:           make(map[chan string]struct{}),
+		updaterBaseOpts: updater.Options{AppPath: config.ExpandPath(cfg.Paths.MainAppPath)},
+		cfg:             cfg,
+		state:           config.LoadState(""),
+		rpcClient:       rpcCli,
+		store:           telemetry.NewStore(rpcCli.ModelLabel),
+		cdpWatcher:      cdp.NewWatcher(),
+		colabCollector:  colab.NewCollector(),
+		perksMgr:        perks.NewManager(),
+		notifier:        notify.NewClient(),
+		frontendFS:      frontendFS,
+		authToken:       authTok,
+		startedAt:       time.Now().Unix(),
+		runCtx:          context.Background(),
+		snapshots:       make(map[string]rpc.InstanceSnapshot),
+		instToday:       make(map[string]telemetry.InstAggregate),
+		alertSem:        make(chan struct{}, 8),
+		subs:            make(map[chan string]struct{}),
 	}
 	s.tracker = hooks.NewTracker(s.Config)
 	s.tracker.SetAlertDispatcher(s.sendAlertAsync)
@@ -201,6 +212,7 @@ func NewServer(cfg config.Config, frontendFS fs.FS) *Server {
 	s.dockMgr = dock.NewManager(dockCfg)
 	s.dockMgr.Configure(cfg.Dock.Enabled, dockCfg)
 	s.fleetCollector = dock.NewFleetCollector("")
+	s.cliBridge = dock.NewCLIBridge("")
 	return s
 }
 
@@ -624,7 +636,23 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/colab/oauth/callback", s.handleColabOAuthCallback)
 	mux.HandleFunc("POST /api/colab/accounts/remove", s.handleColabAccountRemove)
 	mux.HandleFunc("GET /api/dock", s.handleDockGet)
+	mux.HandleFunc("GET /api/updater/job", s.handleUpdaterJob)
+	mux.HandleFunc("GET /api/updater/status", s.handleUpdaterStatus)
+	mux.HandleFunc("POST /api/updater/fix-permissions", s.handleUpdaterFixPermissions)
+	mux.HandleFunc("POST /api/updater/apply", s.handleUpdaterApply)
 	mux.HandleFunc("GET /api/geminidock/fleet", s.handleGeminiDockFleet)
+	mux.HandleFunc("GET /api/geminidock/guardian", s.handleGeminiDockGuardianGet)
+	mux.HandleFunc("POST /api/geminidock/guardian/install", s.handleGeminiDockGuardianInstall)
+	mux.HandleFunc("POST /api/geminidock/guardian/uninstall", s.handleGeminiDockGuardianUninstall)
+	mux.HandleFunc("POST /api/geminidock/guardian/mode", s.handleGeminiDockGuardianMode)
+	mux.HandleFunc("POST /api/geminidock/guardian/approve-all", s.handleGeminiDockGuardianApproveAll)
+	mux.HandleFunc("POST /api/geminidock/gc", s.handleGeminiDockGC)
+	mux.HandleFunc("GET /api/geminidock/nightshift/recipes", s.handleGeminiDockNightshiftRecipes)
+	mux.HandleFunc("POST /api/geminidock/nightshift/run", s.handleGeminiDockNightshiftRun)
+	mux.HandleFunc("POST /api/geminidock/tasks/{id}/cancel", s.handleGeminiDockTaskCancel)
+	mux.HandleFunc("POST /api/geminidock/tasks/{id}/steer", s.handleGeminiDockTaskSteer)
+	mux.HandleFunc("GET /api/geminidock/conversations", s.handleGeminiDockConversations)
+	mux.HandleFunc("GET /api/geminidock/skills", s.handleGeminiDockSkills)
 	mux.HandleFunc("GET /api/dock/tasks/{id}", s.handleDockTaskDetail)
 	mux.HandleFunc("POST /api/dock/dispatch", s.handleDockDispatch)
 	mux.HandleFunc("POST /api/dock/tasks/{id}/stop", s.handleDockTaskStop)
