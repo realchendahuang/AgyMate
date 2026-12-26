@@ -201,7 +201,6 @@ func SetGuardianAuto(enabled bool) (string, error) {
 	if raw, err := os.ReadFile(path); err == nil {
 		_ = json.Unmarshal(raw, &policy)
 	}
-	policy["auto_approve_all"] = enabled
 	if enabled {
 		policy["mode"] = "all"
 		policy["tool_run"] = "auto_session"

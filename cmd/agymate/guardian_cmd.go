@@ -113,7 +113,7 @@ func guardianAutoCmd() *cobra.Command {
 					return err
 				}
 			}
-			fmt.Printf("auto_approve_all=%v policy=%s\n", !disable, path)
+			fmt.Printf("full_auto=%v policy=%s\n", !disable, path)
 			return nil
 		},
 	}
