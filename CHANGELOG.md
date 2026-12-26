@@ -2,6 +2,15 @@
 
 All notable changes to AgyMate are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **Native Dock P0 fusion (GeminiDock → AgyMate)**:
+  - Added native `agymate dock batch/watch/cancel/batches` backed by the in-process Go engine, exposed via Hub `/api/dock/batch*` (with `/api/geminidock/batch*` aliases) and MCP tools `batch` / `watch` / `cancel` / `batches`.
+  - `GET /api/geminidock/fleet` now merges native and legacy GeminiDock tasks/batches into one read model with `source: native|legacy` markers.
+  - Added `agymate dock migrate-legacy` to import GeminiDock pool/ledger/terminal history into the persistent native state directory.
+  - Added `agymate dock install-shim` to route `geminidock`/`grun` core commands to native Dock while falling back to Python for not-yet-ported features.
+
 ## [0.9.0] - 2026-12-23
 
 ### Added

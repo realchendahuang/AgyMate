@@ -177,6 +177,12 @@ agymate dock steer --conv-id <conv_id> --dir <项目目录> --text "改为优先
 agymate dock conv-health --conv-id <conv_id> [--json]
 agymate dock rename-conv --conv-id <conv_id> --title "<新标题>"
 agymate dock mcp                                      # 纯 Go 零依赖 stdio MCP Server
+agymate dock batch --spec tasks.json [--watch]        # 原生并发 batch（Hub 托管）
+agymate dock watch --batch <batch-id> [--json]        # 等待 batch 或一组任务结束
+agymate dock cancel --task <task-id> | --batch <id>   # 取消原生任务/batch
+agymate dock status --fleet [--json]                  # 合并显示原生 + 遗留 GeminiDock 任务
+agymate dock migrate-legacy [--dry-run]               # 把 /tmp GeminiDock 状态迁入原生持久目录
+agymate dock install-shim [--dry-run]                 # 把 geminidock/grun 核心命令路由到 AgyMate
 
 # 客户端增强启动（悬浮窗 HUD）、健康体检与缓存回收
 agymate launch [workspace] [--ide] [--no-cdp] [--restart] [--install-app]   # 以 CDP 增强模式启动官方客户端或生成 macOS 快捷启动器

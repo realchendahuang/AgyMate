@@ -364,8 +364,20 @@ esac
 			} `json:"tools"`
 		} `json:"result"`
 	}
-	if err := json.Unmarshal([]byte(lines[1]), &resp2); err != nil || len(resp2.Result.Tools) != 5 {
-		t.Fatalf("expected 5 MCP tools, got %s", lines[1])
+	if err := json.Unmarshal([]byte(lines[1]), &resp2); err != nil {
+		t.Fatalf("decode tools/list: %v", err)
+	}
+	if len(resp2.Result.Tools) != 9 {
+		t.Fatalf("expected 9 MCP tools, got %d: %s", len(resp2.Result.Tools), lines[1])
+	}
+	names := map[string]bool{}
+	for _, tool := range resp2.Result.Tools {
+		names[tool.Name] = true
+	}
+	for _, want := range []string{"dispatch", "followup", "status", "pool_status", "resolve_mount", "batch", "watch", "cancel", "batches"} {
+		if !names[want] {
+			t.Fatalf("missing MCP tool %q: %s", want, lines[1])
+		}
 	}
 }
 

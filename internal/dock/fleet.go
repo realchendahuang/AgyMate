@@ -63,6 +63,7 @@ type FleetTask struct {
 	PID           int     `json:"pid,omitempty"`
 	Timestamp     int64   `json:"timestamp,omitempty"`
 	ISOTimestamp  string  `json:"isoTimestamp,omitempty"`
+	Source        string  `json:"source,omitempty"` // native | legacy
 }
 
 // FleetBatch summarizes a GeminiDock batch dispatch.
@@ -74,6 +75,7 @@ type FleetBatch struct {
 	Active    int    `json:"active"`
 	Failed    int    `json:"failed"`
 	Status    string `json:"status"`
+	Source    string `json:"source,omitempty"` // native | legacy
 }
 
 // FleetSwarm summarizes an active or recent GeminiDock DAG swarm state if present.
@@ -133,6 +135,8 @@ type FleetSnapshot struct {
 	OK                  bool                   `json:"ok"`
 	Available           bool                   `json:"available"`
 	StateDir            string                 `json:"stateDir"`
+	NativeStateDir      string                 `json:"nativeStateDir,omitempty"`
+	LegacyStateDir      string                 `json:"legacyStateDir,omitempty"`
 	GeneratedAt         int64                  `json:"generatedAt"`
 	ActiveCount         int                    `json:"activeCount"`
 	ActiveTasks         []FleetTask            `json:"activeTasks"`
