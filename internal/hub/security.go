@@ -72,7 +72,19 @@ func (s *Server) requireMutationAuth(w http.ResponseWriter, r *http.Request) boo
 
 func isPublicNullOriginReadPath(path string) bool {
 	switch path {
-	case "/api/health", "/api/overview", "/api/events":
+	case "/api/health", "/api/events":
+		return true
+	default:
+		return false
+	}
+}
+
+// requiresReadAuth marks read endpoints that expose account, path or credential
+// metadata. They must carry the local token even for GET so an opaque-origin or
+// sandboxed page cannot read them through the loopback Hub.
+func requiresReadAuth(path string) bool {
+	switch path {
+	case "/api/overview":
 		return true
 	default:
 		return false
@@ -111,6 +123,10 @@ func (s *Server) securityGuard(next http.Handler) http.Handler {
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && requiresReadAuth(r.URL.Path) && !s.hasValidAuthToken(r) {
+			writeJSONError(w, http.StatusUnauthorized, "unauthorized: missing or invalid X-AgyMate-Token")
 			return
 		}
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
