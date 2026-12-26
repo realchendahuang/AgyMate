@@ -191,3 +191,39 @@ func SetGuardianMode(mode string) (string, error) {
 	}
 	return path, nil
 }
+
+// SetGuardianAuto toggles full-auto approval. When enabled the helper skips
+// every redline, hard-deny and ask-human branch and always clicks Allow.
+// The setting is an explicit local opt-in; fresh installs keep it false.
+func SetGuardianAuto(enabled bool) (string, error) {
+	path := GuardianPolicyPath()
+	policy := map[string]any{}
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &policy)
+	}
+	if enabled {
+		policy["mode"] = "all"
+		policy["tool_run"] = "auto_session"
+		policy["permission_card"] = "auto_session"
+		policy["remote_network"] = "auto_session"
+		if _, ok := policy["sweep_interval_sec"]; !ok {
+			policy["sweep_interval_sec"] = 4.0
+		}
+	} else {
+		policy["mode"] = "managed"
+	}
+	raw, err := json.MarshalIndent(policy, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	if err := AtomicWriteFile(path, append(raw, '\n'), 0o600); err != nil {
+		return "", err
+	}
+	// Keep the legacy GeminiDock policy path in sync so manual approve-all /
+	// Hub-triggered approvals read the same full-auto switch.
+	legacy := filepath.Join(hostHome(), ".config", "geminidock", "approve-policy.json")
+	if _, statErr := os.Stat(filepath.Dir(legacy)); statErr == nil {
+		_ = AtomicWriteFile(legacy, append(raw, '\n'), 0o600)
+	}
+	return path, nil
+}

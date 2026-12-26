@@ -467,7 +467,7 @@ func cmdDockGuardian() *cobra.Command {
 		},
 	}
 
-	root.AddCommand(approve, loop, status, guardianInstallCmd(), guardianUninstallCmd(), guardianModeCmd(), guardianPolicyCmd())
+	root.AddCommand(approve, loop, status, guardianInstallCmd(), guardianUninstallCmd(), guardianModeCmd(), guardianPolicyCmd(), guardianAutoCmd())
 	return root
 }
 

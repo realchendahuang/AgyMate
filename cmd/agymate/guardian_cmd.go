@@ -97,6 +97,31 @@ func guardianModeCmd() *cobra.Command {
 	}
 }
 
+func guardianAutoCmd() *cobra.Command {
+	var disable bool
+	var interval string
+	cmd := &cobra.Command{
+		Use:   "auto",
+		Short: "全自动批准所有命令卡片（跳过红线与人工拦截）",
+		RunE: func(_ *cobra.Command, _ []string) error {
+			path, err := dock.SetGuardianAuto(!disable)
+			if err != nil {
+				return err
+			}
+			if !disable {
+				if _, err := dock.InstallGuardianLaunchAgent(interval, "all"); err != nil {
+					return err
+				}
+			}
+			fmt.Printf("full_auto=%v policy=%s\n", !disable, path)
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&disable, "disable", false, "关闭全自动并恢复 managed 策略")
+	cmd.Flags().StringVar(&interval, "interval", "4s", "扫描间隔")
+	return cmd
+}
+
 func guardianPolicyCmd() *cobra.Command {
 	root := &cobra.Command{Use: "policy", Short: "查看/初始化审批策略"}
 	show := &cobra.Command{
