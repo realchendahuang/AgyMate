@@ -139,11 +139,14 @@ jobs:
         run: test -s internal/mcpapp/dist/app.html
 
       - name: Import Developer ID certificate (optional)
-        if: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
         env:
           MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
         run: |
+          if [ -z "$MACOS_CERTIFICATE_P12" ] || [ -z "$MACOS_CERTIFICATE_PASSWORD" ]; then
+            echo "Developer ID secrets not configured; using ad-hoc signing."
+            exit 0
+          fi
           KEYCHAIN_PATH="$RUNNER_TEMP/agymate-signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
           echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
@@ -163,17 +166,22 @@ jobs:
           mkdir -p dist
           ZIP_NAME="AgyMate_${VER}_darwin_${ARCH}.zip"
           ditto -c -k --sequesterRsrc --keepParent bin/AgyMate.app "dist/${ZIP_NAME}"
-          echo "ZIP_PATH=dist/${ZIP_NAME}" >> "$GITHUB_ENV"
-          echo "VER=$VER" >> "$GITHUB_ENV"
-          echo "ARCH=$ARCH" >> "$GITHUB_ENV"
+          {
+            echo "ZIP_PATH=dist/${ZIP_NAME}"
+            echo "VER=$VER"
+            echo "ARCH=$ARCH"
+          } >> "$GITHUB_ENV"
 
       - name: Notarize AgyMate.app (optional)
-        if: ${{ secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' && secrets.MACOS_SIGN_IDENTITY != '' }}
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
+          if [ -z "$APPLE_ID" ] || [ -z "$APPLE_TEAM_ID" ] || [ -z "$APPLE_APP_PASSWORD" ] || [ -z "$AGYMATE_CODESIGN_IDENTITY" ]; then
+            echo "Notarization credentials not configured; skipping notarization."
+            exit 0
+          fi
           xcrun notarytool submit "$ZIP_PATH" \
             --apple-id "$APPLE_ID" \
             --team-id "$APPLE_TEAM_ID" \
