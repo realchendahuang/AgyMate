@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -20,7 +22,15 @@ const (
 	maxFleetRecentLimit          = 50
 	defaultFleetBatchLimit       = 10
 	defaultFleetCacheTTL         = 2 * time.Second
+	defaultGuardianRecentLimit   = 20
 )
+
+var geminiDockToolchainCommands = []string{
+	"geminidock",
+	"geminidock-swarm",
+	"geminidock-guardian",
+	"geminidock-nightshift",
+}
 
 // FleetWindowStats holds aggregated GeminiDock task metrics for a time window (24h or 7d).
 type FleetWindowStats struct {
@@ -78,29 +88,71 @@ type FleetSwarm struct {
 	UpdatedAt   string `json:"updatedAt,omitempty"`
 }
 
+// FleetToolchain reports the local geminidock CLI toolchain discovery result.
+type FleetToolchain struct {
+	Installed bool              `json:"installed"`
+	BinDir    string            `json:"binDir,omitempty"`
+	Commands  map[string]string `json:"commands"`
+}
+
+// FleetApprovalEvent represents a single entry from Guardian's approvals.jsonl audit ledger.
+type FleetApprovalEvent struct {
+	Timestamp    int64  `json:"timestamp"`
+	ISOTimestamp string `json:"isoTimestamp,omitempty"`
+	Decision     string `json:"decision"`
+	Category     string `json:"category,omitempty"`
+	Tool         string `json:"tool,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	ConvID       string `json:"convId,omitempty"`
+}
+
+// FleetGuardianSnapshot holds read-only telemetry for geminidock-guardian.
+type FleetGuardianSnapshot struct {
+	Mode                 string               `json:"mode,omitempty"`
+	PolicyExists         bool                 `json:"policyExists"`
+	PolicyPath           string               `json:"policyPath,omitempty"`
+	Policy               map[string]any       `json:"policy,omitempty"`
+	LaunchAgentInstalled bool                 `json:"launchAgentInstalled"`
+	LaunchAgentPath      string               `json:"launchAgentPath,omitempty"`
+	Running              bool                 `json:"running"`
+	PID                  int                  `json:"pid,omitempty"`
+	State                string               `json:"state,omitempty"`
+	Trusted              bool                 `json:"trusted,omitempty"`
+	AXObserverActive     bool                 `json:"axObserverActive,omitempty"`
+	LastSweepAt          string               `json:"lastSweepAt,omitempty"`
+	UpdatedAt            string               `json:"updatedAt,omitempty"`
+	ApprovedCount        int                  `json:"approvedCount"`
+	BlockedCount         int                  `json:"blockedCount"`
+	TotalCount           int                  `json:"totalCount"`
+	RecentApprovals      []FleetApprovalEvent `json:"recentApprovals"`
+}
+
 // FleetSnapshot is the structured read-only telemetry payload returned by GET /api/geminidock/fleet.
 type FleetSnapshot struct {
-	OK                  bool             `json:"ok"`
-	Available           bool             `json:"available"`
-	StateDir            string           `json:"stateDir"`
-	GeneratedAt         int64            `json:"generatedAt"`
-	ActiveCount         int              `json:"activeCount"`
-	ActiveTasks         []FleetTask      `json:"activeTasks"`
-	Window24h           FleetWindowStats `json:"window24h"`
-	Window7d            FleetWindowStats `json:"window7d"`
-	TotalRuns24h        int              `json:"totalRuns24h"`
-	TotalRuns7d         int              `json:"totalRuns7d"`
-	SuccessRate         float64          `json:"successRate"`
-	AvgLatencySec       float64          `json:"avgLatencySec"`
-	FallbackCount       int              `json:"fallbackCount"`
-	ModelDistribution   map[string]int   `json:"modelDistribution"`
-	ProfileDistribution map[string]int   `json:"profileDistribution,omitempty"`
-	RecentTasks         []FleetTask      `json:"recentTasks"`
-	ActiveBatches       []FleetBatch     `json:"activeBatches"`
-	RecentBatches       []FleetBatch     `json:"recentBatches"`
-	ActiveSwarms        []FleetSwarm     `json:"activeSwarms,omitempty"`
-	LedgerConvCount     int              `json:"ledgerConvCount,omitempty"`
-	MalformedLines      int              `json:"malformedLines,omitempty"`
+	OK                  bool                   `json:"ok"`
+	Available           bool                   `json:"available"`
+	StateDir            string                 `json:"stateDir"`
+	GeneratedAt         int64                  `json:"generatedAt"`
+	ActiveCount         int                    `json:"activeCount"`
+	ActiveTasks         []FleetTask            `json:"activeTasks"`
+	Window24h           FleetWindowStats       `json:"window24h"`
+	Window7d            FleetWindowStats       `json:"window7d"`
+	TotalRuns24h        int                    `json:"totalRuns24h"`
+	TotalRuns7d         int                    `json:"totalRuns7d"`
+	SuccessRate         float64                `json:"successRate"`
+	AvgLatencySec       float64                `json:"avgLatencySec"`
+	FallbackCount       int                    `json:"fallbackCount"`
+	ModelDistribution   map[string]int         `json:"modelDistribution"`
+	ProfileDistribution map[string]int         `json:"profileDistribution,omitempty"`
+	RecentTasks         []FleetTask            `json:"recentTasks"`
+	ActiveBatches       []FleetBatch           `json:"activeBatches"`
+	RecentBatches       []FleetBatch           `json:"recentBatches"`
+	ActiveSwarms        []FleetSwarm           `json:"activeSwarms,omitempty"`
+	LedgerConvCount     int                    `json:"ledgerConvCount,omitempty"`
+	MalformedLines      int                    `json:"malformedLines,omitempty"`
+	Toolchain           *FleetToolchain        `json:"toolchain,omitempty"`
+	Guardian            *FleetGuardianSnapshot `json:"guardian,omitempty"`
 }
 
 // FleetCollector reads GeminiDock CLI telemetry from disk in strictly read-only mode.
@@ -108,6 +160,8 @@ type FleetCollector struct {
 	stateDirOverride string
 	nowFn            func() time.Time
 	pidAliveFn       func(int) bool
+	homeDirFn        func() string
+	lookPathFn       func(string) (string, error)
 	cacheTTL         time.Duration
 
 	mu          sync.Mutex
@@ -123,6 +177,8 @@ func NewFleetCollector(stateDirOverride string) *FleetCollector {
 		stateDirOverride: strings.TrimSpace(stateDirOverride),
 		nowFn:            time.Now,
 		pidAliveFn:       PIDAlive,
+		homeDirFn:        hostHome,
+		lookPathFn:       exec.LookPath,
 		cacheTTL:         defaultFleetCacheTTL,
 	}
 }
@@ -196,6 +252,20 @@ func (c *FleetCollector) pidAlive(pid int) bool {
 		return c.pidAliveFn(pid)
 	}
 	return PIDAlive(pid)
+}
+
+func (c *FleetCollector) homeDir() string {
+	if c.homeDirFn != nil {
+		return c.homeDirFn()
+	}
+	return hostHome()
+}
+
+func (c *FleetCollector) lookPath(file string) (string, error) {
+	if c.lookPathFn != nil {
+		return c.lookPathFn(file)
+	}
+	return exec.LookPath(file)
 }
 
 type rawFleetTaskJSON struct {
@@ -292,6 +362,9 @@ func emptyFleetSnapshot(stateDir string, now time.Time) FleetSnapshot {
 
 func (c *FleetCollector) collectUncached(stateDir string, now time.Time, recentLimit int) FleetSnapshot {
 	snap := emptyFleetSnapshot(stateDir, now)
+	tc := probeToolchain(c.homeDir(), c.lookPath)
+	snap.Toolchain = &tc
+	snap.Guardian = c.collectGuardian(stateDir, now)
 
 	fi, err := os.Stat(stateDir)
 	if err != nil || !fi.IsDir() {
@@ -1013,6 +1086,333 @@ func copyIntMap(src map[string]int) map[string]int {
 	return dst
 }
 
+func probeToolchain(home string, lookPathFn func(string) (string, error), extraDirs ...string) FleetToolchain {
+	if lookPathFn == nil {
+		lookPathFn = exec.LookPath
+	}
+	fallbackDirs := make([]string, 0, len(extraDirs)+2)
+	for _, d := range extraDirs {
+		if s := strings.TrimSpace(d); s != "" {
+			fallbackDirs = append(fallbackDirs, config.ExpandPath(s))
+		}
+	}
+	if home != "" {
+		fallbackDirs = append(fallbackDirs,
+			filepath.Join(home, ".local", "bin"),
+			filepath.Join(home, ".local", "share", "geminidock"),
+		)
+	}
+
+	cmds := make(map[string]string, len(geminiDockToolchainCommands))
+	binDir := ""
+	for _, name := range geminiDockToolchainCommands {
+		resolved := resolveToolchainCommand(name, lookPathFn, extraDirs, fallbackDirs)
+		if resolved != "" {
+			cmds[name] = resolved
+			if binDir == "" || name == "geminidock" {
+				binDir = filepath.Dir(resolved)
+			}
+		}
+	}
+	return FleetToolchain{
+		Installed: len(cmds) > 0,
+		BinDir:    binDir,
+		Commands:  cmds,
+	}
+}
+
+func resolveToolchainCommand(name string, lookPathFn func(string) (string, error), priorityDirs, fallbackDirs []string) string {
+	// 1. Explicit caller-provided directories (e.g. CLIBridge.BinDir) take top precedence.
+	for _, dir := range priorityDirs {
+		if d := strings.TrimSpace(dir); d != "" {
+			cand := filepath.Join(config.ExpandPath(d), name)
+			if isExecutableFile(cand) {
+				return cand
+			}
+		}
+	}
+	// 2. PATH lookup.
+	if lookPathFn != nil {
+		if p, err := lookPathFn(name); err == nil && strings.TrimSpace(p) != "" {
+			return p
+		}
+	}
+	// 3. Fallback well-known directories (~/.local/bin, ~/.local/share/geminidock).
+	for _, dir := range fallbackDirs {
+		if dir == "" {
+			continue
+		}
+		cand := filepath.Join(dir, name)
+		if isExecutableFile(cand) {
+			return cand
+		}
+	}
+	return ""
+}
+
+func isExecutableFile(path string) bool {
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() {
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		return true
+	}
+	return fi.Mode()&0o111 != 0
+}
+
+type rawGuardianStatusJSON struct {
+	PID              int    `json:"pid"`
+	State            string `json:"state"`
+	Mode             string `json:"mode"`
+	Trusted          bool   `json:"trusted"`
+	AXObserverActive bool   `json:"ax_observer_active"`
+	LastSweepAt      string `json:"last_sweep_at"`
+	UpdatedAt        string `json:"updated_at"`
+}
+
+type rawApprovalEventLine struct {
+	TS           float64 `json:"ts"`
+	Timestamp    any     `json:"timestamp"`
+	ISOTS        string  `json:"iso_ts"`
+	ISOTimestamp string  `json:"isoTimestamp"`
+	Decision     string  `json:"decision"`
+	Category     string  `json:"category"`
+	CardKind     string  `json:"card_kind"`
+	Tool         string  `json:"tool"`
+	ToolName     string  `json:"tool_name"`
+	Title        string  `json:"title"`
+	CardTitle    string  `json:"card_title"`
+	Reason       string  `json:"reason"`
+	ConvID       string  `json:"conv_id"`
+	ConvIDCamel  string  `json:"convId"`
+}
+
+func (c *FleetCollector) collectGuardian(stateDir string, now time.Time) *FleetGuardianSnapshot {
+	home := c.homeDir()
+	g := &FleetGuardianSnapshot{
+		RecentApprovals: []FleetApprovalEvent{},
+	}
+
+	// 1. Read ~/.config/geminidock/approve-policy.json (read-only, degrade safely if absent).
+	if home != "" {
+		policyPath := filepath.Join(home, ".config", "geminidock", "approve-policy.json")
+		g.PolicyPath = policyPath
+		if raw, err := os.ReadFile(policyPath); err == nil {
+			var policy map[string]any
+			if json.Unmarshal(raw, &policy) == nil && policy != nil {
+				g.PolicyExists = true
+				g.Policy = policy
+				if m, ok := policy["mode"].(string); ok {
+					g.Mode = strings.TrimSpace(m)
+				}
+			}
+		}
+
+		// 2. Check LaunchAgent plist installation.
+		plistPath := filepath.Join(home, "Library", "LaunchAgents", "com.geminidock.guardian.plist")
+		g.LaunchAgentPath = plistPath
+		if fi, err := os.Stat(plistPath); err == nil && !fi.IsDir() {
+			g.LaunchAgentInstalled = true
+		}
+	}
+
+	// 3. Read guardian.json runtime/PID status file (stateDir first, fallback to ~/.local/state/geminidock).
+	statusCandidates := guardianFileCandidates(stateDir, home, "guardian.json")
+	for _, p := range statusCandidates {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var rt rawGuardianStatusJSON
+		if json.Unmarshal(raw, &rt) != nil {
+			continue
+		}
+		g.PID = rt.PID
+		if rt.PID > 0 {
+			g.Running = c.pidAlive(rt.PID)
+		}
+		g.State = strings.TrimSpace(rt.State)
+		g.Trusted = rt.Trusted
+		g.AXObserverActive = rt.AXObserverActive
+		g.LastSweepAt = strings.TrimSpace(rt.LastSweepAt)
+		g.UpdatedAt = strings.TrimSpace(rt.UpdatedAt)
+		if g.Mode == "" {
+			g.Mode = strings.TrimSpace(rt.Mode)
+		}
+		break
+	}
+
+	// 4. Read approvals.jsonl audit ledger (stateDir first, fallback to ~/.local/state/geminidock).
+	approvalCandidates := guardianFileCandidates(stateDir, home, "approvals.jsonl")
+	cutoff24h := now.Add(-24 * time.Hour).Unix()
+	for _, p := range approvalCandidates {
+		if fi, err := os.Stat(p); err != nil || fi.IsDir() {
+			continue
+		}
+		approved, blocked, total, recent := readApprovalsJSONL(p, cutoff24h, defaultGuardianRecentLimit)
+		g.ApprovedCount = approved
+		g.BlockedCount = blocked
+		g.TotalCount = total
+		g.RecentApprovals = recent
+		break
+	}
+
+	return g
+}
+
+func guardianFileCandidates(stateDir, home, filename string) []string {
+	out := make([]string, 0, 2)
+	seen := make(map[string]bool, 2)
+	add := func(dir string) {
+		if strings.TrimSpace(dir) == "" {
+			return
+		}
+		p := filepath.Join(dir, filename)
+		clean := filepath.Clean(p)
+		if !seen[clean] {
+			seen[clean] = true
+			out = append(out, clean)
+		}
+	}
+	add(stateDir)
+	if home != "" {
+		add(filepath.Join(home, ".local", "state", "geminidock"))
+	}
+	return out
+}
+
+func readApprovalsJSONL(path string, cutoffUnix int64, recentLimit int) (approvedCount, blockedCount, totalCount int, recent []FleetApprovalEvent) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, 0, 0, []FleetApprovalEvent{}
+	}
+	defer f.Close()
+
+	type indexedEvent struct {
+		evt FleetApprovalEvent
+		idx int
+	}
+	var all []indexedEvent
+	lineIdx := 0
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var raw rawApprovalEventLine
+		if err := json.Unmarshal([]byte(line), &raw); err != nil {
+			continue
+		}
+		decision := strings.ToLower(strings.TrimSpace(raw.Decision))
+		if decision == "" {
+			continue
+		}
+		ts := resolveApprovalTimestamp(raw)
+		isoTS := firstNonEmpty(raw.ISOTS, raw.ISOTimestamp)
+		if isoTS == "" && ts > 0 {
+			isoTS = time.Unix(ts, 0).UTC().Format(time.RFC3339)
+		}
+		evt := FleetApprovalEvent{
+			Timestamp:    ts,
+			ISOTimestamp: isoTS,
+			Decision:     decision,
+			Category:     firstNonEmpty(raw.Category, raw.CardKind),
+			Tool:         firstNonEmpty(raw.Tool, raw.ToolName),
+			Title:        firstNonEmpty(raw.Title, raw.CardTitle),
+			Reason:       strings.TrimSpace(raw.Reason),
+			ConvID:       firstNonEmpty(raw.ConvID, raw.ConvIDCamel),
+		}
+		if ts > 0 && ts >= cutoffUnix {
+			totalCount++
+			switch decision {
+			case "approved":
+				approvedCount++
+			case "blocked":
+				blockedCount++
+			}
+		}
+		all = append(all, indexedEvent{evt: evt, idx: lineIdx})
+		lineIdx++
+	}
+
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].evt.Timestamp != all[j].evt.Timestamp {
+			return all[i].evt.Timestamp > all[j].evt.Timestamp
+		}
+		return all[i].idx > all[j].idx
+	})
+
+	if recentLimit <= 0 {
+		recentLimit = defaultGuardianRecentLimit
+	}
+	if len(all) > recentLimit {
+		all = all[:recentLimit]
+	}
+	recent = make([]FleetApprovalEvent, len(all))
+	for i, item := range all {
+		recent[i] = item.evt
+	}
+	return approvedCount, blockedCount, totalCount, recent
+}
+
+func resolveApprovalTimestamp(raw rawApprovalEventLine) int64 {
+	if raw.TS > 0 {
+		return int64(raw.TS)
+	}
+	switch v := raw.Timestamp.(type) {
+	case float64:
+		if v > 0 {
+			return int64(v)
+		}
+	case string:
+		if ts, ok := parseFleetTime(v); ok {
+			return ts
+		}
+	}
+	if ts, ok := parseFleetTime(raw.ISOTS); ok {
+		return ts
+	}
+	if ts, ok := parseFleetTime(raw.ISOTimestamp); ok {
+		return ts
+	}
+	return 0
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func copyStringMap(src map[string]string) map[string]string {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]string, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+func copyAnyMap(src map[string]any) map[string]any {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]any, len(src))
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
 func cloneFleetSnapshot(src FleetSnapshot) FleetSnapshot {
 	dst := src
 	dst.ActiveTasks = append([]FleetTask(nil), src.ActiveTasks...)
@@ -1028,5 +1428,16 @@ func cloneFleetSnapshot(src FleetSnapshot) FleetSnapshot {
 	dst.Window24h.ProfileDistribution = copyIntMap(src.Window24h.ProfileDistribution)
 	dst.Window7d.ModelDistribution = copyIntMap(src.Window7d.ModelDistribution)
 	dst.Window7d.ProfileDistribution = copyIntMap(src.Window7d.ProfileDistribution)
+	if src.Toolchain != nil {
+		tcCopy := *src.Toolchain
+		tcCopy.Commands = copyStringMap(src.Toolchain.Commands)
+		dst.Toolchain = &tcCopy
+	}
+	if src.Guardian != nil {
+		gCopy := *src.Guardian
+		gCopy.Policy = copyAnyMap(src.Guardian.Policy)
+		gCopy.RecentApprovals = append([]FleetApprovalEvent(nil), src.Guardian.RecentApprovals...)
+		dst.Guardian = &gCopy
+	}
 	return dst
 }
