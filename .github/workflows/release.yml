@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   verify:
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -23,8 +24,20 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Setup Bun
+        if: matrix.os == 'ubuntu-latest'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
       - name: Verify embedded MCP App asset exists
         run: test -s internal/mcpapp/dist/app.html
+
+      - name: Verify MCP App source/dist sync
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          (cd mcpapp-ui && bun install --frozen-lockfile && bun run build)
+          git diff --exit-code -- internal/mcpapp/dist/app.html magpie-plugin/page/tone.css
 
       - name: Verify go.mod/go.sum are tidy
         if: matrix.os == 'ubuntu-latest'
@@ -64,9 +77,14 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: MACOSX_DEPLOYMENT_TARGET=13.0 CGO_ENABLED=1 go build -o /dev/null ./cmd/agymate-desktop
 
+      - name: Cross-compile Pure Go (CGO_ENABLED=0) matrix
+        if: matrix.os == 'ubuntu-latest'
+        run: make cross-check
+
   release:
     needs: [verify]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -92,8 +110,18 @@ jobs:
   release-macos-app:
     needs: [verify, release]
     runs-on: macos-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
     permissions:
       contents: write
+    env:
+      GOARCH: ${{ matrix.arch }}
+      CGO_ENABLED: "1"
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+      AGYMATE_CODESIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
     steps:
       - uses: actions/checkout@v4
 
@@ -102,28 +130,66 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
       - name: Verify embedded MCP App asset exists
         run: test -s internal/mcpapp/dist/app.html
+
+      - name: Import Developer ID certificate (optional)
+        if: ${{ secrets.MACOS_CERTIFICATE_P12 != '' && secrets.MACOS_CERTIFICATE_PASSWORD != '' }}
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/agymate-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN_PATH"
 
       - name: Build and package AgyMate.app (macOS)
         run: |
           TAG="${GITHUB_REF_NAME}"
           VER="${TAG#v}"
-          ARCH="$(uname -m)"
-          case "$ARCH" in
-            arm64|aarch64) ARCH="arm64" ;;
-            x86_64|amd64)  ARCH="amd64" ;;
-          esac
+          ARCH="${{ matrix.arch }}"
           make build-app VERSION="$VER"
           mkdir -p dist
           ZIP_NAME="AgyMate_${VER}_darwin_${ARCH}.zip"
           ditto -c -k --sequesterRsrc --keepParent bin/AgyMate.app "dist/${ZIP_NAME}"
-          (cd dist && shasum -a 256 "${ZIP_NAME}" > "${ZIP_NAME}.sha256")
           echo "ZIP_PATH=dist/${ZIP_NAME}" >> "$GITHUB_ENV"
-          echo "SHA_PATH=dist/${ZIP_NAME}.sha256" >> "$GITHUB_ENV"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          echo "ARCH=$ARCH" >> "$GITHUB_ENV"
+
+      - name: Notarize AgyMate.app (optional)
+        if: ${{ secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_PASSWORD != '' && secrets.MACOS_SIGN_IDENTITY != '' }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          xcrun notarytool submit "$ZIP_PATH" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --wait
+          xcrun stapler staple bin/AgyMate.app
+          rm -f "$ZIP_PATH"
+          ditto -c -k --sequesterRsrc --keepParent bin/AgyMate.app "$ZIP_PATH"
+
+      - name: Generate SHA256 checksum
+        run: |
+          cd dist
+          shasum -a 256 "$(basename "$ZIP_PATH")" > "$(basename "$ZIP_PATH").sha256"
 
       - name: Attach AgyMate.app archive to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release upload "${GITHUB_REF_NAME}" "${ZIP_PATH}" "${SHA_PATH}" --clobber
+          gh release upload "${GITHUB_REF_NAME}" "$ZIP_PATH" "$ZIP_PATH.sha256" --clobber

@@ -84,7 +84,7 @@ agymate uninstall --keep-app # 同上但保留桌面应用与启动器
 agymate uninstall --purge    # 彻底清理 ~/.config/agymate 与 ~/.local/share/agymate
 ```
 
-> **macOS 首次打开桌面应用**：Release 中的 `AgyMate.app` 未做 Developer ID 签名/公证。若提示「无法验证开发者」，请右键 → 打开，或执行 `xattr -dr com.apple.quarantine /Applications/AgyMate.app`。CLI 安装方式不受影响。
+> **macOS 桌面下载**：Release 同时提供 `AgyMate_<ver>_darwin_arm64.zip` 与 `AgyMate_<ver>_darwin_amd64.zip`。维护者可配置 `MACOS_CERTIFICATE_P12`、`MACOS_CERTIFICATE_PASSWORD`、`MACOS_SIGN_IDENTITY`、`APPLE_ID`、`APPLE_TEAM_ID` 与 `APPLE_APP_PASSWORD` 仓库 Secrets 启用 Developer ID 签名与公证；未配置时为 ad-hoc 签名，若提示「无法验证开发者」，请右键 → 打开，或执行 `xattr -dr com.apple.quarantine /Applications/AgyMate.app`。CLI 安装方式不受影响。
 
 > **macOS Dock 首次运行**：`agymate dock` 会在首次使用时用 `swiftc` 编译内置 Swift 辅助功能助手，请先安装 Xcode Command Line Tools（`xcode-select --install`），并在「系统设置 → 隐私与安全性 → 辅助功能」中授权终端/宿主应用与 `gemini-ax-helper`。
 

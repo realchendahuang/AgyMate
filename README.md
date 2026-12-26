@@ -80,7 +80,7 @@ agymate uninstall --keep-app # Same, but keep the desktop app and launchers
 agymate uninstall --purge    # Also remove ~/.config/agymate and ~/.local/share/agymate
 ```
 
-> **Opening the macOS app**: `AgyMate.app` attached to Releases is not Developer ID signed or notarized. If macOS reports an unidentified developer, right-click the app → Open, or run `xattr -dr com.apple.quarantine /Applications/AgyMate.app`. CLI installs are unaffected.
+> **macOS desktop downloads**: Releases include both `AgyMate_<ver>_darwin_arm64.zip` and `AgyMate_<ver>_darwin_amd64.zip`. Maintainers can enable Developer ID signing and notarization with the `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD` repository secrets. Without them the app is ad-hoc signed: if macOS reports an unidentified developer, right-click the app → Open, or run `xattr -dr com.apple.quarantine /Applications/AgyMate.app`. CLI installs are unaffected.
 
 > **First native Dock run on macOS**: `agymate dock` compiles the embedded Swift Accessibility helper with `swiftc` on first use. Install Xcode Command Line Tools (`xcode-select --install`) and grant Accessibility permission to your terminal/host app and `gemini-ax-helper` under System Settings → Privacy & Security → Accessibility.
 
