@@ -213,6 +213,163 @@ func TestFleetCollectorActiveTasksBatchesSwarmAndDedup(t *testing.T) {
 	}
 }
 
+func TestFleetCollectorToolchainAndGuardianTelemetry(t *testing.T) {
+	home := t.TempDir()
+	stateDir := t.TempDir()
+	now := time.Date(2026, 12, 26, 16, 0, 0, 0, time.UTC)
+
+	// 1. Setup fake toolchain executables (~/.local/bin and ~/.local/share/geminidock)
+	localBin := filepath.Join(home, ".local", "bin")
+	shareDir := filepath.Join(home, ".local", "share", "geminidock")
+	gdPath := makeExecFile(t, localBin, "geminidock")
+	guardianPath := makeExecFile(t, localBin, "geminidock-guardian")
+	nightshiftPath := makeExecFile(t, shareDir, "geminidock-nightshift")
+
+	// 2. Setup approve-policy.json
+	cfgDir := filepath.Join(home, ".config", "geminidock")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	policyJSON := `{"mode":"managed","tool_run":"auto_session","circuit_breaker_limit":3}`
+	if err := os.WriteFile(filepath.Join(cfgDir, "approve-policy.json"), []byte(policyJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Setup LaunchAgent plist
+	laDir := filepath.Join(home, "Library", "LaunchAgents")
+	if err := os.MkdirAll(laDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(laDir, "com.geminidock.guardian.plist"), []byte("<plist/>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4. Setup guardian.json runtime status
+	guardianState := `{"pid":55123,"state":"watching","mode":"managed","trusted":true,"ax_observer_active":true,"last_sweep_at":"2026-12-26T15:59:50Z","updated_at":"2026-12-26T15:59:55Z"}`
+	if err := os.WriteFile(filepath.Join(stateDir, "guardian.json"), []byte(guardianState), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 5. Setup approvals.jsonl: 22 events inside 24h (15 approved, 5 blocked, 2 ask_human) + 3 older than 24h + 1 malformed line
+	var lines []string
+	for i := 0; i < 15; i++ {
+		ts := now.Add(-time.Duration(i+1) * time.Minute).Unix()
+		lines = append(lines, `{"ts":`+itoa64(ts)+`,"decision":"approved","card_kind":"tool_run","tool":"bash","title":"Run go test","reason":"policy auto","conv_id":"c_`+strconv.Itoa(i)+`"}`)
+	}
+	for i := 0; i < 5; i++ {
+		ts := now.Add(-time.Duration(20+i) * time.Minute).Unix()
+		lines = append(lines, `{"ts":`+itoa64(ts)+`,"decision":"blocked","category":"remote_network","tool":"curl","title":"External POST","reason":"deny pattern","convId":"c_blk_`+strconv.Itoa(i)+`"}`)
+	}
+	for i := 0; i < 2; i++ {
+		ts := now.Add(-time.Duration(30+i) * time.Minute).Unix()
+		lines = append(lines, `{"ts":`+itoa64(ts)+`,"decision":"ask_human","category":"permission_card","title":"Allow access","reason":"manual review","conv_id":"c_ask_`+strconv.Itoa(i)+`"}`)
+	}
+	for i := 0; i < 3; i++ {
+		ts := now.Add(-time.Duration(30+i) * time.Hour).Unix()
+		lines = append(lines, `{"ts":`+itoa64(ts)+`,"decision":"approved","category":"tool_run","title":"Old approval","conv_id":"c_old_`+strconv.Itoa(i)+`"}`)
+	}
+	lines = append(lines, `{corrupt json line`)
+	if err := os.WriteFile(filepath.Join(stateDir, "approvals.jsonl"), []byte(joinLines(lines)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	c := NewFleetCollector(stateDir)
+	c.nowFn = func() time.Time { return now }
+	c.homeDirFn = func() string { return home }
+	c.pidAliveFn = func(pid int) bool { return pid == 55123 }
+	c.lookPathFn = func(name string) (string, error) {
+		if name == "geminidock-swarm" {
+			return "/opt/bin/geminidock-swarm", nil
+		}
+		return "", os.ErrNotExist
+	}
+
+	snap := c.Collect(true, 15)
+
+	if snap.Toolchain == nil || !snap.Toolchain.Installed {
+		t.Fatalf("expected Toolchain.Installed=true, got %+v", snap.Toolchain)
+	}
+	if snap.Toolchain.BinDir != localBin {
+		t.Fatalf("Toolchain.BinDir = %q, want %q", snap.Toolchain.BinDir, localBin)
+	}
+	if snap.Toolchain.Commands["geminidock"] != gdPath ||
+		snap.Toolchain.Commands["geminidock-guardian"] != guardianPath ||
+		snap.Toolchain.Commands["geminidock-nightshift"] != nightshiftPath ||
+		snap.Toolchain.Commands["geminidock-swarm"] != "/opt/bin/geminidock-swarm" {
+		t.Fatalf("unexpected Toolchain.Commands: %+v", snap.Toolchain.Commands)
+	}
+
+	if snap.Guardian == nil {
+		t.Fatalf("expected Guardian snapshot to be non-nil")
+	}
+	g := snap.Guardian
+	if !g.PolicyExists || g.Mode != "managed" || g.Policy["tool_run"] != "auto_session" {
+		t.Fatalf("unexpected Guardian policy fields: %+v", g)
+	}
+	if !g.LaunchAgentInstalled {
+		t.Fatalf("expected LaunchAgentInstalled=true")
+	}
+	if !g.Running || g.PID != 55123 || g.State != "watching" || !g.Trusted || !g.AXObserverActive {
+		t.Fatalf("unexpected Guardian runtime status: %+v", g)
+	}
+	if g.ApprovedCount != 15 || g.BlockedCount != 5 || g.TotalCount != 22 {
+		t.Fatalf("unexpected 24h approval counts: approved=%d blocked=%d total=%d", g.ApprovedCount, g.BlockedCount, g.TotalCount)
+	}
+	if len(g.RecentApprovals) != 20 {
+		t.Fatalf("len(RecentApprovals) = %d, want 20", len(g.RecentApprovals))
+	}
+	// Newest entry first (ts = now - 1m, c_0)
+	if g.RecentApprovals[0].ConvID != "c_0" || g.RecentApprovals[0].Decision != "approved" || g.RecentApprovals[0].Category != "tool_run" || g.RecentApprovals[0].Tool != "bash" {
+		t.Fatalf("unexpected newest RecentApprovals[0]: %+v", g.RecentApprovals[0])
+	}
+	if g.RecentApprovals[15].Decision != "blocked" || g.RecentApprovals[15].ConvID != "c_blk_0" {
+		t.Fatalf("unexpected blocked entry at index 15: %+v", g.RecentApprovals[15])
+	}
+}
+
+func TestFleetCollectorGuardianFallbackAndDegradation(t *testing.T) {
+	home := t.TempDir()
+	stateDir := t.TempDir()
+	now := time.Date(2026, 12, 26, 16, 0, 0, 0, time.UTC)
+
+	// Place approvals.jsonl in fallback ~/.local/state/geminidock/approvals.jsonl
+	fallbackState := filepath.Join(home, ".local", "state", "geminidock")
+	if err := os.MkdirAll(fallbackState, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"ts":` + itoa64(now.Add(-5*time.Minute).Unix()) + `,"decision":"approved","category":"tool_run","title":"Fallback log","conv_id":"c_fb"}` + "\n"
+	if err := os.WriteFile(filepath.Join(fallbackState, "approvals.jsonl"), []byte(line), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	c := NewFleetCollector(stateDir)
+	c.nowFn = func() time.Time { return now }
+	c.homeDirFn = func() string { return home }
+	c.lookPathFn = func(string) (string, error) { return "", os.ErrNotExist }
+
+	snap := c.Collect(true, 10)
+	if snap.Toolchain == nil || snap.Toolchain.Installed {
+		t.Fatalf("expected Toolchain.Installed=false when no binaries present, got %+v", snap.Toolchain)
+	}
+	if snap.Guardian == nil {
+		t.Fatalf("expected Guardian non-nil on degraded read")
+	}
+	if snap.Guardian.PolicyExists || snap.Guardian.LaunchAgentInstalled || snap.Guardian.Running {
+		t.Fatalf("expected degraded false flags when policy/plist/runtime absent, got %+v", snap.Guardian)
+	}
+	if snap.Guardian.ApprovedCount != 1 || snap.Guardian.TotalCount != 1 || len(snap.Guardian.RecentApprovals) != 1 || snap.Guardian.RecentApprovals[0].ConvID != "c_fb" {
+		t.Fatalf("expected fallback approvals.jsonl to be read, got %+v", snap.Guardian)
+	}
+}
+
+func joinLines(lines []string) string {
+	out := ""
+	for _, l := range lines {
+		out += l + "\n"
+	}
+	return out
+}
+
 func itoa64(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
