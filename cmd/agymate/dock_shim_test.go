@@ -130,7 +130,13 @@ func TestDockShimRouting(t *testing.T) {
 	if got := run("run", "--dir", ".", "--brief", "b.md", "--tier", "balanced"); got != "native:dock run --dir . --brief b.md --tier balanced" {
 		t.Fatalf("simple run routing = %q", got)
 	}
+	if got := run("--dir", ".", "--brief", "b.md", "--tier", "balanced"); got != "native:dock run --dir . --brief b.md --tier balanced" {
+		t.Fatalf("implicit run routing = %q", got)
+	}
 	if got := run("run", "--dir", ".", "--brief", "b.md", "--attach", "x.png"); !strings.HasPrefix(got, "legacy:run ") {
 		t.Fatalf("advanced run should fall back to legacy, got %q", got)
+	}
+	if got := run("--dir", ".", "--brief", "b.md", "--attach", "x.png"); !strings.HasPrefix(got, "legacy:--dir ") {
+		t.Fatalf("advanced implicit run should fall back to legacy, got %q", got)
 	}
 }

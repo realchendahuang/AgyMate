@@ -170,6 +170,14 @@ case "$sub" in
       *)
         exec "$NATIVE" dock "$@" ;;
     esac ;;
+  -*)
+    # GeminiDock allows omitting the subcommand (implicit run).
+    case " $* " in
+      *" --attach "*|*" --chat "*|*" --tool "*|*" --notebook "*|*" --gem "*|*" --mode "*|*" --async "*|*" --json "*|*" --out "*|*" --tasks "*|*" --batch "*|*" --msg "*|*" --tail "*|*" --spec "*|*" --new-conv "*|*" --reuse-conv "*)
+        exec "$LEGACY" "$@" ;;
+      *)
+        exec "$NATIVE" dock run "$@" ;;
+    esac ;;
   *)
     exec "$LEGACY" "$@" ;;
 esac
