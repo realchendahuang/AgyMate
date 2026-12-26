@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -22,6 +21,9 @@ func TestGeminiDockControlPlaneRoutesAndAuth(t *testing.T) {
 	stateDir := t.TempDir()
 	t.Setenv("GEMINI_APP_RUN_STATE_DIR", stateDir)
 	_ = os.WriteFile(filepath.Join(stateDir, "guardian.json"), []byte(`{"pid":0,"state":"idle","mode":"balanced"}`), 0o644)
+	fakeHelper := filepath.Join(t.TempDir(), "fake-helper")
+	_ = os.WriteFile(fakeHelper, []byte("#!/bin/sh\necho '{\"ok\":true,\"approved_count\":0}'\n"), 0o755)
+	t.Setenv("AGYMATE_DOCK_HELPER_BIN", fakeHelper)
 
 	srv := NewServer(cfg, nil)
 	h := srv.Handler()
@@ -68,18 +70,12 @@ func TestGeminiDockControlPlaneRoutesAndAuth(t *testing.T) {
 		{"/api/geminidock/guardian/install", `{"dryRun":true}`},
 		{"/api/geminidock/guardian/uninstall", `{"dryRun":true}`},
 		{"/api/geminidock/guardian/mode", `{"mode":"strict"}`},
+		{"/api/geminidock/guardian/approve-all", `{"dryRun":true}`},
 	} {
 		rec = httptest.NewRecorder()
 		h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, tc.path, []byte(tc.body), tok))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s = %d: %s", tc.path, rec.Code, rec.Body.String())
-		}
-	}
-	if runtime.GOOS == "darwin" {
-		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/guardian/approve-all", []byte(`{"dryRun":true}`), tok))
-		if rec.Code != http.StatusOK {
-			t.Fatalf("guardian approve-all = %d: %s", rec.Code, rec.Body.String())
 		}
 	}
 
