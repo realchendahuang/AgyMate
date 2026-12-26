@@ -35,6 +35,9 @@ func cmdUpdateAgy() *cobra.Command {
 		Use:   "update-agy",
 		Short: "诊断 Antigravity.app 更新权限并安全应用 Squirrel 待安装更新包",
 		RunE: func(_ *cobra.Command, _ []string) error {
+			if dryRun && !applyUpdate {
+				return fmt.Errorf("--dry-run 仅适用于 --apply")
+			}
 			if fixPermissions && applyUpdate {
 				return fmt.Errorf("--fix-permissions 与 --apply 不能同时指定")
 			}
@@ -101,7 +104,7 @@ func cmdUpdateAgy() *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "仅预演 --apply 流程，不修改磁盘应用")
 	cmd.Flags().BoolVar(&relaunch, "relaunch", true, "更新完成后自动重新启动 Antigravity")
 	cmd.Flags().BoolVar(&quitRunning, "quit-running", true, "更新前优雅退出运行中的 Antigravity")
-	cmd.Flags().BoolVar(&interactive, "interactive", true, "必要时允许弹出 macOS 管理员授权框")
+	cmd.Flags().BoolVar(&interactive, "interactive", true, "允许在属主不匹配时使用已验证的应用副本进行替换（无需后台提权）")
 	cmd.Flags().BoolVar(&force, "force", false, "强制应用待安装更新包（忽略版本比较）")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
 	return cmd

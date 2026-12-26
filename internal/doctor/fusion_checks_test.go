@@ -25,11 +25,11 @@ func TestBuildAgyUpdaterCheck(t *testing.T) {
 			CurrentUser:       "alice",
 			OwnershipMismatch: true,
 			State:             updater.StateBlockedPermissions,
-			FixCommand:        "sudo chown -R alice:staff /Applications/Antigravity.app",
+			FixCommand:        "agymate update-agy --fix-permissions",
 		}
 	}
 	c := buildAgyUpdaterCheck(cfg)
-	if c.ID != "agy-updater" || c.Status != "warn" || !strings.Contains(c.Detail, "sudo chown -R alice:staff") {
+	if c.ID != "agy-updater" || c.Status != "warn" || !strings.Contains(c.Detail, "agymate update-agy --fix-permissions") {
 		t.Fatalf("expected warn with FixCommand, got %+v", c)
 	}
 

@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -57,7 +58,7 @@ func Diagnose(ctx context.Context, opts Options) Status {
 			st.OwnerName = lookupUsername(st.OwnerUID)
 			if st.OwnerUID != st.CurrentUID {
 				st.OwnershipMismatch = true
-				st.FixCommand = buildFixCommand(st.CurrentUser, st.AppPath)
+				st.FixCommand = repairCommand
 				st.Issues = append(st.Issues, Issue{
 					Code:     IssueOwnerMismatch,
 					Severity: SeverityError,
@@ -298,133 +299,44 @@ func FixPermissions(ctx context.Context, opts Options, interactive bool) (Action
 		return res, err
 	}
 
-	fixCmd := buildFixCommand(st.CurrentUser, appPath)
+	fixCmd := repairCommand
 	res.FixCommand = fixCmd
 
 	if !interactive {
-		res.Summary = "Administrator authorization is required to change ownership"
+		res.Summary = "Ownership repair was not authorized"
 		return res, fmt.Errorf("%w: run %s", ErrPermissionDenied, fixCmd)
 	}
 
-	// Build strictly escaped shell command and execute via macOS native admin prompt.
-	shellCmd := fmt.Sprintf("chown -R %s %s",
-		shellSingleQuote(st.CurrentUser+":staff"),
-		shellSingleQuote(appPath),
-	)
-	script := fmt.Sprintf(`do shell script "%s" with administrator privileges`, appleScriptEscape(shellCmd))
-	res.Steps = append(res.Steps, "Requested macOS administrator authorization via osascript")
-
-	out, err := runCommand(ctx, opts.RunCommandFunc, "osascript", "-e", script)
-	if err != nil {
-		res.Summary = fmt.Sprintf("Failed to fix permissions via osascript: %v", err)
-		return res, fmt.Errorf("osascript chown failed: %w (output: %s)", err, strings.TrimSpace(string(out)))
+	if st.AppRunning {
+		return res, fmt.Errorf("%w: 请先保存工作并退出 Antigravity", ErrAppRunning)
 	}
-
+	dir, err := os.MkdirTemp(filepath.Dir(appPath), ".agymate-repair-*")
+	if err != nil {
+		return res, fmt.Errorf("无法在应用目录准备副本: %w", err)
+	}
+	keep := false
+	defer func() {
+		if !keep || st.OwnershipMismatch {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	copyPath := filepath.Join(dir, "Antigravity.app")
+	if _, err = runCommand(ctx, opts.RunCommandFunc, "/usr/bin/ditto", appPath, copyPath); err != nil {
+		return res, fmt.Errorf("复制应用失败，原应用未更改: %w", err)
+	}
+	if err = verifyCodesign(ctx, copyPath, opts.RunCommandFunc); err != nil {
+		return res, err
+	}
+	res.PreviousVersion, res.NewVersion = st.InstalledVersion, st.InstalledVersion
+	keep, err = exchangeBundle(ctx, copyPath, st, &res, nil, opts)
+	if err != nil {
+		return res, err
+	}
 	after := Diagnose(ctx, opts)
 	res.Status = &after
-	res.Changed = true
-	res.OK = !after.OwnershipMismatch
-	if res.OK {
-		res.Steps = append(res.Steps, fmt.Sprintf("Changed ownership of %s to %s:staff", appPath, st.CurrentUser))
-		res.Summary = fmt.Sprintf("Fixed ownership of %s to %s:staff", appPath, st.CurrentUser)
-		return res, nil
-	}
-	res.Summary = "Ownership command completed but ownership mismatch persists"
-	return res, fmt.Errorf("%w: ownership of %s is still %s", ErrPermissionDenied, appPath, after.OwnerName)
-}
-
-// LaunchTerminalUpdater opens macOS Terminal.app in the foreground to run the
-// sudo chown / agymate update-agy command interactively so background LaunchAgents
-// never hang on hidden authtrampoline dialogs or time out HTTP requests.
-func LaunchTerminalUpdater(ctx context.Context, opts Options, apply bool) (ActionResult, error) {
-	appPath := resolveAppPath(opts)
-	action := "fix_permissions"
-	if apply {
-		action = "apply_update"
-	}
-	res := ActionResult{
-		Action:  action,
-		AppPath: appPath,
-	}
-	if err := validateAppPath(appPath); err != nil {
-		res.Summary = err.Error()
-		return res, err
-	}
-	if err := ensureNotSymlink(appPath); err != nil {
-		res.Summary = err.Error()
-		return res, err
-	}
-
-	st := Diagnose(ctx, opts)
-	res.Status = &st
-	res.PreviousVersion = st.InstalledVersion
-	res.NewVersion = st.PendingVersion
-	res.FixCommand = st.FixCommand
-
-	if !st.AppExists {
-		res.Summary = fmt.Sprintf("%s is not installed", appPath)
-		return res, fmt.Errorf("%w: %s", ErrAppNotInstalled, appPath)
-	}
-	if apply {
-		if !st.PendingExists {
-			res.Summary = "No pending update archive found"
-			return res, ErrNoPendingUpdate
-		}
-		if st.ExpectedSHA512 == "" {
-			res.Summary = "Refusing to apply update: missing or unreadable SHA-512 checksum"
-			return res, ErrMissingSHA512
-		}
-		if !st.SHA512Valid {
-			res.Summary = "Refusing to apply update: SHA-512 checksum mismatch"
-			return res, ErrSHA512Mismatch
-		}
-	}
-	if err := validateUsername(st.CurrentUser); err != nil {
-		res.Summary = err.Error()
-		return res, err
-	}
-
-	agymateBin := "agymate"
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		cand := filepath.Join(home, ".local", "bin", "agymate")
-		if _, serr := os.Stat(cand); serr == nil {
-			agymateBin = cand
-		}
-	}
-
-	var cmds []string
-	if st.OwnershipMismatch {
-		cmds = append(cmds, fmt.Sprintf("sudo chown -R %s %s",
-			shellSingleQuote(st.CurrentUser+":staff"),
-			shellSingleQuote(appPath),
-		))
-	}
-	if apply {
-		cmds = append(cmds, fmt.Sprintf("%s update-agy --apply --interactive=false", shellSingleQuote(agymateBin)))
-	} else {
-		cmds = append(cmds, fmt.Sprintf("%s update-agy", shellSingleQuote(agymateBin)))
-	}
-	shellLine := strings.Join(cmds, " && ")
-	script := fmt.Sprintf(
-		`tell application "Terminal"
-activate
-do script "%s"
-end tell`,
-		appleScriptEscape(shellLine),
-	)
-	out, err := runCommand(ctx, opts.RunCommandFunc, "osascript", "-e", script)
-	if err != nil {
-		res.Summary = fmt.Sprintf("Failed to open Terminal: %v", err)
-		return res, fmt.Errorf("open Terminal failed: %w (output: %s)", err, strings.TrimSpace(string(out)))
-	}
-	res.OK = true
-	res.Changed = false
-	res.Steps = append(res.Steps, "Opened Terminal.app in foreground to complete privileged update")
-	if apply {
-		res.Summary = "已打开终端执行一键安全更新，请在终端中输入密码或使用触控 ID 确认"
-	} else {
-		res.Summary = "已打开终端修复目录权限，请在终端中输入密码或使用触控 ID 确认"
-	}
+	res.FixCommand = after.FixCommand
+	res.Changed, res.OK = true, true
+	res.Summary = "已验证并修复 Antigravity 目录属主"
 	return res, nil
 }
 
@@ -480,23 +392,9 @@ func ApplyPendingUpdate(ctx context.Context, opts ApplyOptions) (ActionResult, e
 		return res, nil
 	}
 
-	// Check ownership gate for non-DryRun execution.
-	if st.OwnershipMismatch && !opts.DryRun {
-		if opts.AllowPrivilegePrompt {
-			fixRes, err := FixPermissions(ctx, opts.Options, true)
-			res.Steps = append(res.Steps, fixRes.Steps...)
-			if err != nil {
-				res.Summary = "Failed to repair application permissions before applying update"
-				return res, err
-			}
-			st = Diagnose(ctx, opts.Options)
-			res.Status = &st
-		} else {
-			res.Summary = "Application ownership mismatch blocks replacement"
-			return res, fmt.Errorf("%w: run %s", ErrPermissionDenied, st.FixCommand)
-		}
+	if st.OwnershipMismatch && !opts.DryRun && !opts.AllowPrivilegePrompt {
+		return res, fmt.Errorf("%w: 请先修复目录权限", ErrPermissionDenied)
 	}
-
 	// b) Pre-validate zip archive for zip-slip before extraction.
 	parentDir := filepath.Dir(appPath)
 	tmpDir, err := os.MkdirTemp(parentDir, ".agymate-updater-*")
@@ -509,7 +407,12 @@ func ApplyPendingUpdate(ctx context.Context, opts ApplyOptions) (ActionResult, e
 			return res, fmt.Errorf("create staging dir: %w", err)
 		}
 	}
-	defer os.RemoveAll(tmpDir)
+	keep := false
+	defer func() {
+		if !keep || st.OwnershipMismatch {
+			_ = os.RemoveAll(tmpDir)
+		}
+	}()
 
 	if err := ValidateZipSafe(st.PendingZipPath, tmpDir); err != nil {
 		res.Summary = fmt.Sprintf("Pending archive failed safety validation: %v", err)
@@ -536,9 +439,10 @@ func ApplyPendingUpdate(ctx context.Context, opts ApplyOptions) (ActionResult, e
 		res.Summary = fmt.Sprintf("Extracted bundle Info.plist is invalid: %v", err)
 		return res, fmt.Errorf("%w: %v", ErrInvalidBundle, err)
 	}
-	if extractedInfo.ShortVersion != "" {
-		res.NewVersion = extractedInfo.ShortVersion
+	if extractedInfo.BundleID != "com.google.antigravity" || extractedInfo.ShortVersion == "" || extractedInfo.ShortVersion != st.PendingVersion {
+		return res, fmt.Errorf("%w: 待装版本或应用标识不匹配", ErrInvalidBundle)
 	}
+	res.NewVersion = extractedInfo.ShortVersion
 	res.Steps = append(res.Steps, fmt.Sprintf("Verified extracted bundle Info.plist (version %s)", res.NewVersion))
 
 	if !opts.SkipCodesign {
@@ -552,7 +456,7 @@ func ApplyPendingUpdate(ctx context.Context, opts ApplyOptions) (ActionResult, e
 	// d) DryRun stops here without modifying AppPath or CacheDir.
 	if opts.DryRun {
 		if st.OwnershipMismatch {
-			res.Steps = append(res.Steps, fmt.Sprintf("[dry-run] Would fix ownership: %s", st.FixCommand))
+			res.Steps = append(res.Steps, "[dry-run] Would retain previous installation without elevation")
 		}
 		if st.AppRunning {
 			res.Steps = append(res.Steps, "[dry-run] Would quit running Antigravity process")
@@ -584,47 +488,19 @@ func ApplyPendingUpdate(ctx context.Context, opts ApplyOptions) (ActionResult, e
 		}
 	}
 
-	// e) Atomic swap with backup & automatic rollback.
-	rename := opts.renameFunc
-	if rename == nil {
-		rename = os.Rename
-	}
-
-	backupPath := filepath.Join(parentDir, fmt.Sprintf(".%s.bak.%d", filepath.Base(appPath), resolveNow(opts.Options).UnixNano()))
-	hadOldApp := st.AppExists
-
-	if hadOldApp {
-		if err := rename(appPath, backupPath); err != nil {
-			res.Summary = fmt.Sprintf("Failed to move existing bundle to backup: %v", err)
-			return res, fmt.Errorf("backup existing app: %w", err)
-		}
-		res.Steps = append(res.Steps, "Moved existing bundle to temporary backup")
-	}
-
-	if err := rename(extractedApp, appPath); err != nil {
-		if hadOldApp {
-			if restoreErr := rename(backupPath, appPath); restoreErr != nil {
-				res.Summary = fmt.Sprintf("Replacement failed (%v) and rollback also failed (%v); backup remains at %s", err, restoreErr, backupPath)
-				return res, fmt.Errorf("replace app failed (%w); rollback failed (%v)", err, restoreErr)
-			}
-			res.Steps = append(res.Steps, "Replacement failed; automatically restored previous bundle from backup")
-		}
-		res.Summary = fmt.Sprintf("Failed to move new bundle into place (previous bundle restored): %v", err)
-		return res, fmt.Errorf("move new app into place (rolled back): %w", err)
-	}
-	res.Steps = append(res.Steps, fmt.Sprintf("Atomically replaced %s with version %s", appPath, res.NewVersion))
-
-	// Cleanup temporary backup and applied pending cache files.
-	if hadOldApp {
-		_ = os.RemoveAll(backupPath)
-		res.Steps = append(res.Steps, "Removed temporary backup bundle")
+	keep, err = exchangeBundle(ctx, extractedApp, st, &res, opts.swapFunc, opts.Options)
+	if err != nil {
+		res.Summary = err.Error()
+		return res, err
 	}
 	cleanupPendingCache(cacheDir, st.PendingZipPath)
 	res.Steps = append(res.Steps, "Cleaned up applied pending update cache")
 
 	// Optionally relaunch the updated application.
+	relaunchFailed := false
 	if opts.Relaunch {
 		if _, err := runCommand(ctx, opts.RunCommandFunc, "open", appPath); err != nil {
+			relaunchFailed = true
 			res.Steps = append(res.Steps, fmt.Sprintf("Warning: failed to relaunch %s: %v", appPath, err))
 		} else {
 			res.Steps = append(res.Steps, fmt.Sprintf("Relaunched %s", appPath))
@@ -633,9 +509,13 @@ func ApplyPendingUpdate(ctx context.Context, opts ApplyOptions) (ActionResult, e
 
 	after := Diagnose(ctx, opts.Options)
 	res.Status = &after
+	res.FixCommand = after.FixCommand
 	res.OK = true
 	res.Changed = true
-	res.Summary = fmt.Sprintf("Successfully updated %s (%s -> %s)", appPath, st.InstalledVersion, res.NewVersion)
+	res.Summary = fmt.Sprintf("已更新 Antigravity 至 %s", res.NewVersion)
+	if relaunchFailed {
+		res.Summary += "，请手动打开应用"
+	}
 	return res, nil
 }
 
@@ -697,17 +577,10 @@ func locateExtractedApp(tmpDir string) (string, error) {
 func verifyCodesign(ctx context.Context, appPath string, runCmd func(context.Context, string, ...string) ([]byte, error)) error {
 	codesignBin := "codesign"
 	if runCmd == nil {
-		resolved, err := exec.LookPath("codesign")
-		if err != nil {
-			if fi, statErr := os.Stat("/usr/bin/codesign"); statErr == nil && !fi.IsDir() {
-				resolved = "/usr/bin/codesign"
-			} else {
-				return fmt.Errorf("%w: codesign tool not found in PATH: %v", ErrCodesignFailed, err)
-			}
-		}
-		codesignBin = resolved
+		codesignBin = "/usr/bin/codesign"
 	}
-	out, err := runCommand(ctx, runCmd, codesignBin, "--verify", "--deep", "--strict", appPath)
+	const requirement = `-R=anchor apple generic and identifier "com.google.antigravity" and certificate leaf[subject.OU] = "EQHXZ8M8AV"`
+	out, err := runCommand(ctx, runCmd, codesignBin, "--verify", "--deep", "--strict", requirement, appPath)
 	if err != nil {
 		return fmt.Errorf("%w: %v (%s)", ErrCodesignFailed, err, strings.TrimSpace(string(out)))
 	}
@@ -742,37 +615,23 @@ func quitRunningApp(ctx context.Context, appPath string, opts Options) error {
 		return isAppRunning(ctx, appPath, opts.RunCommandFunc)
 	}
 
-	_, _ = runCommand(ctx, opts.RunCommandFunc, "osascript", "-e", `tell application "Antigravity" to quit`)
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if !checkRunning() {
+	wait, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	_, _ = runCommand(wait, opts.RunCommandFunc, "/usr/bin/osascript", "-e", `tell application id "com.google.antigravity" to quit`)
+	for wait.Err() == nil {
+		if !checkRunning() && wait.Err() == nil {
 			return nil
 		}
 		select {
-		case <-ctx.Done():
-			return ctx.Err()
+		case <-wait.Done():
 		case <-time.After(200 * time.Millisecond):
-		}
-	}
-	// Fallback: pkill scoped specifically to this AppPath binary.
-	pattern := filepath.Join(appPath, "Contents", "MacOS") + "/"
-	_, _ = runCommand(ctx, opts.RunCommandFunc, "pkill", "-f", pattern)
-	killDeadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(killDeadline) {
-		if !checkRunning() {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(150 * time.Millisecond):
 		}
 	}
 	return fmt.Errorf("%w: process did not exit after quit request", ErrAppRunning)
 }
 
 func isAppRunning(ctx context.Context, appPath string, runCmd func(context.Context, string, ...string) ([]byte, error)) bool {
-	pattern := filepath.Join(appPath, "Contents", "MacOS") + "/"
+	pattern := "^" + regexp.QuoteMeta(filepath.Join(appPath, "Contents", "MacOS")) + "/"
 	out, err := runCommand(ctx, runCmd, "pgrep", "-f", pattern)
 	if err != nil {
 		return false

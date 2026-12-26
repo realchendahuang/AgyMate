@@ -369,7 +369,7 @@ func TestDiagnoseAndWorkflows(t *testing.T) {
 		if !st.OwnershipMismatch || st.State != StateBlockedPermissions {
 			t.Fatalf("expected blocked_permissions, got mismatch=%v state=%q", st.OwnershipMismatch, st.State)
 		}
-		if !strings.Contains(st.FixCommand, "sudo chown -R alice:staff ") {
+		if st.FixCommand != "agymate update-agy --fix-permissions" {
 			t.Errorf("unexpected FixCommand: %q", st.FixCommand)
 		}
 
@@ -382,20 +382,16 @@ func TestDiagnoseAndWorkflows(t *testing.T) {
 			t.Error("expected FixCommand in ActionResult")
 		}
 
-		// Interactive calls osascript with strictly quoted chown command.
-		var gotName string
-		var gotArgs []string
+		// A failed copy must never fall back to a hidden authorization dialog.
 		opts.RunCommandFunc = func(_ context.Context, name string, args ...string) ([]byte, error) {
-			gotName = name
-			gotArgs = args
-			return []byte(""), nil
+			if name != "/usr/bin/ditto" {
+				t.Fatalf("unexpected command %s", name)
+			}
+			return nil, os.ErrPermission
 		}
-		_, _ = FixPermissions(context.Background(), opts, true)
-		if gotName != "osascript" || len(gotArgs) != 2 || gotArgs[0] != "-e" {
-			t.Fatalf("unexpected osascript invocation: %s %v", gotName, gotArgs)
-		}
-		if !strings.Contains(gotArgs[1], "chown -R 'alice:staff'") || !strings.Contains(gotArgs[1], "with administrator privileges") {
-			t.Errorf("unexpected AppleScript payload: %s", gotArgs[1])
+		res, err = FixPermissions(context.Background(), opts, true)
+		if !errors.Is(err, os.ErrPermission) || res.OK || res.Changed {
+			t.Fatalf("failed repair: %+v, %v", res, err)
 		}
 	})
 
@@ -548,22 +544,16 @@ func TestDiagnoseAndWorkflows(t *testing.T) {
 			},
 			SkipCodesign:      true,
 			PreferPureGoUnzip: true,
-			renameFunc: func(oldpath, newpath string) error {
+			swapFunc: func(oldpath, newpath string) error {
 				renameCalls++
-				// Call 1: appPath -> backupPath (succeed)
-				// Call 2: extractedApp -> appPath (fail!)
-				// Call 3: backupPath -> appPath (rollback succeeds!)
-				if renameCalls == 2 {
-					return injectedErr
-				}
-				return os.Rename(oldpath, newpath)
+				return injectedErr
 			},
 		})
 		if !errors.Is(err, injectedErr) {
 			t.Fatalf("expected wrapped injectedErr, got %v", err)
 		}
-		if renameCalls != 3 {
-			t.Errorf("expected 3 rename calls (backup, failed swap, rollback), got %d", renameCalls)
+		if renameCalls != 1 {
+			t.Errorf("expected one atomic exchange attempt, got %d", renameCalls)
 		}
 
 		// Original 2.41.3 bundle must be fully restored.

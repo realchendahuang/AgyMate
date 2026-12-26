@@ -4,7 +4,10 @@ package hub
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log"
 	"net/http"
+	"time"
 
 	"github.com/realchendahuang/AgyMate/internal/updater"
 )
@@ -20,21 +23,12 @@ func (s *Server) fixUpdaterPermissions(ctx context.Context, interactive bool) (u
 	if s.updaterFixPermsFn != nil {
 		return s.updaterFixPermsFn(ctx, s.updaterBaseOpts, interactive)
 	}
-	if interactive {
-		return updater.LaunchTerminalUpdater(ctx, s.updaterBaseOpts, false)
-	}
-	return updater.FixPermissions(ctx, s.updaterBaseOpts, false)
+	return updater.FixPermissions(ctx, s.updaterBaseOpts, interactive)
 }
 
 func (s *Server) applyUpdaterPending(ctx context.Context, opts updater.ApplyOptions) (updater.ActionResult, error) {
 	if s.updaterApplyFn != nil {
 		return s.updaterApplyFn(ctx, opts)
-	}
-	if !opts.DryRun && opts.AllowPrivilegePrompt {
-		st := updater.Diagnose(ctx, opts.Options)
-		if st.OwnershipMismatch {
-			return updater.LaunchTerminalUpdater(ctx, opts.Options, true)
-		}
 	}
 	return updater.ApplyPendingUpdate(ctx, opts)
 }
@@ -75,6 +69,7 @@ func (s *Server) handleUpdaterFixPermissions(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var req struct {
+		Async       bool  `json:"async"`
 		Interactive *bool `json:"interactive"`
 	}
 	if err := decodeOptionalJSON(r, &req); err != nil {
@@ -86,21 +81,9 @@ func (s *Server) handleUpdaterFixPermissions(w http.ResponseWriter, r *http.Requ
 		interactive = *req.Interactive
 	}
 
-	res, err := s.fixUpdaterPermissions(r.Context(), interactive)
-	fresh := s.diagnoseUpdater(r.Context())
-	s.broadcast("overview")
-
-	payload := map[string]any{
-		"ok":      res.OK,
-		"result":  res,
-		"updater": fresh,
-	}
-	if err != nil {
-		payload["error"] = err.Error()
-		writeJSON(w, updaterErrorStatusCode(err), payload)
-		return
-	}
-	writeJSON(w, http.StatusOK, payload)
+	s.runUpdater(w, r, req.Async, "fix_permissions", func(ctx context.Context) (updater.ActionResult, error) {
+		return s.fixUpdaterPermissions(ctx, interactive)
+	})
 }
 
 func (s *Server) handleUpdaterApply(w http.ResponseWriter, r *http.Request) {
@@ -108,6 +91,7 @@ func (s *Server) handleUpdaterApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Async                bool  `json:"async"`
 		DryRun               *bool `json:"dryRun"`
 		QuitRunning          *bool `json:"quitRunning"`
 		Relaunch             *bool `json:"relaunch"`
@@ -143,19 +127,73 @@ func (s *Server) handleUpdaterApply(w http.ResponseWriter, r *http.Request) {
 		opts.Force = *req.Force
 	}
 
-	res, err := s.applyUpdaterPending(r.Context(), opts)
-	fresh := s.diagnoseUpdater(r.Context())
-	s.broadcast("overview")
+	s.runUpdater(w, r, req.Async, "apply_update", func(ctx context.Context) (updater.ActionResult, error) {
+		return s.applyUpdaterPending(ctx, opts)
+	})
+}
 
-	payload := map[string]any{
-		"ok":      res.OK,
-		"result":  res,
-		"updater": fresh,
-	}
-	if err != nil {
-		payload["error"] = err.Error()
-		writeJSON(w, updaterErrorStatusCode(err), payload)
+// Keep one job, so progress checks never re-hash the pending archive.
+type updateJob struct {
+	ID      string                `json:"id"`
+	Action  string                `json:"action"`
+	Running bool                  `json:"running"`
+	Result  *updater.ActionResult `json:"result,omitempty"`
+	Error   string                `json:"error,omitempty"`
+}
+
+func (s *Server) handleUpdaterJob(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	s.updaterMu.Lock()
+	job := s.updaterJob
+	s.updaterMu.Unlock()
+	if job.ID == "" || job.ID != r.URL.Query().Get("id") {
+		writeJSONError(w, http.StatusNotFound, "更新任务已结束或服务已重启，请重新检测版本")
 		return
 	}
-	writeJSON(w, http.StatusOK, payload)
+	writeJSON(w, http.StatusOK, job)
+}
+
+func (s *Server) runUpdater(w http.ResponseWriter, r *http.Request, async bool, action string, run func(context.Context) (updater.ActionResult, error)) {
+	s.updaterMu.Lock()
+	if s.updaterJob.Running {
+		s.updaterMu.Unlock()
+		writeJSONError(w, http.StatusConflict, "已有更新或修复任务正在运行，请稍后重新检测")
+		return
+	}
+	started := time.Now()
+	job := updateJob{ID: fmt.Sprint(started.UnixNano()), Action: action, Running: true}
+	s.updaterJob = job
+	s.updaterMu.Unlock()
+
+	execute := func(parent context.Context) (updater.ActionResult, error) {
+		ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
+		defer cancel()
+		res, err := run(ctx)
+		done := updateJob{ID: job.ID, Action: action, Result: &res}
+		if err != nil {
+			done.Error = err.Error()
+		}
+		s.updaterMu.Lock()
+		s.updaterJob = done
+		s.updaterMu.Unlock()
+		log.Printf("updater id=%s action=%s status=%d changed=%t elapsed=%s", job.ID, action, updaterErrorStatusCode(err), res.Changed, time.Since(started).Round(time.Millisecond))
+		s.broadcast("overview")
+		return res, err
+	}
+	if async {
+		go execute(s.backgroundCtx())
+		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "job": job})
+		return
+	}
+	res, err := execute(r.Context())
+	fresh := res.Status
+	if fresh == nil || err != nil {
+		st := s.diagnoseUpdater(r.Context())
+		fresh = &st
+	}
+	payload := map[string]any{"ok": err == nil && res.OK, "result": res, "updater": fresh}
+	if err != nil {
+		payload["error"] = err.Error()
+	}
+	writeJSON(w, updaterErrorStatusCode(err), payload)
 }

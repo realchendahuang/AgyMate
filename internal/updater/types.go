@@ -96,8 +96,8 @@ type ApplyOptions struct {
 	// PreferPureGoUnzip forces the pure-Go safe zip extractor instead of macOS ditto.
 	PreferPureGoUnzip bool
 
-	// renameFunc is an internal test seam for simulating atomic swap failure and rollback.
-	renameFunc func(oldpath, newpath string) error
+	// swapFunc is an internal test seam for simulating atomic swap failure and rollback.
+	swapFunc func(oldpath, newpath string) error
 }
 
 // Issue describes a single diagnostic finding and remediation hint.
@@ -140,6 +140,7 @@ type Status struct {
 
 // ActionResult reports the outcome of FixPermissions or ApplyPendingUpdate.
 type ActionResult struct {
+	BackupPath      string   `json:"backupPath,omitempty"`
 	Action          string   `json:"action"`
 	OK              bool     `json:"ok"`
 	DryRun          bool     `json:"dryRun"`
@@ -234,20 +235,4 @@ func shellSingleQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// appleScriptEscape escapes a string for inclusion inside AppleScript double quotes.
-func appleScriptEscape(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	return s
-}
-
-// buildFixCommand returns a copy-pasteable sudo chown command for fixing ownership.
-func buildFixCommand(username, appPath string) string {
-	if username == "" {
-		username = "$USER"
-	}
-	if strings.ContainsAny(appPath, " \t'\"()") {
-		return fmt.Sprintf("sudo chown -R %s:staff %s", username, shellSingleQuote(appPath))
-	}
-	return fmt.Sprintf("sudo chown -R %s:staff %s", username, appPath)
-}
+const repairCommand = "agymate update-agy --fix-permissions"

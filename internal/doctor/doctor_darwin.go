@@ -299,12 +299,12 @@ func RunChecks(cfg config.Config, instList []instances.Instance, cdpTargets []cd
 	// CLI codesign, Agent config scan) concurrently to reduce total doctor latency.
 	hostHome := config.HostHomeDir()
 	var (
-		agyScheme     string
-		keychainOut   []byte
-		keychainErr   error
-		dockPlat      dock.PlatformInfo
-		cliCodeCheck  CheckResult
-		cliCodeOK     bool
+		agyScheme       string
+		keychainOut     []byte
+		keychainErr     error
+		dockPlat        dock.PlatformInfo
+		cliCodeCheck    CheckResult
+		cliCodeOK       bool
 		agentCfgCheck   CheckResult
 		agyUpdaterCheck CheckResult
 		fusionCheck     CheckResult

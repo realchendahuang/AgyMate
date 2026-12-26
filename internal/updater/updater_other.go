@@ -49,19 +49,3 @@ func ApplyPendingUpdate(ctx context.Context, opts ApplyOptions) (ActionResult, e
 		Status:  &st,
 	}, ErrUnsupportedPlatform
 }
-
-// LaunchTerminalUpdater is unsupported on non-macOS platforms.
-func LaunchTerminalUpdater(ctx context.Context, opts Options, apply bool) (ActionResult, error) {
-	st := Diagnose(ctx, opts)
-	action := "fix_permissions"
-	if apply {
-		action = "apply_update"
-	}
-	return ActionResult{
-		Action:  action,
-		OK:      false,
-		AppPath: st.AppPath,
-		Summary: "Antigravity.app updater is only supported on macOS",
-		Status:  &st,
-	}, ErrUnsupportedPlatform
-}

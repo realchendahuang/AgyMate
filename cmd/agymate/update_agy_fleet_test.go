@@ -54,6 +54,12 @@ func TestUpdateAgyCommandFlagsAndDispatch(t *testing.T) {
 		t.Fatalf("expected diagnose to be called")
 	}
 
+	root = buildRootCmd()
+	root.SetArgs([]string{"update-agy", "--fix-permissions", "--dry-run"})
+	if err := root.Execute(); err == nil || fixCalled {
+		t.Fatal("dry-run must never repair ownership")
+	}
+
 	// 2. Fix permissions mode
 	root = buildRootCmd()
 	root.SetArgs([]string{"update-agy", "--fix-permissions", "--json"})

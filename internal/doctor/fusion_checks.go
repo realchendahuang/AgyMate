@@ -60,15 +60,17 @@ func buildAgyUpdaterCheck(cfg config.Config) CheckResult {
 	case st.OwnershipMismatch || st.State == updater.StateBlockedPermissions:
 		c.Status = "warn"
 		if st.OwnerName != "" && st.CurrentUser != "" {
-			c.Summary = fmt.Sprintf("Antigravity.app 属主不匹配（当前属主 %s，运行用户 %s），自动更新被阻塞", st.OwnerName, st.CurrentUser)
+			c.Summary = fmt.Sprintf("Antigravity.app 属主不匹配（当前属主 %s，运行用户 %s），可能影响自动更新", st.OwnerName, st.CurrentUser)
 		} else {
-			c.Summary = "Antigravity.app 权限/属主异常，自动更新被阻塞"
+			c.Summary = "Antigravity.app 权限/属主异常，可能影响自动更新"
 		}
 		var parts []string
 		if st.FixCommand != "" {
 			parts = append(parts, "修复命令: "+st.FixCommand)
 		}
-		parts = append(parts, "或运行 agymate update-agy --fix-permissions")
+		if st.UpdateAvailable && st.SHA512Valid {
+			parts = append(parts, "可直接运行 agymate update-agy --apply")
+		}
 		c.Detail = strings.Join(parts, " · ")
 
 	case st.PendingExists && st.UpdateAvailable:

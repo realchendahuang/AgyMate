@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/realchendahuang/AgyMate/internal/config"
 	"github.com/realchendahuang/AgyMate/internal/updater"
@@ -173,4 +174,51 @@ func TestUpdaterHTTPRoutesAndAuth(t *testing.T) {
 	if diagCalls < 4 {
 		t.Fatalf("expected fresh diagnose after each action, got %d calls", diagCalls)
 	}
+}
+
+func TestUpdaterAsyncLifecycle(t *testing.T) {
+	isolateHubTestEnv(t)
+	s := NewServer(config.DefaultConfig(), nil)
+	gate := make(chan struct{})
+	s.updaterApplyFn = func(ctx context.Context, _ updater.ApplyOptions) (updater.ActionResult, error) {
+		select {
+		case <-gate:
+			return updater.ActionResult{}, updater.ErrSHA512Mismatch
+		case <-ctx.Done():
+			return updater.ActionResult{}, ctx.Err()
+		}
+	}
+	h := s.Handler()
+	post := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := newLoopbackReq(http.MethodPost, "/api/updater/"+path, []byte(`{"async":true}`), s.AuthToken())
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		h.ServeHTTP(rec, req.WithContext(ctx))
+		return rec
+	}
+	r := post("apply")
+	var ack struct{ Job updateJob }
+	if r.Code != 202 || json.Unmarshal(r.Body.Bytes(), &ack) != nil || !ack.Job.Running || ack.Job.ID == "" {
+		t.Fatal(r.Code, r.Body)
+	}
+	if dup := post("fix-permissions"); dup.Code != 409 {
+		t.Error(dup.Code)
+	}
+	close(gate)
+	for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, newLoopbackReq("GET", "/api/updater/job?id="+ack.Job.ID, nil, s.AuthToken()))
+		var job updateJob
+		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &job) != nil {
+			t.Fatal(rec.Code, rec.Body)
+		}
+		if !job.Running {
+			if job.Error != updater.ErrSHA512Mismatch.Error() {
+				t.Fatal(job)
+			}
+			return
+		}
+	}
+	t.Fatal("missing update outcome")
 }

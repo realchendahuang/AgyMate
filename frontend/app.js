@@ -862,6 +862,9 @@
       }
       res = await fetch(url, { ...opts, headers });
     } catch (netErr) {
+      if (url.startsWith('/api/updater/')) {
+        throw new Error('更新请求中断，结果尚未确认，请重新检测版本');
+      }
       throw new Error(humanizeError(netErr));
     }
     const ct = res.headers.get('content-type') || '';
@@ -2940,6 +2943,8 @@
   let dockInFlight = null;
   let fleetInFlight = null;
   let updaterInFlight = null;
+  let updaterCheckedAt = 0;
+  let updaterBusy = false;
   let dockGuardianInFlight = null;
   let dockConversationsInFlight = null;
   let dockSkillsInFlight = null;
@@ -3271,7 +3276,7 @@
     if (!force && overviewInFlight) return overviewInFlight;
     const refreshBtn = $('btn-refresh');
     if (force && refreshBtn) refreshBtn.classList.add('spin');
-    loadUpdaterStatus(force);
+    if (!updaterBusy && (force || Date.now() - updaterCheckedAt > 60000)) loadUpdaterStatus(force);
     const run = (async () => {
       try {
         const ov = await api('/api/overview' + (force ? '?refresh=1' : ''));
@@ -3293,11 +3298,12 @@
 
   // ---- AGY 更新助手卡片 (Overview & Settings) ----
   async function loadUpdaterStatus(refresh = false) {
-    if (!refresh && updaterInFlight) return updaterInFlight;
+    if (updaterInFlight) return updaterInFlight;
     const run = (async () => {
       try {
         const res = await api('/api/updater/status' + (refresh ? '?refresh=1' : ''));
         state.updater = res?.updater || null;
+        updaterCheckedAt = Date.now();
         state.updaterError = '';
         renderUpdaterCards();
         if (refresh) showStatus('已完成 AGY 更新状态检测', 'ok');
@@ -3352,7 +3358,7 @@
 
     const issues = Array.isArray(u.issues) ? u.issues : [];
     const hasMismatch = !!u.ownershipMismatch;
-    const hasUpdate = !!u.updateAvailable || (!!u.pendingExists && !!u.pendingVersion && u.pendingVersion !== u.installedVersion);
+    const hasUpdate = !!u.updateAvailable && u.sha512Valid && u.state !== 'corrupted_pending';
     const hasErrorIssue = issues.some((it) => it && (it.severity === 'error' || it.severity === 'critical'));
     const needsAttention = hasMismatch || hasUpdate || issues.length > 0;
     const toneCls = (hasMismatch || hasErrorIssue) ? 'is-err' : (needsAttention ? 'is-warn' : 'is-ok');
@@ -3384,8 +3390,8 @@
       const userTxt = u.currentUser || '当前用户';
       issueItems.push(`
         <div class="updater-issue-item">
-          <strong>应用目录归属 ${esc(ownerTxt)}，会导致内置自动更新静默卡死</strong>
-          <span>建议先将 /Applications/Antigravity.app 属主修复为 ${esc(userTxt)}，再执行安全更新。</span>
+          <strong>应用归属 ${esc(ownerTxt)}，可能影响自动更新</strong>
+          <span>可直接更新或单独修复属主为 ${esc(userTxt)}，原应用将保留备份。</span>
         </div>
       `);
     }
@@ -3410,7 +3416,7 @@
     if (hasMismatch) {
       acts.push(`<button type="button" class="text ${hasUpdate ? '' : 'primary'}" data-updater-act="fix-permissions">修复目录权限</button>`);
     }
-    if (hasUpdate || u.pendingExists) {
+    if (hasUpdate) {
       acts.push('<button type="button" class="text primary" data-updater-act="apply">一键安全更新</button>');
     }
     acts.push('<button type="button" class="text ghost" data-updater-act="refresh">重新检测</button>');
@@ -3452,59 +3458,57 @@
       if (cmd) copyText(cmd, '权限修复命令');
       return;
     }
-    if (act === 'fix-permissions') {
-      const ownerTxt = state.updater?.ownerName || 'root:wheel';
-      const userTxt = state.updater?.currentUser || '当前用户';
-      openConfirmModal({
-        title: '修复 Antigravity 目录权限',
-        sub: '/Applications/Antigravity.app',
-        desc: `将弹出系统管理员授权框，把应用目录属主从 ${ownerTxt} 修正为 ${userTxt}，解除更新卡死问题。`,
-        okLabel: '确认修复',
-        onConfirm: async () => {
-          setBtnBusy(btn, true, '修复中…');
-          try {
-            const res = await api('/api/updater/fix-permissions', {
-              method: 'POST',
-              body: JSON.stringify({ interactive: true }),
-            });
-            showStatus(res?.result?.summary || '目录权限已修复，正在重新检测状态', 'ok');
-            await loadUpdaterStatus(true);
-            loadOverview(false);
-          } finally {
-            setBtnBusy(btn, false);
+    if (updaterBusy || !['fix-permissions', 'apply'].includes(act)) return;
+    const apply = act === 'apply';
+    openConfirmModal({
+      title: apply ? '一键安全更新 Antigravity' : '修复 Antigravity 目录权限',
+      sub: apply ? `目标版本 ${state.updater?.pendingVersion || ''}` : state.updater?.appPath,
+      desc: apply
+        ? '请先保存工作。将校验安装包和 Google 签名，正常退出应用后更新并重新打开。退出失败时会停止更新。'
+        : '请先退出 Antigravity。将验证应用副本的签名并替换原应用，保留原版备份。',
+      okLabel: apply ? '立即更新' : '确认修复',
+      busyLabel: apply ? '更新中…' : '修复中…',
+      onConfirm: async () => {
+        updaterBusy = true;
+        try {
+          const result = await runUpdaterAction(act);
+          // Let any pre-action read finish before publishing the final status.
+          await updaterInFlight;
+          await loadUpdaterStatus();
+          if (state.updaterError) throw new Error(state.updaterError);
+          const current = state.updater;
+          if (!current?.appExists || current.ownershipMismatch ||
+              (apply && (!result.newVersion || current.installedVersion !== result.newVersion))) {
+            throw new Error('尚未确认安装结果，请重新检测版本和属主');
           }
-        },
-      });
-      return;
+          showStatus(result.summary + (result.backupPath ? ' · '+result.backupPath : ''), 'ok', 6500);
+        } finally {
+          updaterBusy = false;
+        }
+      },
+    });
+  }
+
+  async function runUpdaterAction(act) {
+    const opts = act === 'apply'
+      ? { dryRun: false, quitRunning: true, relaunch: true, allowPrivilegePrompt: true }
+      : { interactive: true };
+    const request = (path, options = {}) => api('/api/updater/' + path, {
+      ...options, signal: AbortSignal.timeout(10000),
+    });
+    // Never retry a mutation after a lost response. Only poll its job ID.
+    const ack = await request(act, { method: 'POST', body: JSON.stringify({ ...opts, async: true }) });
+    const id = ack?.job?.id;
+    if (!id) throw new Error('未收到更新任务编号，请重新检测版本并检查 Hub 版本');
+    const deadline = Date.now() + 130000;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 700));
+      const job = await request('job?id=' + encodeURIComponent(id));
+      if (job.running) continue;
+      if (!job.result?.ok || job.error) throw new Error(job.error || job.result?.summary || '更新失败');
+      return job.result;
     }
-    if (act === 'apply') {
-      const targetVer = state.updater?.pendingVersion || '最新版本';
-      openConfirmModal({
-        title: '一键安全更新 Antigravity',
-        sub: `目标版本 ${targetVer}`,
-        desc: '将安全退出运行中的 Antigravity，应用待装更新包并在完成后自动重新拉起（必要时会请求系统权限授权）。',
-        okLabel: '立即更新',
-        onConfirm: async () => {
-          setBtnBusy(btn, true, '更新中…');
-          try {
-            const res = await api('/api/updater/apply', {
-              method: 'POST',
-              body: JSON.stringify({
-                dryRun: false,
-                quitRunning: true,
-                relaunch: true,
-                allowPrivilegePrompt: true,
-              }),
-            });
-            showStatus(res?.result?.summary || 'AGY 安全更新已应用并重新拉起', 'ok');
-            await loadUpdaterStatus(true);
-            loadOverview(true);
-          } finally {
-            setBtnBusy(btn, false);
-          }
-        },
-      });
-    }
+    throw new Error('尚未确认安装结果，请重新检测版本和属主');
   }
 
   function scheduleLiveRefresh(kind = 'overview') {
