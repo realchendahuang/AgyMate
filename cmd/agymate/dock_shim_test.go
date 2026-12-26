@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -80,5 +81,56 @@ func TestDockInstallShimDryRunDoesNotTouchFiles(t *testing.T) {
 	info, err := os.Lstat(target)
 	if err != nil || info.Mode()&os.ModeSymlink == 0 {
 		t.Fatalf("dry-run should leave the original symlink untouched")
+	}
+}
+
+func TestDockShimRouting(t *testing.T) {
+	dir := t.TempDir()
+	native := filepath.Join(dir, "agymate")
+	legacy := filepath.Join(dir, "gemini-app-run")
+	if err := os.WriteFile(native, []byte("#!/bin/sh\necho \"native:$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte("#!/bin/sh\necho \"legacy:$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(dir, "bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	if err := installDockShims(binDir, native, legacy, false, false); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	shim := filepath.Join(binDir, "geminidock")
+
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("sh", append([]string{shim}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("shim %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+
+	if got := run("status", "--json"); got != "native:dock status --fleet --json" {
+		t.Fatalf("status routing = %q", got)
+	}
+	if got := run("cancel", "task-1"); got != "native:dock cancel --task task-1" {
+		t.Fatalf("cancel routing = %q", got)
+	}
+
+	simpleSpec := filepath.Join(dir, "simple.json")
+	_ = os.WriteFile(simpleSpec, []byte(`{"tasks":[{"dir":".","brief_text":"x"}]}`), 0o600)
+	if got := run("batch", "--spec", simpleSpec); got != "native:dock batch --spec "+simpleSpec {
+		t.Fatalf("simple batch routing = %q", got)
+	}
+	advancedSpec := filepath.Join(dir, "advanced.json")
+	_ = os.WriteFile(advancedSpec, []byte(`{"tasks":[{"dir":".","brief_text":"x","profile":"code"}]}`), 0o600)
+	if got := run("batch", "--spec", advancedSpec); !strings.HasPrefix(got, "legacy:batch --spec ") {
+		t.Fatalf("advanced batch should fall back to legacy, got %q", got)
+	}
+	if got := run("run", "--dir", ".", "--brief", "b.md", "--tier", "balanced"); got != "native:dock run --dir . --brief b.md --tier balanced" {
+		t.Fatalf("simple run routing = %q", got)
+	}
+	if got := run("run", "--dir", ".", "--brief", "b.md", "--attach", "x.png"); !strings.HasPrefix(got, "legacy:run ") {
+		t.Fatalf("advanced run should fall back to legacy, got %q", got)
 	}
 }

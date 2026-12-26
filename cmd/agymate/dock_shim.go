@@ -135,9 +135,24 @@ NATIVE=%s
 LEGACY=%s
 sub="${1:-}"
 case "$sub" in
-  batch|watch|check|pool-status|pool-free|resolve-mount|connect-folder|setup-roots|prepare-pool|conv-health|conv-activity|rename-conv|read-model|dump)
+  watch|check|pool-status|pool-free|resolve-mount|connect-folder|setup-roots|prepare-pool|conv-health|conv-activity|rename-conv|read-model|dump)
+    exec "$NATIVE" dock "$@" ;;
+  batch)
+    spec=""
+    prev=""
+    for arg in "$@"; do
+      if [ "$prev" = "--spec" ]; then spec="$arg"; fi
+      prev="$arg"
+    done
+    if [ -z "$spec" ] || [ "$spec" = "-" ]; then
+      exec "$LEGACY" "$@"
+    fi
+    if grep -Eq '"(worktree|attachments|attach|profile|tier|model|tool|notebook|gem|mode|new_conv|reuse_conv|lock_neon|no_fallback)"' "$spec" 2>/dev/null; then
+      exec "$LEGACY" "$@"
+    fi
     exec "$NATIVE" dock "$@" ;;
   status)
+    shift
     exec "$NATIVE" dock status --fleet "$@" ;;
   batches)
     shift
@@ -150,7 +165,7 @@ case "$sub" in
     exec "$NATIVE" dock dismiss-backup "$@" ;;
   run)
     case " $* " in
-      *" --attach "*|*" --chat "*|*" --tool "*|*" --notebook "*|*" --gem "*|*" --mode "*|*" --async *|*" --json "*|*" --out "*|*" --tasks "*|*" --batch "*|*" --msg "*|*" --tail "*|*" --spec "*|*" --new-conv *|*" --reuse-conv "*)
+      *" --attach "*|*" --chat "*|*" --tool "*|*" --notebook "*|*" --gem "*|*" --mode "*|*" --async "*|*" --json "*|*" --out "*|*" --tasks "*|*" --batch "*|*" --msg "*|*" --tail "*|*" --spec "*|*" --new-conv "*|*" --reuse-conv "*)
         exec "$LEGACY" "$@" ;;
       *)
         exec "$NATIVE" dock "$@" ;;
