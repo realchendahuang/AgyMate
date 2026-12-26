@@ -1120,7 +1120,6 @@
     '导出 Markdown': 'Export Markdown',
     '导出交接简报': 'Export Handoff',
     '选择会话': 'Select session',
-    '交接': 'Handoff',
     '请先选择要导出的会话': 'Select sessions to export first',
   };
 
