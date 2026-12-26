@@ -984,9 +984,10 @@
     '已完成 AGY 更新状态检测': 'AGY updater check complete',
     '权限修复命令': 'Permission fix command',
 
-    // GeminiDock Deep Control Plane
-    'GeminiDock 控制平面': 'GeminiDock Control Plane',
-    'GeminiDock 控制平面分页': 'GeminiDock control plane tabs',
+    // Dock Deep Control Plane
+    'Dock 控制平面': 'Dock Control Plane',
+    'Dock 控制平面分页': 'Dock control plane tabs',
+    'Dock Fleet 遥测': 'Dock Fleet Telemetry',
     '刷新控制面': 'Refresh Control Plane',
     'Guardian & 运维总控': 'Guardian & Ops Control',
     'Gemini.app 对话台账 & 归档': 'Gemini.app Conversations & Archive',

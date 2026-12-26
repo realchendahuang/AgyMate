@@ -3780,7 +3780,7 @@
       <div class="fleet-card">
         <div class="fleet-head">
           <div class="fleet-head-left">
-            <b data-no-i18n>Dock Fleet 遥测</b>
+            <b>Dock Fleet 遥测</b>
             ${statusPill}
             ${fbBadge}
           </div>
@@ -3936,7 +3936,7 @@
     }).join('');
   }
 
-  // ---- GeminiDock 深度控制平面 (Guardian / 对话台账 / Skills 清单) ----
+  // ---- Dock 深度控制平面 (Guardian / 对话台账 / Skills 清单) ----
   function fmtCpTime(val) {
     if (val === null || val === undefined || val === '') return '--';
     let d = null;
