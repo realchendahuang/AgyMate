@@ -1,18 +1,16 @@
 package hub
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/realchendahuang/AgyMate/internal/config"
-	"github.com/realchendahuang/AgyMate/internal/dock"
 )
 
 func TestGeminiDockControlPlaneRoutesAndAuth(t *testing.T) {
@@ -26,30 +24,10 @@ func TestGeminiDockControlPlaneRoutesAndAuth(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(stateDir, "guardian.json"), []byte(`{"pid":0,"state":"idle","mode":"balanced"}`), 0o644)
 
 	srv := NewServer(cfg, nil)
-	var lastBin string
-	var lastArgs []string
-	cliErrMode := false
-	srv.cliBridge = &dock.CLIBridge{
-		ExecFn: func(_ context.Context, bin string, args []string) (string, string, int, error) {
-			lastBin = bin
-			lastArgs = append([]string(nil), args...)
-			if cliErrMode {
-				return "", "cli unavailable", 1, errors.New("cli failed")
-			}
-			if len(args) >= 2 && args[0] == "guardian" && args[1] == "status" {
-				return `{"ok":true,"mode":"balanced","running":true}`, "", 0, nil
-			}
-			if len(args) >= 2 && args[0] == "nightshift" && args[1] == "recipes" {
-				return `{"ok":true,"recipes":[{"name":"sidebar-gc"}]}`, "", 0, nil
-			}
-			return `{"ok":true,"applied":true}`, "", 0, nil
-		},
-	}
-
 	h := srv.Handler()
 	tok := srv.AuthToken()
 
-	// 1. GET /api/geminidock/guardian (CLI healthy)
+	// 1. Native guardian status
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, newLoopbackReq(http.MethodGet, "/api/geminidock/guardian?refresh=1", nil, ""))
 	if rec.Code != http.StatusOK {
@@ -59,25 +37,11 @@ func TestGeminiDockControlPlaneRoutesAndAuth(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &gResp); err != nil {
 		t.Fatalf("decode guardian: %v", err)
 	}
-	if gResp["ok"] != true || gResp["cli"] == nil || gResp["guardian"] == nil {
+	if gResp["ok"] != true || gResp["guardian"] == nil {
 		t.Fatalf("unexpected guardian response: %+v", gResp)
 	}
 
-	// 2. GET /api/geminidock/guardian degrades gracefully when CLI fails
-	cliErrMode = true
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, newLoopbackReq(http.MethodGet, "/api/geminidock/guardian", nil, ""))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /api/geminidock/guardian degraded expected 200, got %d: %s", rec.Code, rec.Body.String())
-	}
-	gResp = nil
-	_ = json.Unmarshal(rec.Body.Bytes(), &gResp)
-	if gResp["ok"] != true || gResp["cli"] != nil || gResp["guardian"] == nil || gResp["cliError"] == "" {
-		t.Fatalf("expected graceful degradation, got %+v", gResp)
-	}
-	cliErrMode = false
-
-	// 3. All POST endpoints reject missing token with 401
+	// 2. All POST endpoints reject missing token with 401
 	postPaths := []string{
 		"/api/geminidock/guardian/install",
 		"/api/geminidock/guardian/uninstall",
@@ -96,23 +60,27 @@ func TestGeminiDockControlPlaneRoutesAndAuth(t *testing.T) {
 		}
 	}
 
-	// 4. Guardian install / uninstall / mode / approve-all
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/guardian/install", []byte(`{"dryRun":true}`), tok))
-	if rec.Code != http.StatusOK || filepath.Base(lastBin) != "geminidock" || strings.Join(lastArgs, " ") != "guardian install --dry-run --json" {
-		t.Fatalf("guardian install mismatch: code=%d bin=%s args=%v", rec.Code, lastBin, lastArgs)
+	// 3. Guardian install / uninstall / mode / approve-all (native, dry-run safe)
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{"/api/geminidock/guardian/install", `{"dryRun":true}`},
+		{"/api/geminidock/guardian/uninstall", `{"dryRun":true}`},
+		{"/api/geminidock/guardian/mode", `{"mode":"strict"}`},
+	} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, tc.path, []byte(tc.body), tok))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d: %s", tc.path, rec.Code, rec.Body.String())
+		}
 	}
-
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/guardian/uninstall", []byte(`{"dryRun":false}`), tok))
-	if rec.Code != http.StatusOK || strings.Join(lastArgs, " ") != "guardian uninstall --json" {
-		t.Fatalf("guardian uninstall mismatch: code=%d args=%v", rec.Code, lastArgs)
-	}
-
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/guardian/mode", []byte(`{"mode":"strict"}`), tok))
-	if rec.Code != http.StatusOK || strings.Join(lastArgs, " ") != "guardian mode strict --json" {
-		t.Fatalf("guardian mode mismatch: code=%d args=%v", rec.Code, lastArgs)
+	if runtime.GOOS == "darwin" {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/guardian/approve-all", []byte(`{"dryRun":true}`), tok))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("guardian approve-all = %d: %s", rec.Code, rec.Body.String())
+		}
 	}
 
 	rec = httptest.NewRecorder()
@@ -121,57 +89,46 @@ func TestGeminiDockControlPlaneRoutesAndAuth(t *testing.T) {
 		t.Fatalf("invalid guardian mode expected 400, got %d", rec.Code)
 	}
 
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/guardian/approve-all", []byte(`{"dryRun":true}`), tok))
-	if rec.Code != http.StatusOK || strings.Join(lastArgs, " ") != "guardian approve-all --dry-run --json" {
-		t.Fatalf("guardian approve-all mismatch: code=%d args=%v", rec.Code, lastArgs)
-	}
-
-	// 5. GC defaults and validation
+	// 4. GC defaults and validation
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/gc", []byte(`{}`), tok))
-	if rec.Code != http.StatusOK || strings.Join(lastArgs, " ") != "gc --max-age-hours 6 --keep 15 --json" {
-		t.Fatalf("gc defaults mismatch: code=%d args=%v", rec.Code, lastArgs)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("gc defaults = %d: %s", rec.Code, rec.Body.String())
 	}
-
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/gc", []byte(`{"maxAgeHours":-1}`), tok))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("negative gc maxAgeHours expected 400, got %d", rec.Code)
 	}
 
-	// 6. Nightshift recipes & run
+	// 5. Nightshift recipes & run
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, newLoopbackReq(http.MethodGet, "/api/geminidock/nightshift/recipes", nil, ""))
-	if rec.Code != http.StatusOK || strings.Join(lastArgs, " ") != "nightshift recipes --json" {
-		t.Fatalf("nightshift recipes mismatch: code=%d args=%v", rec.Code, lastArgs)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("nightshift recipes = %d: %s", rec.Code, rec.Body.String())
 	}
-
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/nightshift/run", []byte(`{"recipe":"sidebar-gc","dryRun":true}`), tok))
-	if rec.Code != http.StatusOK || strings.Join(lastArgs, " ") != "nightshift run --recipe sidebar-gc --dry-run --json" {
-		t.Fatalf("nightshift run mismatch: code=%d args=%v", rec.Code, lastArgs)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("nightshift run = %d: %s", rec.Code, rec.Body.String())
 	}
-
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/nightshift/run", []byte(`{"recipe":"../bad"}`), tok))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid recipe expected 400, got %d", rec.Code)
 	}
 
-	// 7. Task cancel & steer
+	// 6. Unknown task cancel/steer now returns 404 (legacy tasks must be migrated first)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/tasks/task_123/cancel", nil, tok))
-	if rec.Code != http.StatusOK || strings.Join(lastArgs, " ") != "cancel task_123" {
-		t.Fatalf("task cancel mismatch: code=%d args=%v", rec.Code, lastArgs)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown task cancel expected 404, got %d", rec.Code)
 	}
-
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/tasks/task_123/steer", []byte(`{"message":"focus on tests"}`), tok))
-	if rec.Code != http.StatusOK || strings.Join(lastArgs, " ") != "steer --task task_123 --msg focus on tests" {
-		t.Fatalf("task steer mismatch: code=%d args=%v", rec.Code, lastArgs)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown task steer expected 404, got %d", rec.Code)
 	}
-
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/geminidock/tasks/task_123/steer", []byte(`{"message":"   "}`), tok))
 	if rec.Code != http.StatusBadRequest {

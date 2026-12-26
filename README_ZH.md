@@ -182,7 +182,15 @@ agymate dock watch --batch <batch-id> [--json]        # 等待 batch 或一组�
 agymate dock cancel --task <task-id> | --batch <id>   # 取消原生任务/batch
 agymate dock status --fleet [--json]                  # 合并显示原生 + 遗留 GeminiDock 任务
 agymate dock migrate-legacy [--dry-run]               # 把 /tmp GeminiDock 状态迁入原生持久目录
-agymate dock install-shim [--dry-run]                 # 把 geminidock/grun 核心命令路由到 AgyMate
+agymate dock install-shim [--dry-run]                 # 把 geminidock/grun/gswarm 全部路由到原生 AgyMate
+agymate dock chat --prompt "..." [--dir] [--out]      # 轻量对话并读回助手回复
+agymate dock media --kind image|video|music --prompt "..." --out-dir <目录>
+agymate dock research --topic "..." --out-dir <目录> [--watch]
+agymate dock gc [--max-age-hours 72] [--keep 50] [--dry-run]
+agymate dock guardian status|approve-all|loop|install|mode|policy
+agymate dock list tools|models|notebooks|gems|library|scheduled
+agymate swarm init|validate|run|status|board|merge|resume|clean
+agymate nightshift recipes|run|schedule|history
 
 # 客户端增强启动（悬浮窗 HUD）、健康体检与缓存回收
 agymate launch [workspace] [--ide] [--no-cdp] [--restart] [--install-app]   # 以 CDP 增强模式启动官方客户端或生成 macOS 快捷启动器

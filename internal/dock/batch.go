@@ -26,16 +26,25 @@ var batchIDSanitizer = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 // GeminiDock fields used by the CLI: dir, brief / brief_text, timeout, poll,
 // conv_title and quality_gate.
 type BatchTaskSpec struct {
-	Dir         string  `json:"dir"`
-	Brief       string  `json:"brief,omitempty"`
-	BriefText   string  `json:"brief_text,omitempty"`
-	ConvID      string  `json:"conv_id,omitempty"`
-	ConvTitle   string  `json:"conv_title,omitempty"`
-	Name        string  `json:"name,omitempty"`
-	ID          string  `json:"id,omitempty"`
-	Timeout     float64 `json:"timeout,omitempty"`
-	Poll        float64 `json:"poll,omitempty"`
-	QualityGate bool    `json:"quality_gate,omitempty"`
+	Dir           string   `json:"dir"`
+	Brief         string   `json:"brief,omitempty"`
+	BriefText     string   `json:"brief_text,omitempty"`
+	ConvID        string   `json:"conv_id,omitempty"`
+	ConvTitle     string   `json:"conv_title,omitempty"`
+	Name          string   `json:"name,omitempty"`
+	ID            string   `json:"id,omitempty"`
+	Timeout       float64  `json:"timeout,omitempty"`
+	Poll          float64  `json:"poll,omitempty"`
+	QualityGate   bool     `json:"quality_gate,omitempty"`
+	Mode          string   `json:"mode,omitempty"`
+	Profile       string   `json:"profile,omitempty"`
+	Model         string   `json:"model,omitempty"`
+	Tool          string   `json:"tool,omitempty"`
+	Notebook      string   `json:"notebook,omitempty"`
+	Gem           string   `json:"gem,omitempty"`
+	Attachments   []string `json:"attachments,omitempty"`
+	Worktree      bool     `json:"worktree,omitempty"`
+	RequestedTier string   `json:"tier,omitempty"`
 }
 
 // BatchSpec is a native batch dispatch spec. It accepts either a bare task
@@ -76,6 +85,7 @@ type BatchTaskStatus struct {
 	AppState   string  `json:"appState,omitempty"`
 	Dir        string  `json:"dir,omitempty"`
 	ConvID     string  `json:"convId,omitempty"`
+	ResultPath string  `json:"resultPath,omitempty"`
 	Error      string  `json:"error,omitempty"`
 	ElapsedSec float64 `json:"elapsedSec,omitempty"`
 	PID        int     `json:"pid,omitempty"`
@@ -240,22 +250,42 @@ func (m *Manager) runBatch(ctx context.Context, manifest BatchManifest, specs []
 			}
 
 			item := specs[idx]
+			dir := item.Dir
+			if item.Worktree {
+				root := CanonicalPath(item.Dir)
+				wtPath := filepath.Join(m.Engine().StateDir(), "worktrees", "batch-"+manifest.BatchID, fmt.Sprintf("%02d", idx+1))
+				branch := fmt.Sprintf("batch/%s/%02d", manifest.BatchID, idx+1)
+				if err := createSwarmWorktree(ctx, root, wtPath, branch, "HEAD"); err != nil {
+					rec := BatchTaskRecord{TaskID: fmt.Sprintf("error-%d", idx+1), Dir: root, Status: "failed", Error: err.Error()}
+					m.updateBatchRecord(manifest.BatchID, idx, rec)
+					return
+				}
+				dir = wtPath
+			}
 			opts := RunOptions{
-				Dir:          item.Dir,
-				BriefPath:    item.Brief,
-				BriefText:    item.BriefText,
-				ConvID:       item.ConvID,
-				ConvTitle:    item.ConvTitle,
-				QualityGate:  item.QualityGate,
-				TimeoutMin:   item.Timeout,
-				PollSec:      item.Poll,
-				ManagedByHub: true,
-				BatchID:      manifest.BatchID,
+				Dir:           dir,
+				BriefPath:     item.Brief,
+				BriefText:     item.BriefText,
+				ConvID:        item.ConvID,
+				ConvTitle:     item.ConvTitle,
+				QualityGate:   item.QualityGate,
+				TimeoutMin:    item.Timeout,
+				PollSec:       item.Poll,
+				ManagedByHub:  true,
+				BatchID:       manifest.BatchID,
+				Profile:       item.Profile,
+				Mode:          item.Mode,
+				Model:         item.Model,
+				Tool:          item.Tool,
+				Notebook:      item.Notebook,
+				Gem:           item.Gem,
+				Attachments:   append([]string(nil), item.Attachments...),
+				RequestedTier: item.RequestedTier,
 			}
 			taskID, err := m.StartAsyncTask(ctx, opts)
 			rec := BatchTaskRecord{
 				TaskID: taskID,
-				Dir:    item.Dir,
+				Dir:    dir,
 				Name:   firstNonEmptyStr(item.Name, item.ID),
 			}
 			if err != nil {
@@ -401,6 +431,7 @@ func (m *Manager) ReadBatch(batchID string) (BatchStatus, error) {
 			item.AppState = st.AppState
 			item.Dir = firstNonEmptyStr(st.Dir, item.Dir)
 			item.ConvID = st.ConvID
+			item.ResultPath = st.ResultPath
 			item.Error = st.Error
 			item.PID = st.PID
 			if st.ElapsedSec != nil {

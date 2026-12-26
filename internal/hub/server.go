@@ -131,7 +131,6 @@ type Server struct {
 	colabWB           *colab.Workbench
 	dockMgr           *dock.Manager
 	fleetCollector    *dock.FleetCollector
-	cliBridge         *dock.CLIBridge
 	geminiSkillsDir   string
 	agentsSkillsDir   string
 	updaterMu         sync.Mutex
@@ -212,7 +211,6 @@ func NewServer(cfg config.Config, frontendFS fs.FS) *Server {
 	s.dockMgr = dock.NewManager(dockCfg)
 	s.dockMgr.Configure(cfg.Dock.Enabled, dockCfg)
 	s.fleetCollector = dock.NewFleetCollector("")
-	s.cliBridge = dock.NewCLIBridge("")
 	return s
 }
 

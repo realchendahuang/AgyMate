@@ -644,6 +644,33 @@ func saveTaskState(stateFile string, st *TaskState) {
 	_ = WriteJSONAtomic(stateFile, st, 0o600)
 }
 
+func appendRunHelperOptions(args []string, opts RunOptions) []string {
+	if v := strings.TrimSpace(opts.Model); v != "" {
+		args = append(args, "--model", v)
+	}
+	if v := strings.TrimSpace(opts.Mode); v != "" {
+		args = append(args, "--mode", v)
+	}
+	if v := strings.TrimSpace(opts.Tool); v != "" {
+		args = append(args, "--tool", v)
+	}
+	if v := strings.TrimSpace(opts.Notebook); v != "" {
+		args = append(args, "--notebook", v)
+	}
+	if v := strings.TrimSpace(opts.Gem); v != "" {
+		args = append(args, "--gem", v)
+	}
+	for _, ap := range opts.Attachments {
+		if v := strings.TrimSpace(ap); v != "" {
+			args = append(args, "--attach", v)
+		}
+	}
+	if opts.NewConv {
+		args = append(args, "--new-conv")
+	}
+	return args
+}
+
 func (e *Engine) dispatchNewConversationLocked(
 	ctx context.Context,
 	projectDir, mountDir, prompt, taskID string,
@@ -651,6 +678,7 @@ func (e *Engine) dispatchNewConversationLocked(
 	extraExcluded map[string]struct{},
 	allowOpenPanel bool,
 	convTitle, appTag string,
+	opts RunOptions,
 ) (int, HelperResponse, string) {
 	_ = e.ensureStateDirs()
 	lease, ok, err := AcquireFairLock(ctx, e.stateDir, "dispatch-new", LockPriorityLow, e.dispatchTimeout())
@@ -680,6 +708,7 @@ func (e *Engine) dispatchNewConversationLocked(
 	if mountDir != "" {
 		helperArgs = append(helperArgs, "--mount-dir", mountDir)
 	}
+	helperArgs = appendRunHelperOptions(helperArgs, opts)
 	for _, cid := range allExcluded {
 		helperArgs = append(helperArgs, "--exclude-conv", cid)
 	}
@@ -856,6 +885,12 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 		TaskID:             taskID,
 		BatchID:            opts.BatchID,
 		Profile:            opts.Profile,
+		Mode:               opts.Mode,
+		Tool:               opts.Tool,
+		Notebook:           opts.Notebook,
+		Gem:                opts.Gem,
+		Model:              opts.Model,
+		Attachments:        append([]string(nil), opts.Attachments...),
 		RequestedTier:      opts.RequestedTier,
 		PID:                myPID,
 		Status:             "queued",
@@ -962,12 +997,12 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 					if remDispatch < callTimeout {
 						callTimeout = remDispatch
 					}
-					cCode, cResp := e.RunHelperJSON(ctx, []string{
+					cCode, cResp := e.RunHelperJSON(ctx, appendRunHelperOptions([]string{
 						"continue-conv",
 						"--conv-id", targetConvID,
 						"--mount-dir", targetMount,
 						"--prompt", prompt,
-					}, callTimeout)
+					}, opts), callTimeout)
 					if cCode == 0 && cResp.OK && cResp.Continued {
 						code = 0
 						resp = cResp
@@ -1221,6 +1256,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 				if mountDir != "" {
 					helperArgs = append(helperArgs, "--mount-dir", mountDir)
 				}
+				helperArgs = appendRunHelperOptions(helperArgs, opts)
 				for _, cid := range preferredConvs {
 					helperArgs = append(helperArgs, "--preferred-conv", cid)
 				}
@@ -1892,7 +1928,7 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 									leasedConvID = ""
 									rCode, rResp, newCID := e.dispatchNewConversationLocked(
 										ctx, projectDir, mountDir, prompt, taskID, myPID,
-										localExcluded, allowOpenPanel, convTitle, appTag,
+										localExcluded, allowOpenPanel, convTitle, appTag, opts,
 									)
 									if rCode == 0 && rResp.OK {
 										leasedConvID = newCID

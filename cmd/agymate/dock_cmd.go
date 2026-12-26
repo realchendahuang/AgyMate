@@ -66,6 +66,13 @@ func cmdDock() *cobra.Command {
 		cmdDockPrintMCPConfig(),
 		cmdDockInstallShim(),
 		cmdDockMigrateLegacy(),
+		cmdDockChat(),
+		cmdDockMedia(),
+		cmdDockResearch(),
+		cmdDockList(),
+		cmdDockGC(),
+		cmdDockGuardian(),
+		cmdDockPeek(),
 	)
 	return root
 }
@@ -75,6 +82,9 @@ func cmdDockRun() *cobra.Command {
 		dir              string
 		briefPath        string
 		briefText        string
+		prompt           string
+		outPath          string
+		outDir           string
 		convID           string
 		convTitle        string
 		appTag           string
@@ -87,13 +97,23 @@ func cmdDockRun() *cobra.Command {
 		allowOpenPanel   bool
 		compatTier       string
 		compatProfile    string
-		compatModel      string
+		model            string
+		mode             string
+		tool             string
+		notebook         string
+		gem              string
+		attachments      []string
+		chatMode         bool
+		newConv          bool
+		asJSON           bool
+		compact          bool
+		reuseConv        bool
 		compatLockNeon   bool
 		compatNoFallback bool
 	)
 	cmd := &cobra.Command{
 		Use:   "run",
-		Short: "派发一件新任务给 Gemini.app（或传 --conv-id 追问）并等待 result.md 末行 DONE",
+		Short: "派发任务/对话/媒体给 Gemini.app（或传 --conv-id 追问），默认等待 result.md 末行 DONE",
 		Run: func(_ *cobra.Command, _ []string) {
 			cfg := loadCfg()
 			eng := newDockEngineFromConfig(cfg)
@@ -104,16 +124,71 @@ func cmdDockRun() *cobra.Command {
 					timeoutMin = dock.DefaultTimeoutMin
 				}
 			}
-			if compatTier != "" || compatProfile != "" || compatModel != "" || compatLockNeon || compatNoFallback {
-				fmt.Fprintln(os.Stderr, "提示：原生 Dock 使用 Gemini.app 当前模型档位；--tier/--profile/--model/--lock-neon/--no-fallback 仅记录，不切换模型。")
+			if compatTier != "" || compatProfile != "" || compatLockNeon || compatNoFallback {
+				fmt.Fprintln(os.Stderr, "提示：--tier/--profile/--lock-neon/--no-fallback 仅记录；模型选择请用 --model。")
 			}
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
+			mode = strings.ToLower(strings.TrimSpace(mode))
+			_ = compact
+			_ = reuseConv
+			if chatMode || mode == "chat" {
+				res := eng.RunChat(ctx, dock.ChatOptions{
+					Dir: dir, BriefPath: briefPath, BriefText: firstStr(briefText, prompt), OutPath: outPath,
+					ConvID: convID, Model: model, Tool: tool, Notebook: notebook, Gem: gem,
+					Attachments: attachments, TimeoutMin: timeoutMin, NewConv: newConv,
+				})
+				if asJSON {
+					printJSON(res)
+					if res.ExitCode != dock.ExitOK {
+						os.Exit(res.ExitCode)
+					}
+					return
+				}
+				if res.ExitCode == dock.ExitOK {
+					if res.OutPath != "" {
+						fmt.Println(res.OutPath)
+					} else {
+						fmt.Println(res.ReplyText)
+					}
+					return
+				}
+				if res.Error != "" {
+					fmt.Fprintf(os.Stderr, "错误（退出码 %d）：%s\n", res.ExitCode, res.Error)
+				}
+				os.Exit(res.ExitCode)
+			}
+			if mode == "image" || mode == "video" || mode == "music" {
+				res := eng.RunMedia(ctx, dock.MediaOptions{
+					Kind: mode, Prompt: firstStr(briefText, prompt), OutDir: outDir, Dir: dir,
+					Model: model, Tool: tool, Notebook: notebook, Gem: gem,
+					Attachments: attachments, TimeoutMin: timeoutMin, NewConv: newConv,
+				})
+				if asJSON {
+					printJSON(res)
+					if res.ExitCode != dock.ExitOK {
+						os.Exit(res.ExitCode)
+					}
+					return
+				}
+				if res.ExitCode == dock.ExitOK {
+					fmt.Printf("media %s -> %s\n", mode, res.OutDir)
+					for _, f := range res.Files {
+						fmt.Printf("  - %s\n", f)
+					}
+					return
+				}
+				if res.Error != "" {
+					fmt.Fprintf(os.Stderr, "错误（退出码 %d）：%s\n", res.ExitCode, res.Error)
+				}
+				os.Exit(res.ExitCode)
+			}
+
 			res := eng.Run(ctx, dock.RunOptions{
 				Dir:             dir,
 				BriefPath:       briefPath,
-				BriefText:       briefText,
+				BriefText:       firstStr(briefText, prompt),
 				ConvID:          convID,
 				ConvTitle:       convTitle,
 				AppTag:          appTag,
@@ -126,7 +201,21 @@ func cmdDockRun() *cobra.Command {
 				AllowOpenPanel:  allowOpenPanel,
 				RequestedTier:   compatTier,
 				Profile:         compatProfile,
+				Mode:            mode,
+				Tool:            tool,
+				Notebook:        notebook,
+				Gem:             gem,
+				Model:           model,
+				Attachments:     attachments,
+				NewConv:         newConv,
 			})
+			if asJSON {
+				printJSON(res)
+				if res.ExitCode != dock.ExitOK {
+					os.Exit(res.ExitCode)
+				}
+				return
+			}
 			if res.ExitCode == dock.ExitOK {
 				fmt.Println(res.ResultPath)
 				return
@@ -140,21 +229,34 @@ func cmdDockRun() *cobra.Command {
 	cmd.Flags().StringVar(&dir, "dir", "", "目标项目文件夹绝对路径")
 	cmd.Flags().StringVar(&briefPath, "brief", "", "任务书文件路径")
 	cmd.Flags().StringVar(&briefText, "brief-text", "", "直接传入任务书正文内容（替代 --brief）")
+	cmd.Flags().StringVar(&prompt, "prompt", "", "提示词（--brief-text 的别名）")
+	cmd.Flags().StringVar(&outPath, "out", "", "chat 模式回复输出文件")
+	cmd.Flags().StringVar(&outDir, "out-dir", "", "media 模式输出目录")
 	cmd.Flags().StringVar(&convID, "conv-id", "", "指定已有会话 ID（同一对话追问）")
 	cmd.Flags().StringVar(&convTitle, "conv-title", "", "派发后将侧栏会话重命名为指定标题（≤28 字）")
 	cmd.Flags().StringVar(&appTag, "app-tag", "", "运行目录对应的 4 位短编号")
 	cmd.Flags().StringVar(&line, "line", "", "派活所属线名（未传 --conv-title 时自动拼标题）")
 	cmd.Flags().StringVar(&steerFile, "steer-file", "", "中途插话信号文件路径")
 	cmd.Flags().BoolVar(&qualityGate, "quality-gate", false, "启用五段式交回自检与最多 2 轮自动追问")
-	cmd.Flags().Float64Var(&timeoutMin, "timeout", 0, "等待末行 DONE 超时时间（分钟，默认 15）")
+	cmd.Flags().Float64Var(&timeoutMin, "timeout", 0, "等待超时时间（分钟，默认 15）")
 	cmd.Flags().Float64Var(&pollSec, "poll", dock.DefaultPollSec, "轮询 result.md 间隔秒数")
 	cmd.Flags().BoolVar(&allowFolderMenu, "allow-folder-menu", false, "无空闲槽位时允许短暂弹文件夹菜单建槽")
 	cmd.Flags().BoolVar(&allowOpenPanel, "allow-open-panel", false, "未连目录时允许回退系统文件选择框")
-	cmd.Flags().StringVar(&compatTier, "tier", "", "兼容 GeminiDock：请求档位（原生引擎使用 Gemini.app 当前档位）")
-	cmd.Flags().StringVar(&compatProfile, "profile", "", "兼容 GeminiDock：能力 Profile（原生引擎记录但不切换）")
-	cmd.Flags().StringVar(&compatModel, "model", "", "兼容 GeminiDock：模型名（原生引擎记录但不切换）")
-	cmd.Flags().BoolVar(&compatLockNeon, "lock-neon", false, "兼容 GeminiDock：锁定 Neon（原生引擎忽略）")
-	cmd.Flags().BoolVar(&compatNoFallback, "no-fallback", false, "兼容 GeminiDock：禁用降级（原生引擎忽略）")
+	cmd.Flags().StringVar(&compatTier, "tier", "", "兼容 GeminiDock：请求档位（记录，不自动切换）")
+	cmd.Flags().StringVar(&compatProfile, "profile", "", "兼容 GeminiDock：能力 Profile（记录）")
+	cmd.Flags().StringVar(&model, "model", "", "模型名（透传 helper --model）")
+	cmd.Flags().StringVar(&mode, "mode", "", "task / chat / research / image / video / music")
+	cmd.Flags().StringVar(&tool, "tool", "", "工具名（deep_research / canvas / image / video / music 等）")
+	cmd.Flags().StringVar(&notebook, "notebook", "", "Gemini Notebook 名称")
+	cmd.Flags().StringVar(&gem, "gem", "", "Gem 名称")
+	cmd.Flags().StringArrayVar(&attachments, "attach", nil, "附件路径（可重复）")
+	cmd.Flags().BoolVar(&chatMode, "chat", false, "轻量对话模式（等价于 --mode chat）")
+	cmd.Flags().BoolVar(&newConv, "new-conv", false, "强制新建对话")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 输出")
+	cmd.Flags().BoolVar(&compact, "compact", false, "紧凑输出（兼容 GeminiDock，当前忽略）")
+	cmd.Flags().BoolVar(&reuseConv, "reuse-conv", false, "兼容 GeminiDock：优先复用会话池（当前默认行为）")
+	cmd.Flags().BoolVar(&compatLockNeon, "lock-neon", false, "兼容 GeminiDock：锁定 Neon（记录）")
+	cmd.Flags().BoolVar(&compatNoFallback, "no-fallback", false, "兼容 GeminiDock：禁用降级（记录）")
 	return cmd
 }
 
@@ -304,6 +406,40 @@ func cmdDockStatus() *cobra.Command {
 	cmd.Flags().BoolVar(&showAll, "all", false, "显示全部历史任务记录")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
 	cmd.Flags().BoolVar(&fleetMode, "fleet", false, "合并显示原生与遗留 GeminiDock 任务（迁移期）")
+	cmd.Flags().Int("hours", 24, "兼容 GeminiDock fleet-status：时间窗口（当前固定 24h/7d）")
+	cmd.Flags().Bool("live", false, "兼容 GeminiDock fleet-status：持续刷新（当前忽略）")
+	return cmd
+}
+
+func cmdDockPeek() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "peek <task_id>",
+		Short: "查看单个任务的 state 与 result.md 预览",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			mgr := newDockManagerFromConfig(loadCfg())
+			taskID := strings.TrimSpace(args[0])
+			art, err := mgr.ReadTaskArtifacts(taskID)
+			if err != nil {
+				return err
+			}
+			if asJSON {
+				printJSON(art)
+				return nil
+			}
+			fmt.Printf("[%s] %s · %s\n", art.Task.TaskID, art.Task.Status, art.Task.Dir)
+			if art.Task.Error != "" {
+				fmt.Printf("error: %s\n", art.Task.Error)
+			}
+			if art.ResultText != "" {
+				fmt.Println("--- result.md ---")
+				fmt.Println(art.ResultText)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 输出")
 	return cmd
 }
 
@@ -570,18 +706,33 @@ func cmdDockStop() *cobra.Command {
 }
 
 func cmdDockSteer() *cobra.Command {
-	var convID, dir, text string
+	var convID, dir, text, task, msg string
 	cmd := &cobra.Command{
 		Use:   "steer",
-		Short: "中途打断运行中的会话并发送新指令",
+		Short: "中途打断运行中的会话/任务并发送新指令",
 		Run: func(_ *cobra.Command, _ []string) {
+			ctx := context.Background()
+			if strings.TrimSpace(task) != "" {
+				message := firstStr(msg, text)
+				if strings.TrimSpace(message) == "" {
+					fmt.Fprintln(os.Stderr, "错误：steer --task 需要 --msg 或 --text")
+					os.Exit(dock.ExitBadArgs)
+				}
+				mgr := newDockManagerFromConfig(loadCfg())
+				if err := mgr.SteerTask(ctx, task, convID, message); err != nil {
+					fmt.Fprintf(os.Stderr, "中途插话失败：%v\n", err)
+					os.Exit(dock.ExitSendFailed)
+				}
+				fmt.Printf("已向任务 %s 发送插话指令。\n", task)
+				return
+			}
 			if strings.TrimSpace(convID) == "" || strings.TrimSpace(text) == "" {
-				fmt.Fprintln(os.Stderr, "错误：steer 需要 --conv-id 与 --text")
+				fmt.Fprintln(os.Stderr, "错误：steer 需要 --conv-id 与 --text（或 --task 与 --msg）")
 				os.Exit(dock.ExitBadArgs)
 			}
 			eng := newDockEngineFromConfig(loadCfg())
 			mount := dock.CanonicalPath(dir)
-			ok, errMsg, _ := eng.SteerConvLocked(context.Background(), convID, mount, text)
+			ok, errMsg, _ := eng.SteerConvLocked(ctx, convID, mount, text)
 			if !ok {
 				fmt.Fprintf(os.Stderr, "中途插话失败：%s\n", errMsg)
 				os.Exit(dock.ExitSendFailed)
@@ -592,6 +743,8 @@ func cmdDockSteer() *cobra.Command {
 	cmd.Flags().StringVar(&convID, "conv-id", "", "目标会话 ID")
 	cmd.Flags().StringVar(&dir, "dir", ".", "项目或挂载目录")
 	cmd.Flags().StringVar(&text, "text", "", "插话指令正文")
+	cmd.Flags().StringVar(&task, "task", "", "目标任务 ID（兼容 GeminiDock steer）")
+	cmd.Flags().StringVar(&msg, "msg", "", "插话指令正文（--text 的别名）")
 	return cmd
 }
 

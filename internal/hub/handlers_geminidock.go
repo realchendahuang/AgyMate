@@ -47,15 +47,6 @@ type LocalSkillItem struct {
 	TargetPath            string `json:"targetPath,omitempty"`
 }
 
-func (s *Server) getCLIBridge() *dock.CLIBridge {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.cliBridge == nil {
-		s.cliBridge = dock.NewCLIBridge("")
-	}
-	return s.cliBridge
-}
-
 func (s *Server) getFleetCollector() *dock.FleetCollector {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -66,20 +57,12 @@ func (s *Server) getFleetCollector() *dock.FleetCollector {
 }
 
 func (s *Server) handleGeminiDockGuardianGet(w http.ResponseWriter, r *http.Request) {
-	refresh := r.URL.Query().Get("refresh") == "1"
-	snap := s.getFleetCollector().Collect(refresh, 20)
-	cliOut, cliErr := s.getCLIBridge().GuardianStatus(r.Context())
-
-	resp := map[string]any{
+	snap := dock.GuardianStatusSnapshot()
+	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":       true,
-		"guardian": snap.Guardian,
-		"cli":      cliOut,
-	}
-	if cliErr != nil {
-		resp["cli"] = nil
-		resp["cliError"] = cliErr.Error()
-	}
-	writeJSON(w, http.StatusOK, resp)
+		"guardian": snap,
+		"cli":      nil,
+	})
 }
 
 func (s *Server) handleGeminiDockGuardianInstall(w http.ResponseWriter, r *http.Request) {
@@ -93,9 +76,17 @@ func (s *Server) handleGeminiDockGuardianInstall(w http.ResponseWriter, r *http.
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	res, err := s.getCLIBridge().GuardianInstall(r.Context(), req.DryRun)
+	if req.DryRun {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": map[string]any{"ok": true, "command": "guardian.install", "stdout": "dry-run"}})
+		return
+	}
+	path, err := dock.InstallGuardianLaunchAgent("4s", "managed")
 	s.broadcast("dock")
-	writeCLIActionResponse(w, res, err)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": map[string]any{"ok": true, "command": "guardian.install", "stdout": path}, "guardian": dock.GuardianStatusSnapshot()})
 }
 
 func (s *Server) handleGeminiDockGuardianUninstall(w http.ResponseWriter, r *http.Request) {
@@ -109,9 +100,17 @@ func (s *Server) handleGeminiDockGuardianUninstall(w http.ResponseWriter, r *htt
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	res, err := s.getCLIBridge().GuardianUninstall(r.Context(), req.DryRun)
+	if req.DryRun {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": map[string]any{"ok": true, "command": "guardian.uninstall", "stdout": "dry-run"}})
+		return
+	}
+	err := dock.UninstallGuardianLaunchAgent()
 	s.broadcast("dock")
-	writeCLIActionResponse(w, res, err)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": map[string]any{"ok": true, "command": "guardian.uninstall"}, "guardian": dock.GuardianStatusSnapshot()})
 }
 
 func (s *Server) handleGeminiDockGuardianMode(w http.ResponseWriter, r *http.Request) {
@@ -130,9 +129,13 @@ func (s *Server) handleGeminiDockGuardianMode(w http.ResponseWriter, r *http.Req
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.getCLIBridge().GuardianSetMode(r.Context(), mode)
+	path, err := dock.SetGuardianMode(mode)
 	s.broadcast("dock")
-	writeCLIActionResponse(w, res, err)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": map[string]any{"ok": true, "command": "guardian.mode", "stdout": path}, "guardian": dock.GuardianStatusSnapshot()})
 }
 
 func (s *Server) handleGeminiDockGuardianApproveAll(w http.ResponseWriter, r *http.Request) {
@@ -146,9 +149,13 @@ func (s *Server) handleGeminiDockGuardianApproveAll(w http.ResponseWriter, r *ht
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	res, err := s.getCLIBridge().GuardianApproveAll(r.Context(), req.DryRun)
+	data, err := s.dockMgr.Engine().ApproveAll(r.Context(), "managed", "", req.DryRun)
 	s.broadcast("dock")
-	writeCLIActionResponse(w, res, err)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": data, "guardian": dock.GuardianStatusSnapshot()})
 }
 
 func (s *Server) handleGeminiDockGC(w http.ResponseWriter, r *http.Request) {
@@ -176,20 +183,19 @@ func (s *Server) handleGeminiDockGC(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "maxAgeHours and keep must be >= 0")
 		return
 	}
-	res, err := s.getCLIBridge().RunGC(r.Context(), maxAgeHours, keep, req.DryRun)
+	res, err := s.dockMgr.Engine().GC(dock.GCOptions{MaxAgeHours: maxAgeHours, Keep: keep, DryRun: req.DryRun})
 	s.broadcast("dock")
-	writeCLIActionResponse(w, res, err)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
 
 func (s *Server) handleGeminiDockNightshiftRecipes(w http.ResponseWriter, r *http.Request) {
-	recipes, err := s.getCLIBridge().NightshiftRecipes(r.Context())
-	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"ok":      false,
-			"error":   err.Error(),
-			"recipes": nil,
-		})
-		return
+	recipes := map[string]any{}
+	for _, r := range dock.NightshiftRecipes {
+		recipes[r.Name] = r
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":      true,
@@ -214,9 +220,13 @@ func (s *Server) handleGeminiDockNightshiftRun(w http.ResponseWriter, r *http.Re
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.getCLIBridge().NightshiftRun(r.Context(), recipe, req.DryRun)
+	res, err := s.dockMgr.RunNightshift(r.Context(), dock.NightshiftOptions{Recipe: recipe, DryRun: req.DryRun})
 	s.broadcast("dock")
-	writeCLIActionResponse(w, res, err)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]any{"ok": false, "error": err.Error(), "result": res})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res})
 }
 
 func (s *Server) handleGeminiDockTaskCancel(w http.ResponseWriter, r *http.Request) {
@@ -245,9 +255,7 @@ func (s *Server) handleGeminiDockTaskCancel(w http.ResponseWriter, r *http.Reque
 		})
 		return
 	}
-	res, err := s.getCLIBridge().CancelTask(r.Context(), id)
-	s.broadcast("dock")
-	writeCLIActionResponse(w, res, err)
+	writeJSONError(w, http.StatusNotFound, "任务不在原生 Dock 状态中；legacy 任务请先执行 agymate dock migrate-legacy")
 }
 
 func (s *Server) handleGeminiDockTaskSteer(w http.ResponseWriter, r *http.Request) {
@@ -283,22 +291,7 @@ func (s *Server) handleGeminiDockTaskSteer(w http.ResponseWriter, r *http.Reques
 		})
 		return
 	}
-	res, err := s.getCLIBridge().SteerTask(r.Context(), id, req.Message)
-	s.broadcast("dock")
-	writeCLIActionResponse(w, res, err)
-}
-
-func writeCLIActionResponse(w http.ResponseWriter, res dock.CLIActionResult, err error) {
-	payload := map[string]any{
-		"ok":     res.OK && err == nil,
-		"result": res,
-	}
-	if err != nil {
-		payload["error"] = err.Error()
-		writeJSON(w, http.StatusBadGateway, payload)
-		return
-	}
-	writeJSON(w, http.StatusOK, payload)
+	writeJSONError(w, http.StatusNotFound, "任务不在原生 Dock 状态中；legacy 任务请先执行 agymate dock migrate-legacy")
 }
 
 type rawConvLedgerLine struct {

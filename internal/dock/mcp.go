@@ -152,7 +152,9 @@ func isLongRunningToolCall(req mcpRequest) bool {
 	if json.Unmarshal(req.Params, &params) != nil {
 		return false
 	}
-	return params.Name == "dispatch" || params.Name == "followup"
+	return params.Name == "dispatch" || params.Name == "followup" ||
+		params.Name == "chat" || params.Name == "media" || params.Name == "research" ||
+		params.Name == "swarm_run" || params.Name == "swarm_merge" || params.Name == "nightshift_run"
 }
 
 func mcpHasID(id json.RawMessage) bool {
@@ -219,7 +221,7 @@ func mcpErr(id json.RawMessage, code int, msg string) mcpResponse {
 }
 
 func dockMCPTools() []map[string]any {
-	return []map[string]any{
+	tools := []map[string]any{
 		{
 			"name":        "dispatch",
 			"description": "向本机 macOS Gemini.app 任务模式纯后台派发一件新任务并等待 result.md 末行 DONE 完成（纯 Go 原生引擎，零弹窗）。",
@@ -324,6 +326,7 @@ func dockMCPTools() []map[string]any {
 			},
 		},
 	}
+	return append(tools, advancedMCPTools()...)
 }
 
 func (s *MCPServer) callTool(ctx context.Context, name string, args map[string]any) (map[string]any, bool) {
@@ -474,6 +477,9 @@ func (s *MCPServer) callTool(ctx context.Context, name string, args map[string]a
 		return mcpToolOK(string(out)), false
 
 	default:
+		if res, handled := s.callAdvancedTool(ctx, name, args); handled {
+			return res, false
+		}
 		return nil, true
 	}
 }
