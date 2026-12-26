@@ -168,6 +168,15 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 	if l, err := strconv.Atoi(q.Get("limit")); err == nil && l > 0 && l <= 200 {
 		limit = l
 	}
+	offset := 0
+	if o, err := strconv.Atoi(q.Get("offset")); err == nil && o > 0 {
+		offset = o
+	}
+	const maxSessionScan = 500
+	fetchLimit := offset + limit + 1
+	if fetchLimit > maxSessionScan {
+		fetchLimit = maxSessionScan
+	}
 
 	s.mu.RLock()
 	instList := make([]instances.Instance, len(s.instList))
@@ -194,11 +203,15 @@ func (s *Server) handleSessions(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	hits := s.store.SearchConversationsFiltered(r.Context(), instList, query, instFilter, wsFilter, limit)
+	all := s.store.SearchConversationsFiltered(r.Context(), instList, query, instFilter, wsFilter, fetchLimit)
+	hits, hasMore := paginateSessionHits(all, offset, limit)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"live":     s.tracker.Snapshot(),
 		"contexts": contexts,
 		"hits":     hits,
+		"offset":   offset,
+		"limit":    limit,
+		"hasMore":  hasMore,
 	})
 }
 

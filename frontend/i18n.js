@@ -1115,6 +1115,13 @@
     '源路径': 'Source Path',
     '目标路径': 'Destination Path',
     '宿主页面地址': 'Host Page URL',
+    '全选本页': 'Select page',
+    '加载更多': 'Load more',
+    '导出 Markdown': 'Export Markdown',
+    '导出交接简报': 'Export Handoff',
+    '选择会话': 'Select session',
+    '交接': 'Handoff',
+    '请先选择要导出的会话': 'Select sessions to export first',
   };
 
   // Dynamic regex patterns (zh-CN -> en)
@@ -1324,6 +1331,10 @@
     [/^生成交接简报失败：(.+)$/, 'Failed to generate handoff: $1'],
     [/^读取任务结果失败：(.+)$/, 'Failed to read task result: $1'],
     [/^任务 (.+)$/, 'Task $1'],
+    [/^已选 (\d+) 条$/, '$1 selected'],
+    [/^已加载 (\d+) 条$/, '$1 loaded'],
+    [/^已导出 (\d+) 条会话$/, 'Exported $1 sessions'],
+    [/^批量导出失败：(.+)$/, 'Batch export failed: $1'],
   ];
 
   // Reverse cache for exact source recovery

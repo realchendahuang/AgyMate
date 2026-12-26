@@ -686,6 +686,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/quota/history", s.handleQuotaHistory)
 	mux.HandleFunc("GET /api/quota/recommend", s.handleQuotaRecommend)
 	mux.HandleFunc("GET /api/sessions", s.handleSessions)
+	mux.HandleFunc("POST /api/sessions/export", s.handleSessionsExport)
 	mux.HandleFunc("GET /api/doctor", s.handleDoctor)
 	mux.HandleFunc("POST /api/doctor/fix", s.handleDoctorFix)
 	mux.HandleFunc("POST /api/instances/{id}/focus", s.handleInstanceFocus)
