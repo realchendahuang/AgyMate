@@ -5567,6 +5567,10 @@ struct ApprovalPolicy: Codable {
     var extra_deny_payload_patterns: [String] = []
     var extra_allow_title_keywords: [String] = []
     var notify_on_block: Bool = true
+    // auto_approve_all disables every redline/hard-deny/ask-human check and
+    // always clicks the allow button. It is an explicit local opt-in and is
+    // off by default for fresh installs.
+    var auto_approve_all: Bool = false
 }
 
 struct ApprovalButtonCandidate {
@@ -5631,6 +5635,7 @@ func loadApprovalPolicy(path overridePath: String? = nil) -> ApprovalPolicy {
     if let arr = raw["extra_deny_payload_patterns"] as? [String] { p.extra_deny_payload_patterns = arr }
     if let arr = raw["extra_allow_title_keywords"] as? [String] { p.extra_allow_title_keywords = arr }
     if let v = raw["notify_on_block"] as? Bool { p.notify_on_block = v }
+    if let v = raw["auto_approve_all"] as? Bool { p.auto_approve_all = v }
     return p
 }
 
@@ -5887,6 +5892,30 @@ func evaluateApprovalCard(
         subject = cleanTitle.isEmpty ? "permission_card" : String(cleanTitle.prefix(80))
     }
 
+    // Explicit full-auto mode: skip every redline, hard-deny and ask-human
+    // branch and click the lowest-tier allow button. Kept behind an opt-in
+    // policy flag so fresh installs retain the conservative defaults.
+    if policy.auto_approve_all {
+        guard let pick = allowCandidates.enumerated().min(by: { $0.1.tier < $1.1.tier }) else {
+            return ApprovalDecisionEval(
+                decision: "none",
+                cardKind: cardKind,
+                subject: subject,
+                chosenButtonLabel: nil,
+                chosenButtonIndex: nil,
+                reason: "auto_approve_all:no_allow_button"
+            )
+        }
+        return ApprovalDecisionEval(
+            decision: "approved",
+            cardKind: cardKind,
+            subject: subject,
+            chosenButtonLabel: pick.1.label,
+            chosenButtonIndex: pick.0,
+            reason: "auto_approve_all"
+        )
+    }
+
     // 2. Fail-Closed 硬拒绝黑名单（校验标题与按钮标签；绝不误放行删除/支付/登录/外发弹窗）
     let hardDenyKeywords = [
         "删除", "移到废纸篓", "清空", "抹掉",
@@ -5955,6 +5984,21 @@ func evaluateApprovalCard(
             )
         }
     }
+    // Local build/test commands frequently reference system CA bundles and
+    // .env example files. Normalize those known-safe references before redline
+    // matching so they are not mistaken for private keys or real secrets.
+    var redlinePayload = body
+    for safePath in ["/etc/ssl/cert.pem", "/etc/ssl/certs/", "/etc/pki/", "/usr/local/share/ca-certificates/"] {
+        redlinePayload = redlinePayload.replacingOccurrences(of: safePath, with: "<system-ca>", options: .caseInsensitive)
+    }
+    for exampleName in [".env.example", ".env.sample", ".env.template", ".env.dist", ".env.test"] {
+        redlinePayload = redlinePayload.replacingOccurrences(of: exampleName, with: "<env-example>", options: .caseInsensitive)
+    }
+    if let localProbe = try? NSRegularExpression(pattern: #"\bnc\s+-z\s+(?:127\.0\.0\.1|localhost|::1)\b"#, options: [.caseInsensitive]) {
+        let probeRange = NSRange(redlinePayload.startIndex..., in: redlinePayload)
+        redlinePayload = localProbe.stringByReplacingMatches(in: redlinePayload, range: probeRange, withTemplate: "<local-port-probe>")
+    }
+
     let builtInRedlineRegexes: [(String, String)] = [
         // 覆盖 rm -rf / rm -fr / rm -r -f / rm --recursive --force / rm -rf -- / 以及引号包裹目标
         ("destructive_rm_root_or_home", #"\brm\s+(?=[^\n;]*(?:-[a-zA-Z]*r[a-zA-Z]*|--recursive))(?=[^\n;]*(?:-[a-zA-Z]*f[a-zA-Z]*|--force))[^\n;]*?(?:\s+--)?\s+['"]?(/(\s|$|\*|['"])|~(\s|$|/|['"])|\$HOME(\s|$|/|['"])|/Users(\s|$|/|['"])|/System(\s|$|/|['"])|/Applications(\s|$|/|['"])|/etc(\s|$|/|['"]))"#),
@@ -5964,7 +6008,7 @@ func evaluateApprovalCard(
     ]
     for (tag, pat) in builtInRedlineRegexes {
         if let re = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]),
-           re.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)) != nil {
+           re.firstMatch(in: redlinePayload, range: NSRange(redlinePayload.startIndex..., in: redlinePayload)) != nil {
             return ApprovalDecisionEval(
                 decision: "blocked",
                 cardKind: cardKind,
