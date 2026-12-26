@@ -32,7 +32,7 @@ func (m *Manager) MigrateLegacyState(sourceDir string, dryRun, force bool) (Lega
 	collector := NewFleetCollector(source)
 	legacy := collector.Collect(true, 5)
 	report.ActiveTasks = legacy.ActiveCount
-	if report.ActiveTasks > 0 && !force {
+	if report.ActiveTasks > 0 && !force && !dryRun {
 		return report, fmt.Errorf("仍有 %d 个 Python 任务在运行；等它们结束后再迁移，或加 --force 强制复制历史状态", report.ActiveTasks)
 	}
 	if err := os.MkdirAll(dest, 0o700); err != nil && !dryRun {
