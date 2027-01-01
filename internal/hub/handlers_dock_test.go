@@ -300,3 +300,163 @@ func TestReadConversationLedgerRingBufferBound(t *testing.T) {
 		t.Fatalf("unexpected ring buffer order: first=%s last=%s", items[0].ConvID, items[9].ConvID)
 	}
 }
+
+func TestDockModeEndpointAndDispatchBlockedErrors(t *testing.T) {
+	isolateHubTestEnv(t)
+	cfg := config.DefaultConfig()
+	cfg.ListenAddr = "127.0.0.1:3778"
+	cfg.Dock.Enabled = true
+	cfg.Dock.OffloadMode = config.DockOffloadAuto
+	cfg.Dock.SlotOverflowPolicy = config.DockOverflowFallback
+	cfg.Dock.MaxRunning = 15
+	cfg.Dock.StateDir = t.TempDir()
+
+	srv := NewServer(cfg, nil)
+	h := srv.Handler()
+	tok := srv.AuthToken()
+
+	// 1. Unauthenticated POST /api/dock/mode -> 401
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/dock/mode", []byte(`{"offloadMode":"off"}`), ""))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("POST /api/dock/mode without token expected 401, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Invalid enum values -> 400
+	for _, body := range []string{
+		`{"offloadMode":"bogus"}`,
+		`{"slotOverflowPolicy":"drop"}`,
+		`{"maxRunning":0}`,
+		`{"maxRunning":16}`,
+	} {
+		rec = httptest.NewRecorder()
+		h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/dock/mode", []byte(body), tok))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST /api/dock/mode %s expected 400, got %d: %s", body, rec.Code, rec.Body.String())
+		}
+	}
+
+	// 3. Valid switch to off -> persists to disk, links enabled=false, updates snapshot & overview
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/dock/mode", []byte(`{"offloadMode":"off","slotOverflowPolicy":"queue","maxRunning":8}`), tok))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/dock/mode off expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var modeResp struct {
+		OK         bool              `json:"ok"`
+		DockConfig config.DockConfig `json:"dockConfig"`
+		Dock       dock.Snapshot     `json:"dock"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &modeResp); err != nil {
+		t.Fatalf("decode mode response: %v", err)
+	}
+	if !modeResp.OK || modeResp.DockConfig.Enabled || modeResp.DockConfig.OffloadMode != config.DockOffloadOff ||
+		modeResp.DockConfig.SlotOverflowPolicy != config.DockOverflowQueue || modeResp.DockConfig.MaxRunning != 8 {
+		t.Fatalf("unexpected dockConfig after off: %+v", modeResp.DockConfig)
+	}
+	if modeResp.Dock.OffloadMode != dock.OffloadModeOff || modeResp.Dock.SlotOverflowPolicy != dock.OverflowPolicyQueue || modeResp.Dock.MaxRunning != 8 {
+		t.Fatalf("unexpected dock snapshot after off: %+v", modeResp.Dock)
+	}
+
+	persisted, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if persisted.Dock.Enabled || persisted.Dock.OffloadMode != config.DockOffloadOff || persisted.Dock.MaxRunning != 8 {
+		t.Fatalf("expected persisted dock config to match, got %+v", persisted.Dock)
+	}
+
+	// 4. Overview reflects updated dock offloadMode & maxRunning
+	ov := srv.BuildOverview()
+	if ov.Dock == nil || ov.Dock.OffloadMode != dock.OffloadModeOff || ov.Dock.MaxRunning != 8 {
+		t.Fatalf("expected overview.Dock updated, got %+v", ov.Dock)
+	}
+
+	// 5. POST /api/dock/dispatch while off -> 409 Conflict with structured DispatchBlockedError fields
+	workDir := t.TempDir()
+	dispatchBody, _ := json.Marshal(map[string]any{
+		"dir":       workDir,
+		"briefText": "hello",
+	})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/dock/dispatch", dispatchBody, tok))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("POST /api/dock/dispatch while off expected 409, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var blockedResp struct {
+		OK             bool   `json:"ok"`
+		Code           int    `json:"code"`
+		FallbackAction string `json:"fallback_action"`
+		FallbackReason string `json:"fallback_reason"`
+		Error          string `json:"error"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &blockedResp); err != nil {
+		t.Fatalf("decode blocked dispatch response: %v", err)
+	}
+	if blockedResp.OK || blockedResp.Code != dock.ExitOffloadDisabled || blockedResp.FallbackAction != "native" || blockedResp.FallbackReason != "offload_disabled" {
+		t.Fatalf("unexpected blocked dispatch payload: %+v", blockedResp)
+	}
+
+	// 6. POST /api/dock/batch while off -> 409 Conflict with structured DispatchBlockedError
+	batchBody, _ := json.Marshal(dock.BatchSpec{
+		Tasks: []dock.BatchTaskSpec{
+			{Dir: workDir, Name: "item1", BriefText: "hello"},
+		},
+	})
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/dock/batch", batchBody, tok))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("POST /api/dock/batch while off expected 409, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 7. Switch to on + fallback + maxRunning=1 and saturate 1 slot -> 429 Too Many Requests
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/dock/mode", []byte(`{"offloadMode":"on","slotOverflowPolicy":"fallback","maxRunning":1}`), tok))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/dock/mode on expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if !srv.Config().Dock.Enabled || srv.Config().Dock.OffloadMode != config.DockOffloadOn {
+		t.Fatalf("expected in-memory dock config enabled=true offloadMode=on, got %+v", srv.Config().Dock)
+	}
+	eng := srv.dockMgr.Engine()
+	pool := eng.LoadPool()
+	pool.Conversations["conv-busy-1"] = &dock.PoolEntry{
+		MountDir: workDir,
+		Status:   "busy",
+		BusyPID:  os.Getpid(),
+		TaskID:   "task-busy-1",
+	}
+	if err := eng.SavePool(pool); err != nil {
+		t.Fatalf("SavePool: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/dock/dispatch", dispatchBody, tok))
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("POST /api/dock/dispatch with full slots expected 429, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var slotsResp struct {
+		OK             bool   `json:"ok"`
+		Code           int    `json:"code"`
+		FallbackAction string `json:"fallback_action"`
+		FallbackReason string `json:"fallback_reason"`
+		SlotsRunning   int    `json:"slots_running"`
+		SlotsMax       int    `json:"slots_max"`
+		SlotsAvailable int    `json:"slots_available"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &slotsResp); err != nil {
+		t.Fatalf("decode slots_full response: %v", err)
+	}
+	if slotsResp.Code != dock.ExitSlotsFull || slotsResp.FallbackAction != "native_swarm" || slotsResp.SlotsRunning != 1 || slotsResp.SlotsMax != 1 || slotsResp.SlotsAvailable != 0 {
+		t.Fatalf("unexpected slots_full payload: %+v", slotsResp)
+	}
+
+	// 8. Switch back to auto -> persists and syncs
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, newLoopbackReq(http.MethodPost, "/api/dock/mode", []byte(`{"offloadMode":"auto"}`), tok))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/dock/mode auto expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if srv.Config().Dock.OffloadMode != config.DockOffloadAuto || !srv.Config().Dock.Enabled {
+		t.Fatalf("expected auto+enabled, got %+v", srv.Config().Dock)
+	}
+}

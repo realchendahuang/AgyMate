@@ -462,6 +462,62 @@ func FormatTrayDoctorLabel(counts map[string]int) (string, bool) {
 	return fmt.Sprintf("体检异常 (%d) · 一键自愈", issues), true
 }
 
+// TrayDockState holds the normalized Gemini.app offload state extracted from an overview snapshot.
+type TrayDockState struct {
+	OffloadMode  string
+	AppRunning   bool
+	SlotsRunning int
+	MaxRunning   int
+}
+
+// ExtractTrayDockState parses Gemini.app offload mode, runtime state, and slot occupancy
+// from an OverviewPayload snapshot.
+func ExtractTrayDockState(ov hub.OverviewPayload) TrayDockState {
+	if ov.Dock == nil {
+		return TrayDockState{
+			OffloadMode: config.DockOffloadAuto,
+			MaxRunning:  config.DefaultDockMaxRunning,
+		}
+	}
+	mode := config.NormalizeDockOffloadMode(ov.Dock.OffloadMode, ov.Dock.Enabled)
+	maxR := ov.Dock.MaxRunning
+	if maxR <= 0 {
+		maxR = config.DefaultDockMaxRunning
+	}
+	running := ov.Dock.SlotsRunning
+	if running < 0 {
+		running = 0
+	}
+	return TrayDockState{
+		OffloadMode:  mode,
+		AppRunning:   ov.Dock.Platform.AppRunning,
+		SlotsRunning: running,
+		MaxRunning:   maxR,
+	}
+}
+
+// FormatTrayDockSubmenuTitle formats the macOS tray submenu title for Gemini.app offload controls.
+func FormatTrayDockSubmenuTitle(offloadMode string, appRunning bool, slotsRunning, maxRunning int) string {
+	mode := config.NormalizeDockOffloadMode(offloadMode, true)
+	if maxRunning <= 0 {
+		maxRunning = config.DefaultDockMaxRunning
+	}
+	if slotsRunning < 0 {
+		slotsRunning = 0
+	}
+	switch mode {
+	case config.DockOffloadOff:
+		return "Gemini.app 下放：已关闭（原生优先）"
+	case config.DockOffloadOn:
+		return fmt.Sprintf("Gemini.app 下放：强制开启（%d/%d）", slotsRunning, maxRunning)
+	default:
+		if appRunning {
+			return fmt.Sprintf("Gemini.app 下放：自动（%d/%d）", slotsRunning, maxRunning)
+		}
+		return "Gemini.app 下放：自动（App 未运行 · 原生）"
+	}
+}
+
 func menuBarPoolToken(group, display, bucketID string) (string, int) {
 	combined := strings.ToLower(group + " " + display + " " + bucketID)
 	switch {

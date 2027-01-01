@@ -561,6 +561,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/events", s.handleEvents)
 	mux.HandleFunc("GET /api/overview", s.handleOverview)
 	mux.HandleFunc("GET /api/dock", s.handleDockGet)
+	mux.HandleFunc("POST /api/dock/mode", s.handleDockMode)
 	mux.HandleFunc("POST /api/dock/batch", s.handleDockBatchStart)
 	mux.HandleFunc("GET /api/dock/batches", s.handleDockBatchList)
 	mux.HandleFunc("GET /api/dock/batches/{id}", s.handleDockBatchGet)

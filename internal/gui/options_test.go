@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/realchendahuang/AgyMate/internal/config"
+	"github.com/realchendahuang/AgyMate/internal/dock"
 	"github.com/realchendahuang/AgyMate/internal/hub"
 	"github.com/realchendahuang/AgyMate/internal/instances"
 	"github.com/realchendahuang/AgyMate/internal/rpc"
@@ -193,5 +194,89 @@ func TestBuildTrayAccountRecommendAndDoctorActions(t *testing.T) {
 	}
 	if js := buildOpenCreateProfileJS(); !strings.Contains(js, "__agymateOpenCreateModal") || !strings.Contains(js, "#profiles?action=create") {
 		t.Fatalf("buildOpenCreateProfileJS missing contract hooks: %s", js)
+	}
+}
+
+func TestExtractTrayDockStateAndSubmenuTitle(t *testing.T) {
+	// 1. Nil dock snapshot falls back safely to auto / 15
+	empty := ExtractTrayDockState(hub.OverviewPayload{})
+	if empty.OffloadMode != config.DockOffloadAuto || empty.AppRunning || empty.SlotsRunning != 0 || empty.MaxRunning != config.DefaultDockMaxRunning {
+		t.Fatalf("ExtractTrayDockState(empty) = %+v", empty)
+	}
+
+	// 2. Populated dock snapshot extracts all four fields
+	ov := hub.OverviewPayload{
+		Dock: &dock.Snapshot{
+			Enabled:      true,
+			OffloadMode:  dock.OffloadModeAuto,
+			SlotsRunning: 3,
+			MaxRunning:   15,
+			Platform: dock.PlatformInfo{
+				AppRunning: true,
+			},
+		},
+	}
+	st := ExtractTrayDockState(ov)
+	if st.OffloadMode != config.DockOffloadAuto || !st.AppRunning || st.SlotsRunning != 3 || st.MaxRunning != 15 {
+		t.Fatalf("ExtractTrayDockState(populated) = %+v", st)
+	}
+
+	// 3. Submenu title formatting across all modes and edge cases
+	cases := []struct {
+		name         string
+		mode         string
+		appRunning   bool
+		slotsRunning int
+		maxRunning   int
+		want         string
+	}{
+		{
+			name:         "off mode",
+			mode:         config.DockOffloadOff,
+			appRunning:   true,
+			slotsRunning: 2,
+			maxRunning:   15,
+			want:         "Gemini.app 下放：已关闭（原生优先）",
+		},
+		{
+			name:         "auto mode app running",
+			mode:         config.DockOffloadAuto,
+			appRunning:   true,
+			slotsRunning: 3,
+			maxRunning:   15,
+			want:         "Gemini.app 下放：自动（3/15）",
+		},
+		{
+			name:         "auto mode app stopped",
+			mode:         config.DockOffloadAuto,
+			appRunning:   false,
+			slotsRunning: 0,
+			maxRunning:   15,
+			want:         "Gemini.app 下放：自动（App 未运行 · 原生）",
+		},
+		{
+			name:         "on mode forced",
+			mode:         config.DockOffloadOn,
+			appRunning:   false,
+			slotsRunning: 3,
+			maxRunning:   15,
+			want:         "Gemini.app 下放：强制开启（3/15）",
+		},
+		{
+			name:         "negative slots and zero max clamp safely",
+			mode:         config.DockOffloadOn,
+			appRunning:   true,
+			slotsRunning: -2,
+			maxRunning:   0,
+			want:         "Gemini.app 下放：强制开启（0/15）",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FormatTrayDockSubmenuTitle(tc.mode, tc.appRunning, tc.slotsRunning, tc.maxRunning)
+			if got != tc.want {
+				t.Fatalf("FormatTrayDockSubmenuTitle(%q, %v, %d, %d) = %q, want %q", tc.mode, tc.appRunning, tc.slotsRunning, tc.maxRunning, got, tc.want)
+			}
+		})
 	}
 }

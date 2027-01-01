@@ -170,6 +170,10 @@ func (s *Server) handlePutConfig(w http.ResponseWriter, r *http.Request) {
 		next.Webhook.Secret = cur.Webhook.Secret
 	}
 	next.Dock.StateDir = strings.TrimSpace(next.Dock.StateDir)
+	next.Dock.OffloadMode = config.NormalizeDockOffloadMode(next.Dock.OffloadMode, next.Dock.Enabled)
+	next.Dock.Enabled = next.Dock.OffloadMode != config.DockOffloadOff
+	next.Dock.SlotOverflowPolicy = config.NormalizeDockOverflowPolicy(next.Dock.SlotOverflowPolicy)
+	next.Dock.MaxRunning = config.NormalizeDockMaxRunning(next.Dock.MaxRunning)
 	if next.Dock.MaxIdlePerMount < 1 {
 		next.Dock.MaxIdlePerMount = 3
 	}

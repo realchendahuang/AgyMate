@@ -22,7 +22,7 @@ func (s *Server) handleDockBatchStart(w http.ResponseWriter, r *http.Request) {
 	}
 	manifest, err := s.dockMgr.StartBatch(s.backgroundCtx(), spec)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+		writeDockDispatchError(w, err)
 		return
 	}
 	status, _ := s.dockMgr.ReadBatch(manifest.BatchID)

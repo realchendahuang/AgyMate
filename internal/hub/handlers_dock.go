@@ -2,6 +2,7 @@
 package hub
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,12 +15,145 @@ import (
 func dockEngineConfigFromApp(cfg config.Config, onEvent func(dock.Event)) dock.EngineConfig {
 	autoRestart := cfg.Dock.AutoRestart
 	return dock.EngineConfig{
-		StateDir:        cfg.Dock.StateDir,
-		ParentRoots:     cfg.Dock.ParentRoots,
-		MaxIdlePerMount: cfg.Dock.MaxIdlePerMount,
-		AutoRestart:     &autoRestart,
-		OnEvent:         onEvent,
+		StateDir:           cfg.Dock.StateDir,
+		ParentRoots:        cfg.Dock.ParentRoots,
+		MaxIdlePerMount:    cfg.Dock.MaxIdlePerMount,
+		AutoRestart:        &autoRestart,
+		OffloadMode:        cfg.Dock.OffloadMode,
+		SlotOverflowPolicy: cfg.Dock.SlotOverflowPolicy,
+		MaxRunning:         cfg.Dock.MaxRunning,
+		OnEvent:            onEvent,
 	}
+}
+
+func writeDockDispatchError(w http.ResponseWriter, err error) {
+	var be *dock.DispatchBlockedError
+	if errors.As(err, &be) && be != nil {
+		status := http.StatusConflict
+		if be.ExitCode == dock.ExitSlotsFull {
+			status = http.StatusTooManyRequests
+		}
+		writeJSON(w, status, map[string]any{
+			"ok":              false,
+			"code":            be.ExitCode,
+			"fallback_action": be.FallbackAction,
+			"fallback_reason": be.FallbackReason,
+			"slots_running":   be.SlotsRunning,
+			"slots_max":       be.SlotsMax,
+			"slots_available": be.SlotsAvailable,
+			"overflow_items":  be.OverflowItems,
+			"error":           be.Message,
+		})
+		return
+	}
+	writeJSONError(w, http.StatusBadRequest, err.Error())
+}
+
+func (s *Server) handleDockMode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		OffloadMode        *string `json:"offloadMode"`
+		SlotOverflowPolicy *string `json:"slotOverflowPolicy"`
+		MaxRunning         *int    `json:"maxRunning"`
+		QuitApp            bool    `json:"quitApp"`
+	}
+	if err := decodeOptionalJSON(r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+
+	var newMode string
+	if req.OffloadMode != nil {
+		m := strings.ToLower(strings.TrimSpace(*req.OffloadMode))
+		switch m {
+		case config.DockOffloadAuto, config.DockOffloadOn, config.DockOffloadOff:
+			newMode = m
+		default:
+			writeJSONError(w, http.StatusBadRequest, "invalid offloadMode: must be auto, on, or off")
+			return
+		}
+	}
+
+	var newPolicy string
+	if req.SlotOverflowPolicy != nil {
+		p := strings.ToLower(strings.TrimSpace(*req.SlotOverflowPolicy))
+		switch p {
+		case config.DockOverflowFallback, config.DockOverflowQueue:
+			newPolicy = p
+		default:
+			writeJSONError(w, http.StatusBadRequest, "invalid slotOverflowPolicy: must be fallback or queue")
+			return
+		}
+	}
+
+	if req.MaxRunning != nil {
+		if *req.MaxRunning < 1 || *req.MaxRunning > config.DefaultDockMaxRunning {
+			writeJSONError(w, http.StatusBadRequest, "invalid maxRunning: must be between 1 and 15")
+			return
+		}
+	}
+
+	s.cfgSaveMu.Lock()
+	next := s.Config()
+	if req.OffloadMode != nil {
+		next.Dock.OffloadMode = newMode
+		next.Dock.Enabled = next.Dock.OffloadMode != config.DockOffloadOff
+	} else {
+		next.Dock.OffloadMode = config.NormalizeDockOffloadMode(next.Dock.OffloadMode, next.Dock.Enabled)
+		next.Dock.Enabled = next.Dock.OffloadMode != config.DockOffloadOff
+	}
+	if req.SlotOverflowPolicy != nil {
+		next.Dock.SlotOverflowPolicy = newPolicy
+	} else {
+		next.Dock.SlotOverflowPolicy = config.NormalizeDockOverflowPolicy(next.Dock.SlotOverflowPolicy)
+	}
+	if req.MaxRunning != nil {
+		next.Dock.MaxRunning = *req.MaxRunning
+	} else {
+		next.Dock.MaxRunning = config.NormalizeDockMaxRunning(next.Dock.MaxRunning)
+	}
+	if err := config.Save(next); err != nil {
+		s.cfgSaveMu.Unlock()
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.cfgMu.Lock()
+	s.cfg = next
+	s.cfgMu.Unlock()
+	s.cfgSaveMu.Unlock()
+
+	if s.dockMgr != nil {
+		s.dockMgr.Configure(next.Dock.Enabled, dockEngineConfigFromApp(next, s.handleDockEvent))
+	}
+
+	var quitErr error
+	if req.QuitApp {
+		quitErr = dock.QuitGeminiApp(r.Context())
+		if s.dockMgr != nil {
+			s.dockMgr.InvalidateSnapshot()
+		}
+	}
+
+	var snap dock.Snapshot
+	if s.dockMgr != nil {
+		snap = s.dockMgr.Snapshot(r.Context(), false)
+	}
+
+	s.broadcast("dock")
+	s.broadcast("overview")
+	s.broadcast("config")
+
+	resp := map[string]any{
+		"ok":         true,
+		"dockConfig": next.Dock,
+		"dock":       snap,
+	}
+	if req.QuitApp {
+		resp["quitAppOk"] = quitErr == nil
+		if quitErr != nil {
+			resp["quitAppError"] = quitErr.Error()
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleDockEvent(ev dock.Event) {
@@ -109,10 +243,23 @@ func (s *Server) handleDockDispatch(w http.ResponseWriter, r *http.Request) {
 		TimeoutMin      float64 `json:"timeoutMin"`
 		QualityGate     bool    `json:"qualityGate"`
 		AllowFolderMenu bool    `json:"allowFolderMenu"`
+		Backend         string  `json:"backend"`
+		OnFull          string  `json:"onFull"`
+		ForceOffload    bool    `json:"forceOffload"`
 	}
 	if err := decodeOptionalJSON(r, &req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
+	}
+	if eng := s.dockMgr.Engine(); eng != nil {
+		if be := eng.EvaluateOffloadGate(req.Backend, req.ForceOffload); be != nil {
+			writeDockDispatchError(w, be)
+			return
+		}
+		if be := eng.EvaluateSlotGate(req.OnFull); be != nil {
+			writeDockDispatchError(w, be)
+			return
+		}
 	}
 	cfg := s.Config()
 	timeout := req.TimeoutMin
@@ -131,10 +278,13 @@ func (s *Server) handleDockDispatch(w http.ResponseWriter, r *http.Request) {
 		TimeoutMin:      timeout,
 		QualityGate:     req.QualityGate,
 		AllowFolderMenu: req.AllowFolderMenu,
+		Backend:         strings.TrimSpace(req.Backend),
+		OnFull:          strings.TrimSpace(req.OnFull),
+		ForceOffload:    req.ForceOffload,
 		ManagedByHub:    true,
 	})
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+		writeDockDispatchError(w, err)
 		return
 	}
 	s.broadcast("dock")

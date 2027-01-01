@@ -44,14 +44,18 @@ const (
 )
 
 type traySnapshotState struct {
-	summary    string
-	tooltip    string
-	menuLabel  string
-	menuBarMod string
-	accounts   []TrayAccountAction
-	recommend  *TrayRecommendAction
-	doctorLbl  string
-	offline    bool
+	summary          string
+	tooltip          string
+	menuLabel        string
+	menuBarMod       string
+	accounts         []TrayAccountAction
+	recommend        *TrayRecommendAction
+	doctorLbl        string
+	offline          bool
+	dockOffloadMode  string
+	dockAppRunning   bool
+	dockSlotsRunning int
+	dockMaxRunning   int
 }
 
 func (s traySnapshotState) menuFingerprint() string {
@@ -62,6 +66,7 @@ func (s traySnapshotState) menuFingerprint() string {
 	b.WriteByte('|')
 	b.WriteString(s.doctorLbl)
 	b.WriteByte('|')
+	fmt.Fprintf(&b, "%s:%t:%d:%d|", s.dockOffloadMode, s.dockAppRunning, s.dockSlotsRunning, s.dockMaxRunning)
 	if s.offline {
 		b.WriteString("offline|")
 	}
@@ -271,8 +276,10 @@ func Run(opts Options) error {
 
 	h.trayMenu = h.app.NewMenu()
 	h.rebuildTrayMenu(ctx, cancel, traySnapshotState{
-		summary:    "正在连接本地遥测…",
-		menuBarMod: h.currentMenuBarMode(),
+		summary:         "正在连接本地遥测…",
+		menuBarMod:      h.currentMenuBarMode(),
+		dockOffloadMode: config.NormalizeDockOffloadMode(cfg.Dock.OffloadMode, cfg.Dock.Enabled),
+		dockMaxRunning:  config.NormalizeDockMaxRunning(cfg.Dock.MaxRunning),
 	})
 
 	// Attach right-click context menu & left-click Quick Panel toggle
@@ -363,6 +370,35 @@ func (h *desktopHost) persistMenuBarMode(ctx context.Context, mode string) {
 	drainAndClose(resp.Body)
 }
 
+func (h *desktopHost) setDockOffloadMode(ctx context.Context, mode string, quitApp bool) {
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		payload := map[string]any{
+			"offloadMode": mode,
+		}
+		if quitApp {
+			payload["quitApp"] = true
+		}
+		body, err := json.Marshal(payload)
+		if err != nil {
+			return
+		}
+		timeout := 4 * time.Second
+		if quitApp {
+			timeout = 12 * time.Second
+		}
+		rctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		resp, err := h.backend.doAuthenticatedRequest(rctx, http.MethodPost, "/api/dock/mode", body)
+		if err != nil {
+			return
+		}
+		drainAndClose(resp.Body)
+		h.requestTrayRefresh()
+	}()
+}
+
 func (h *desktopHost) rebuildTrayMenu(ctx context.Context, cancel context.CancelFunc, st traySnapshotState) {
 	if h.trayMenu == nil || h.quitting.Load() {
 		return
@@ -431,13 +467,25 @@ func (h *desktopHost) rebuildTrayMenu(ctx context.Context, cancel context.Cancel
 		h.hidePanel()
 		h.showMain("dock")
 	})
-	m.Add("云算力").OnClick(func(*application.Context) {
-		h.hidePanel()
-		h.showMain("colab")
-	})
-	m.Add("权益").OnClick(func(*application.Context) {
-		h.hidePanel()
-		h.showMain("perks")
+	dockSub := m.AddSubmenu(FormatTrayDockSubmenuTitle(st.dockOffloadMode, st.dockAppRunning, st.dockSlotsRunning, st.dockMaxRunning))
+	curDockMode := config.NormalizeDockOffloadMode(st.dockOffloadMode, true)
+	dockChoices := []struct {
+		mode  string
+		label string
+	}{
+		{config.DockOffloadAuto, "自动跟随 App（关掉 App 即切原生）"},
+		{config.DockOffloadOn, "强制开启（始终下放 Gemini.app）"},
+		{config.DockOffloadOff, "关闭（原生 Swarm 优先）"},
+	}
+	for _, dc := range dockChoices {
+		choice := dc
+		dockSub.AddRadio(choice.label, curDockMode == choice.mode).OnClick(func(*application.Context) {
+			h.setDockOffloadMode(ctx, choice.mode, false)
+		})
+	}
+	dockSub.AddSeparator()
+	dockSub.Add("关闭并退出 Gemini.app").OnClick(func(*application.Context) {
+		h.setDockOffloadMode(ctx, config.DockOffloadOff, true)
 	})
 	m.Add("新建隔离实例").OnClick(func(*application.Context) {
 		h.hidePanel()
@@ -730,7 +778,7 @@ func (h *desktopHost) watchTraySSE(ctx context.Context) {
 					continue
 				}
 				data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
-				if strings.Contains(data, "overview") || strings.Contains(data, "doctor") || strings.Contains(data, "cdp") || strings.Contains(data, "dock") {
+				if strings.Contains(data, "overview") || strings.Contains(data, "doctor") || strings.Contains(data, "cdp") || strings.Contains(data, "dock") || strings.Contains(data, "config") {
 					if time.Since(lastTrigger) >= 1500*time.Millisecond {
 						lastTrigger = time.Now()
 						h.requestTrayRefresh()
@@ -827,6 +875,7 @@ func (h *desktopHost) watchTrayStatus(ctx context.Context, cancel context.Cancel
 		menuLabel := FormatMenuBarLabel(ov, mode)
 		acctActions := BuildTrayAccountActions(ov)
 		docLbl, _ := FormatTrayDoctorLabel(ov.DoctorCounts)
+		dockState := ExtractTrayDockState(ov)
 
 		var recPtr *TrayRecommendAction
 		if len(ov.Accounts) > 1 {
@@ -838,13 +887,17 @@ func (h *desktopHost) watchTrayStatus(ctx context.Context, cancel context.Cancel
 		}
 
 		applyTrayState(traySnapshotState{
-			summary:    summary,
-			tooltip:    tip,
-			menuLabel:  menuLabel,
-			menuBarMod: mode,
-			accounts:   acctActions,
-			recommend:  recPtr,
-			doctorLbl:  docLbl,
+			summary:          summary,
+			tooltip:          tip,
+			menuLabel:        menuLabel,
+			menuBarMod:       mode,
+			accounts:         acctActions,
+			recommend:        recPtr,
+			doctorLbl:        docLbl,
+			dockOffloadMode:  dockState.OffloadMode,
+			dockAppRunning:   dockState.AppRunning,
+			dockSlotsRunning: dockState.SlotsRunning,
+			dockMaxRunning:   dockState.MaxRunning,
 		})
 	}
 
