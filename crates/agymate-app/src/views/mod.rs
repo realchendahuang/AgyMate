@@ -1,0 +1,9 @@
+pub mod dock;
+pub mod doctor;
+pub mod modals;
+pub mod overview;
+pub mod sessions;
+pub mod settings;
+pub mod sidebar;
+pub mod storage;
+pub mod telemetry;

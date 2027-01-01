@@ -4,6 +4,18 @@ All notable changes to AgyMate are documented in this file.
 
 ## [Unreleased]
 
+## [0.18.0] - 2027-01-01
+
+### 全栈纯 Rust + Native Shell（`nsh 0.12.0`）彻底重构
+- **11 个高内聚 Rust 2024 Workspace Crate**：彻底替换原 Go + Wails v3 + WebView 架构（旧 Go 代码已归档至保护 Tag `archive/go-v0.17.0`），涵盖 `agymate-core`、`agymate-rpc`、`agymate-instances`、`agymate-telemetry`、`agymate-cdp`、`agymate-ops`、`agymate-dock`、`agymate-hub`、`agymate-mcpapp`、`agymate-cli` 与 `agymate-app`。
+- **零 QuickJS / 零 WebView 原生桌面端（`agymate-app`）**：基于 Native Shell `0.12.0` 纯 Rust 模式与 AppKit 原生渲染，内置 Tone UI v1.3 Radix Sand 明暗主题、系统托盘（实时彩色菜单栏配额/ETA/费用 + 托盘菜单）、原生应用菜单、7 大完整视图（总览 / 账单 / 会话 / 子代理 / 体检 / 缓存 / 设置）、`⌘K` 命令面板、中英双语实时切换与 `nsh-testing` 无头 UI 集成测试。
+- **全量后端与协议契约 100% 兼容**：
+  - 严格只读 SQLite（`query_only = ON`）WAL 缓存、零拷贝 Protobuf 线协议解码、FTS5 检索、上下文法医与 `cache_gc`；
+  - 默认拒绝读鉴权 + 纯回环 Axum Hub（64 路 SSE 上限 + 全量 `/api/*` 路由 + 内嵌 Sidecar/Web 回退资产）；
+  - 三套统一 4 MiB NDJSON MCP Server（`agymate_hub` 10 工具、`agymate-dock` 17 工具、`gemini-shell-mcp` 5 工具）；
+  - 跨平台 Dock & Ready-Queue DAG Swarm 引擎（三态下放开关 `auto`/`on`/`off`、15 槽位溢出分流、公平锁、内嵌 8 模块 Swift AX / Windows UIA / CLI / API 后端、失败关闭 Guardian）。
+- **构建与发布流水线升级**：更新 [Makefile](Makefile)、[scripts/install.sh](scripts/install.sh)、`.github/workflows/ci.yml` 与 `.github/workflows/release.yml` 为纯 Rust + `nsh package` 交付流水线。
+
 ## [0.17.0] - 2026-12-29
 
 ### 奥卡姆大瘦身（净减超 12,000 行冗余模块）

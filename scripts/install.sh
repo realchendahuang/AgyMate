@@ -1,35 +1,32 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Source installer for developers cloning the AgyMate repository.
-# Compiles a Pure Go (CGO_ENABLED=0) binary, installs it to ~/.local/bin/agymate,
-# and delegates all setup/migration/plugin registration to `agymate setup`.
+# Source installer for developers cloning the AgyMate repository (Pure Rust + NSH).
+# Compiles the release `agymate` CLI binary, installs it to ~/.local/bin/agymate,
+# and delegates service/hooks/sidecar/plugin setup to `agymate setup`.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VERSION="${VERSION:-$(sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "${ROOT_DIR}/internal/version/version.go" | head -n 1)}"
+VERSION="${VERSION:-$(sed -n 's/^version = "\([^"]*\)"/\1/p' "${ROOT_DIR}/Cargo.toml" | head -n 1)}"
 if [[ -z "${VERSION}" ]]; then
-  echo "error: failed to read Version from internal/version/version.go" >&2
+  echo "error: failed to read version from Cargo.toml" >&2
   exit 1
 fi
 GIT_COMMIT="$(git -C "${ROOT_DIR}" describe --tags --always --dirty 2>/dev/null || git -C "${ROOT_DIR}" rev-parse --short HEAD 2>/dev/null || echo dev)"
 BUILD_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-LDFLAGS="-s -w -X github.com/realchendahuang/AgyMate/internal/version.Version=${VERSION} -X github.com/realchendahuang/AgyMate/internal/version.Commit=${GIT_COMMIT} -X github.com/realchendahuang/AgyMate/internal/version.BuildTime=${BUILD_TIME}"
 PREFIX_BIN="${AGYMATE_PREFIX_BIN:-${HOME}/.local/bin}"
 INSTALL_BIN="${PREFIX_BIN}/agymate"
 
 cd "${ROOT_DIR}"
 
-if command -v make >/dev/null 2>&1; then
-  echo "==> [0/2] 检查内置 MCP App UI (internal/mcpapp/dist/app.html)"
-  make ensure-mcp-app
-elif [[ ! -f "internal/mcpapp/dist/app.html" ]]; then
-  echo "error: internal/mcpapp/dist/app.html missing and 'make' not found" >&2
+if ! command -v cargo >/dev/null 2>&1; then
+  echo "error: Rust toolchain (cargo) not found. Install from https://rustup.rs" >&2
   exit 1
 fi
 
-echo "==> [1/2] 编译并安装 AgyMate (${VERSION}+${GIT_COMMIT}, Pure Go)"
+echo "==> [1/2] 编译并安装 AgyMate (${VERSION}+${GIT_COMMIT}, Pure Rust)"
 mkdir -p bin "${PREFIX_BIN}"
-CGO_ENABLED=0 go build -trimpath -ldflags "${LDFLAGS}" -o "bin/agymate" ./cmd/agymate
+AGYMATE_GIT_COMMIT="${GIT_COMMIT}" AGYMATE_BUILD_TIME="${BUILD_TIME}" cargo build --release -p agymate-cli
+cp target/release/agymate bin/agymate
 
 TMP_CLI="${PREFIX_BIN}/.agymate.new.$$"
 trap 'rm -f "${TMP_CLI}"' EXIT

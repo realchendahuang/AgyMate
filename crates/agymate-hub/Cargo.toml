@@ -1,0 +1,31 @@
+[package]
+name = "agymate-hub"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+agymate-core.workspace = true
+agymate-rpc.workspace = true
+agymate-instances.workspace = true
+agymate-telemetry.workspace = true
+agymate-cdp.workspace = true
+agymate-ops.workspace = true
+agymate-dock.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+mime_guess.workspace = true
+rust-embed.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+zip.workspace = true

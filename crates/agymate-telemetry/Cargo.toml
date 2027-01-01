@@ -1,0 +1,20 @@
+[package]
+name = "agymate-telemetry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+agymate-core.workspace = true
+agymate-instances.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

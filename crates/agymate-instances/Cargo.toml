@@ -1,0 +1,18 @@
+[package]
+name = "agymate-instances"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+agymate-core.workspace = true
+anyhow.workspace = true
+base64.workspace = true
+chrono.workspace = true
+regex.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tracing.workspace = true
+libc.workspace = true

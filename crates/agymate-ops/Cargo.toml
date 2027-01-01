@@ -1,0 +1,32 @@
+[package]
+name = "agymate-ops"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+agymate-core.workspace = true
+agymate-instances.workspace = true
+agymate-telemetry.workspace = true
+agymate-cdp.workspace = true
+agymate-rpc.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+hmac.workspace = true
+reqwest.workspace = true
+rust-embed.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+zip.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

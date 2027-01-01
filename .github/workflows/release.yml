@@ -7,223 +7,192 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to attach macOS assets to (e.g. v0.15.1); defaults to v<Version> from internal/version/version.go"
+        description: "Release tag (e.g. v0.18.0); defaults to v<version> from Cargo.toml"
         required: false
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  verify-linux:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.tag || github.ref }}
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-
-      - name: Verify embedded MCP App asset exists
-        run: test -s internal/mcpapp/dist/app.html
-
-      - name: Verify MCP App source/dist sync
-        run: |
-          (cd mcpapp-ui && bun install --frozen-lockfile && bun run build)
-          git diff --exit-code -- internal/mcpapp/dist/app.html
-
-      - name: Verify go.mod/go.sum are tidy
-        run: go mod tidy -diff
-
-      - name: Check version consistency
-        run: make version-check
-
-      - name: Verify Git tag matches internal/version/version.go
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          VER="$(sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' internal/version/version.go | head -n 1)"
-          if [ -z "$VER" ]; then
-            echo "error: failed to parse Version from internal/version/version.go" >&2
-            exit 1
-          fi
-          EXPECTED="v${VER}"
-          if [ "${GITHUB_REF_NAME}" != "${EXPECTED}" ]; then
-            echo "error: Git tag '${GITHUB_REF_NAME}' does not match internal/version/version.go ('${EXPECTED}')" >&2
-            exit 1
-          fi
-          echo "Tag consistency OK: ${GITHUB_REF_NAME} == ${EXPECTED}"
-
-      - name: Check gofmt
-        run: |
-          UNFORMATTED="$(gofmt -l cmd internal)"
-          if [ -n "$UNFORMATTED" ]; then
-            echo "Unformatted Go files:" >&2
-            echo "$UNFORMATTED" >&2
-            exit 1
-          fi
-
-      - name: Check JS syntax
-        run: make js-check
-
-      - name: Go vet
-        run: go vet ./...
-
-      - name: Go test (-race)
-        run: go test -race -count=1 ./...
-
-      - name: Cross-compile Pure Go (CGO_ENABLED=0) matrix
-        run: make cross-check
-
-  release:
-    if: github.event_name == 'push'
-    needs: [verify-linux]
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Run GoReleaser
-        uses: goreleaser/goreleaser-action@v6
-        with:
-          distribution: goreleaser
-          version: "~> v2"
-          args: release --clean
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HOMEBREW_TAP_GITHUB_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
-
-  release-macos-app:
-    needs: [verify-linux, release]
-    if: ${{ always() && needs.verify-linux.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+  verify:
     runs-on: macos-latest
-    timeout-minutes: 60
-    permissions:
-      contents: write
-    env:
-      CGO_ENABLED: "1"
-      MACOSX_DEPLOYMENT_TARGET: "13.0"
-      AGYMATE_CODESIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.tag || github.ref }}
 
-      - uses: actions/setup-go@v5
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
-          go-version-file: go.mod
-          cache: true
+          components: clippy
 
-      - name: Verify embedded MCP App asset exists
-        run: test -s internal/mcpapp/dist/app.html
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
 
-      - name: Go vet (macOS)
-        run: go vet ./...
-
-      - name: Go test (-race, macOS)
-        run: |
-          SDK_VER="$(xcrun --show-sdk-version 2>/dev/null || echo 13.0)"
-          CGO_LDFLAGS="-O2 -g -mmacosx-version-min=${SDK_VER}" go test -race -count=1 ./...
-
-      - name: Resolve release tag and version
+      - name: Resolve and verify release version
+        id: meta
         env:
           INPUT_TAG: ${{ inputs.tag }}
         run: |
+          VER="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [ -z "$VER" ]; then
+            echo "error: failed to parse version from Cargo.toml" >&2
+            exit 1
+          fi
           if [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
           elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF_NAME}"
-          else
-            VER_FILE="$(sed -n 's/^[[:space:]]*Version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' internal/version/version.go | head -n 1)"
-            if [ -z "$VER_FILE" ]; then
-              echo "error: failed to parse Version from internal/version/version.go" >&2
+            if [ "$TAG" != "v${VER}" ]; then
+              echo "error: tag ${TAG} != v${VER}" >&2
               exit 1
             fi
-            TAG="v${VER_FILE}"
+          else
+            TAG="v${VER}"
           fi
-          VER="${TAG#v}"
-          echo "Using release tag=${TAG}, version=${VER}"
-          {
-            echo "RELEASE_TAG=${TAG}"
-            echo "RELEASE_VER=${VER}"
-          } >> "$GITHUB_ENV"
+          make version-check
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
 
-      - name: Import Developer ID certificate (optional)
-        env:
-          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
-          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      - name: Clippy & tests
         run: |
-          if [ -z "$MACOS_CERTIFICATE_P12" ] || [ -z "$MACOS_CERTIFICATE_PASSWORD" ]; then
-            echo "Developer ID secrets not configured; using ad-hoc signing."
-            exit 0
-          fi
-          KEYCHAIN_PATH="$RUNNER_TEMP/agymate-signing.keychain-db"
-          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
-          echo "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
-          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
-          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" >/dev/null
-          security list-keychains -d user -s "$KEYCHAIN_PATH"
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
 
-      - name: Build, package, notarize (optional), and checksum AgyMate.app (arm64 & amd64)
+  build-cli:
+    needs: [verify]
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            goos: darwin
+            goarch: arm64
+            ext: tar.gz
+            bin: agymate
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            goos: linux
+            goarch: amd64
+            ext: tar.gz
+            bin: agymate
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            goos: windows
+            goarch: amd64
+            ext: zip
+            bin: agymate.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build CLI release
+        shell: bash
         env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          AGYMATE_GIT_COMMIT: ${{ github.sha }}
+        run: |
+          cargo build --release --target ${{ matrix.target }} -p agymate-cli
+          mkdir -p dist/stage
+          cp target/${{ matrix.target }}/release/${{ matrix.bin }} dist/stage/${{ matrix.bin }}
+          VER="${{ needs.verify.outputs.version }}"
+          ARCHIVE="agymate_${VER}_${{ matrix.goos }}_${{ matrix.goarch }}.${{ matrix.ext }}"
+          if [ "${{ matrix.ext }}" = "tar.gz" ]; then
+            tar -czf "dist/${ARCHIVE}" -C dist/stage "${{ matrix.bin }}"
+          else
+            7z a "dist/${ARCHIVE}" "./dist/stage/${{ matrix.bin }}"
+          fi
+
+      - name: Upload CLI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cli-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/agymate_*
+
+  build-macos-app:
+    needs: [verify]
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Native Shell CLI (nsh)
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Package AgyMate.app (macOS arm64)
+        env:
+          AGYMATE_CODESIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
         run: |
           set -eo pipefail
+          SIGN_ID="${AGYMATE_CODESIGN_IDENTITY:--}"
+          nsh package --target macos --sign "$SIGN_ID"
           mkdir -p dist
-          for ARCH in arm64 amd64; do
-            echo "==> Building AgyMate.app for darwin/${ARCH} (v${RELEASE_VER})"
-            GOARCH="$ARCH" make build-app VERSION="$RELEASE_VER"
-            ZIP_NAME="AgyMate_${RELEASE_VER}_darwin_${ARCH}.zip"
-            ZIP_PATH="dist/${ZIP_NAME}"
-            rm -f "$ZIP_PATH" "${ZIP_PATH}.sha256"
-            ditto -c -k --sequesterRsrc --keepParent bin/AgyMate.app "$ZIP_PATH"
+          VER="${{ needs.verify.outputs.version }}"
+          ZIP_NAME="AgyMate_${VER}_darwin_arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent .nsh/out/AgyMate.app "dist/${ZIP_NAME}"
+          (cd dist && shasum -a 256 "${ZIP_NAME}" > "${ZIP_NAME}.sha256")
 
-            if [ -n "$APPLE_ID" ] && [ -n "$APPLE_TEAM_ID" ] && [ -n "$APPLE_APP_PASSWORD" ] && [ -n "$AGYMATE_CODESIGN_IDENTITY" ]; then
-              xcrun notarytool submit "$ZIP_PATH" \
-                --apple-id "$APPLE_ID" \
-                --team-id "$APPLE_TEAM_ID" \
-                --password "$APPLE_APP_PASSWORD" \
-                --wait
-              xcrun stapler staple bin/AgyMate.app
-              rm -f "$ZIP_PATH"
-              ditto -c -k --sequesterRsrc --keepParent bin/AgyMate.app "$ZIP_PATH"
-            else
-              echo "Notarization credentials not configured; skipping notarization for ${ARCH}."
-            fi
+      - name: Upload macOS App artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-darwin-arm64
+          path: dist/AgyMate_*
 
-            (cd dist && shasum -a 256 "$ZIP_NAME" > "${ZIP_NAME}.sha256")
-          done
-          ls -lh dist/
+  publish:
+    needs: [verify, build-cli, build-macos-app]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.verify.outputs.tag }}
 
-      - name: Attach AgyMate.app archives to GitHub Release
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums and publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.verify.outputs.tag }}
         run: |
-          gh release upload "$RELEASE_TAG" \
-            "dist/AgyMate_${RELEASE_VER}_darwin_arm64.zip" \
-            "dist/AgyMate_${RELEASE_VER}_darwin_arm64.zip.sha256" \
-            "dist/AgyMate_${RELEASE_VER}_darwin_amd64.zip" \
-            "dist/AgyMate_${RELEASE_VER}_darwin_amd64.zip.sha256" \
-            --clobber
+          set -eo pipefail
+          cd dist
+          rm -f checksums.txt
+          sha256sum agymate_* AgyMate_*.zip > checksums.txt
+          cat checksums.txt
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" * --clobber
+          else
+            gh release create "$TAG" * \
+              --title "AgyMate ${TAG} (Pure Rust + Native Shell)" \
+              --generate-notes
+          fi

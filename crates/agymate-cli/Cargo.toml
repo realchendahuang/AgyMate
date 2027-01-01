@@ -1,0 +1,31 @@
+[package]
+name = "agymate-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "agymate"
+path = "src/main.rs"
+
+[dependencies]
+agymate-core.workspace = true
+agymate-rpc.workspace = true
+agymate-instances.workspace = true
+agymate-telemetry.workspace = true
+agymate-cdp.workspace = true
+agymate-ops.workspace = true
+agymate-dock.workspace = true
+agymate-hub.workspace = true
+agymate-mcpapp.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

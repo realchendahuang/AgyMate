@@ -1,0 +1,15 @@
+{
+  "name": "AgyMate",
+  "localizedNames": {
+    "zh-Hans": "AgyMate",
+    "en": "AgyMate"
+  },
+  "id": "io.agymate.app",
+  "version": "0.18.0",
+  "build": 180,
+  "icon": "crates/agymate-app/assets/icon.png",
+  "rust": "crates/agymate-app",
+  "root": "App",
+  "theme": "crates/agymate-app/theme.json",
+  "appearance": "system"
+}

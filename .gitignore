@@ -1,15 +1,14 @@
-/bin/
+/target/
+/.nsh/
 /dist/
-*.app/
+/bin/
+/.gemini-task/
+/.gemini-swarm/
+node_modules/
 .DS_Store
 *.log
-mcpapp-ui/node_modules/
-
-# Agent orchestration memory & session transcripts (local only)
-orbital/
+*.swp
 AGENTS.md
-# Tone UI alignment cache
+orbital/
+.dotbox/
 .tone/
-# Local Dock / Swarm runtime task artifacts
-.gemini-task/
-.gemini-swarm/

@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  check:
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -24,64 +24,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Setup Bun
-        if: matrix.os == 'ubuntu-latest'
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: 1.4.4
-
-      - name: Verify embedded MCP App asset exists
-        run: test -s internal/mcpapp/dist/app.html
-
-      - name: Verify MCP App source/dist sync
+      - name: Install Linux GTK4 build deps
         if: matrix.os == 'ubuntu-latest'
         run: |
-          (cd mcpapp-ui && bun install --frozen-lockfile && bun run build)
-          git diff --exit-code -- internal/mcpapp/dist/app.html
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev pkg-config
 
-      - name: Verify go.mod/go.sum are tidy
-        if: matrix.os == 'ubuntu-latest'
-        run: go mod tidy -diff
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Verify embedded assets exist
+        run: |
+          test -s crates/agymate-mcpapp/assets/app.html
+          test -s crates/agymate-cdp/assets/hud.js
+          test -s crates/agymate-app/theme.json
 
       - name: Check version consistency
-        if: matrix.os == 'ubuntu-latest'
         run: make version-check
 
-      - name: Check gofmt
-        if: matrix.os == 'ubuntu-latest'
-        run: |
-          UNFORMATTED="$(gofmt -l cmd internal)"
-          if [ -n "$UNFORMATTED" ]; then
-            echo "Unformatted Go files:" >&2
-            echo "$UNFORMATTED" >&2
-            exit 1
-          fi
+      - name: Cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Go vet
-        run: go vet ./...
+      - name: Cargo test
+        run: cargo test --workspace
 
-      - name: Go test (-race)
-        run: |
-          if [ "${{ runner.os }}" = "macOS" ]; then
-            SDK_VER="$(xcrun --show-sdk-version 2>/dev/null || echo 13.0)"
-            CGO_LDFLAGS="-O2 -g -mmacosx-version-min=${SDK_VER}" go test -race -count=1 ./...
-          else
-            go test -race -count=1 ./...
-          fi
-
-      - name: Build macOS desktop companion (compile check)
-        if: matrix.os == 'macos-latest'
-        run: MACOSX_DEPLOYMENT_TARGET=13.0 CGO_ENABLED=1 go build -o /dev/null ./cmd/agymate-desktop
-
-      - name: Cross-compile Pure Go (CGO_ENABLED=0) matrix
-        if: matrix.os == 'ubuntu-latest'
-        run: make cross-check
-
-      - name: Check JS syntax
-        if: matrix.os == 'ubuntu-latest'
-        run: make js-check
+      - name: Build CLI release check
+        run: cargo build --release -p agymate-cli

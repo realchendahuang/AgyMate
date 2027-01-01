@@ -1,0 +1,21 @@
+[package]
+name = "agymate-cdp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+agymate-core.workspace = true
+agymate-instances.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+tracing.workspace = true
+url.workspace = true
