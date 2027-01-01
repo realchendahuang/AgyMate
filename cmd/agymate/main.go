@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -67,11 +68,38 @@ func buildRootCmd() *cobra.Command {
 	return root
 }
 
+type exitCodeError struct {
+	code    int
+	printed bool
+	err     error
+}
+
+func (e *exitCodeError) Error() string {
+	if e == nil || e.err == nil {
+		return ""
+	}
+	return e.err.Error()
+}
+
+func (e *exitCodeError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.err
+}
+
 func main() {
 	doctor.SetEmbeddedPluginFS(agymate.AntigravityPluginFS())
 	root := buildRootCmd()
 
 	if err := root.Execute(); err != nil {
+		var ec *exitCodeError
+		if errors.As(err, &ec) {
+			if !ec.printed && ec.Error() != "" {
+				fmt.Fprintln(os.Stderr, ec.Error())
+			}
+			os.Exit(ec.code)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -56,13 +57,7 @@ func runDockFleetStatus(asJSON bool) error {
 }
 
 func newDockManagerFromConfig(cfg config.Config) *dock.Manager {
-	autoRestart := cfg.Dock.AutoRestart
-	return dock.NewManager(dock.EngineConfig{
-		StateDir:        cfg.Dock.StateDir,
-		ParentRoots:     cfg.Dock.ParentRoots,
-		MaxIdlePerMount: cfg.Dock.MaxIdlePerMount,
-		AutoRestart:     &autoRestart,
-	})
+	return dock.NewManager(dockEngineConfigFromConfig(cfg))
 }
 
 func readBatchSpec(path string) ([]byte, string, error) {
@@ -112,6 +107,9 @@ func startBatchViaHub(cfg config.Config, spec dock.BatchSpec) (dock.BatchManifes
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
 	if resp.StatusCode != http.StatusAccepted && resp.StatusCode != http.StatusOK {
+		if be := parseDispatchBlockedJSON(raw); be != nil {
+			return dock.BatchManifest{}, dock.BatchStatus{}, be
+		}
 		return dock.BatchManifest{}, dock.BatchStatus{}, fmt.Errorf("Hub 返回 %d：%s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	var out struct {
@@ -163,10 +161,23 @@ func fetchBatchViaHub(cfg config.Config, batchID string, wait bool, timeout time
 	return out.Status, nil
 }
 
+func printBatchOverflowNotice(w io.Writer, manifest dock.BatchManifest) {
+	if len(manifest.OverflowTasks) == 0 {
+		return
+	}
+	notice := strings.TrimSpace(manifest.OverflowNotice)
+	if notice == "" {
+		notice = fmt.Sprintf("[FALLBACK_TO_NATIVE_SWARM] Gemini.app 槽位不足，%d 个溢出任务请立即使用原生 /swarm 或 invoke_subagent 并行接管。", len(manifest.OverflowTasks))
+	}
+	fmt.Fprintln(w, notice)
+	fmt.Fprintf(w, "overflow_tasks (%d): %s\n", len(manifest.OverflowTasks), strings.Join(manifest.OverflowTasks, ", "))
+}
+
 func cmdDockBatch() *cobra.Command {
 	var (
 		specPath      string
 		maxConcurrent int
+		onFull        string
 		watch         bool
 		local         bool
 		asJSON        bool
@@ -175,7 +186,7 @@ func cmdDockBatch() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "batch",
 		Short: "按 JSON 规格并发派发一批任务（原生 Go 引擎，默认交给 Hub 托管）",
-		RunE: func(_ *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			raw, baseDir, err := readBatchSpec(specPath)
 			if err != nil {
 				return fmt.Errorf("读取 batch 规格失败：%w", err)
@@ -187,16 +198,27 @@ func cmdDockBatch() *cobra.Command {
 			if maxConcurrent > 0 {
 				spec.MaxConcurrent = maxConcurrent
 			}
+			if strings.TrimSpace(onFull) != "" {
+				spec.OnFull = strings.TrimSpace(onFull)
+			}
 			resolveBatchBriefPaths(&spec, baseDir)
+
+			out := cmd.OutOrStdout()
+			errOut := cmd.ErrOrStderr()
 
 			if local {
 				mgr := newDockManagerFromConfig(loadCfg())
 				manifest, err := mgr.StartBatch(context.Background(), spec)
 				if err != nil {
+					var be *dock.DispatchBlockedError
+					if errors.As(err, &be) {
+						return renderDispatchBlockedError(be, asJSON, out, errOut)
+					}
 					return err
 				}
+				printBatchOverflowNotice(errOut, manifest)
 				if !asJSON {
-					fmt.Printf("batch %s 已启动（%d 任务）\n", manifest.BatchID, len(manifest.Tasks))
+					fmt.Fprintf(out, "batch %s 已启动（%d 任务）\n", manifest.BatchID, len(manifest.Tasks))
 				}
 				if watch {
 					status, werr := mgr.WatchBatch(context.Background(), manifest.BatchID, timeout)
@@ -204,12 +226,12 @@ func cmdDockBatch() *cobra.Command {
 						return werr
 					}
 					if asJSON {
-						printJSON(status)
+						writeJSON(out, status)
 					} else {
 						printBatchStatus(status)
 					}
 				} else if asJSON {
-					printJSON(manifest)
+					writeJSON(out, manifest)
 				}
 				return nil
 			}
@@ -217,12 +239,17 @@ func cmdDockBatch() *cobra.Command {
 			cfg := loadCfg()
 			manifest, status, err := startBatchViaHub(cfg, spec)
 			if err != nil {
+				var be *dock.DispatchBlockedError
+				if errors.As(err, &be) {
+					return renderDispatchBlockedError(be, asJSON, out, errOut)
+				}
 				return err
 			}
+			printBatchOverflowNotice(errOut, manifest)
 			if asJSON {
-				printJSON(map[string]any{"batch": manifest, "status": status})
+				writeJSON(out, map[string]any{"batch": manifest, "status": status})
 			} else {
-				fmt.Printf("batch %s 已交给 Hub（%d 任务，并发上限 %d）\n", manifest.BatchID, len(manifest.Tasks), manifest.MaxConcurrent)
+				fmt.Fprintf(out, "batch %s 已交给 Hub（%d 任务，并发上限 %d）\n", manifest.BatchID, len(manifest.Tasks), manifest.MaxConcurrent)
 			}
 			if watch {
 				finalStatus, werr := fetchBatchViaHub(cfg, manifest.BatchID, true, timeout)
@@ -230,7 +257,7 @@ func cmdDockBatch() *cobra.Command {
 					return werr
 				}
 				if asJSON {
-					printJSON(finalStatus)
+					writeJSON(out, finalStatus)
 				} else {
 					printBatchStatus(finalStatus)
 				}
@@ -240,6 +267,7 @@ func cmdDockBatch() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&specPath, "spec", "", "batch JSON 规格文件路径或 '-'（标准输入）")
 	cmd.Flags().IntVar(&maxConcurrent, "max-concurrent", 0, "最大并发任务数（默认 4，上限 15）")
+	cmd.Flags().StringVar(&onFull, "on-full", "", "槽位满载策略覆盖（fallback=溢出任务回退原生 / queue=排队等待）")
 	cmd.Flags().BoolVar(&watch, "watch", false, "启动后阻塞等待整批任务结束")
 	cmd.Flags().BoolVar(&local, "local", false, "在本进程运行（不经过 Hub；进程退出会中断调度）")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 输出")

@@ -91,11 +91,11 @@ func TestDockOccamLayeringAndHiddenCommands(t *testing.T) {
 			visibleSet[sub.Name()] = true
 		}
 	}
-	if visible > 20 {
-		t.Fatalf("expected <= 20 visible dock subcommands after Occam layering, got %d (%v)", visible, visibleSet)
+	if visible > 24 {
+		t.Fatalf("expected <= 24 visible dock subcommands after Occam layering, got %d (%v)", visible, visibleSet)
 	}
 	coreVisible := []string{
-		"run", "status", "check", "batch", "watch", "peek", "steer", "cancel",
+		"run", "mode", "on", "off", "auto", "status", "check", "batch", "watch", "peek", "steer", "cancel",
 		"gc", "perf", "chat", "media", "install-shim",
 		"install-shell-mcp", "guardian", "mcp", "shell-mcp", "debug",
 	}

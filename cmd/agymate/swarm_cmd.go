@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -111,15 +113,27 @@ func cmdSwarmValidate() *cobra.Command {
 	return cmd
 }
 
+func printSwarmOverflowNotice(w io.Writer, state dock.SwarmRunState) {
+	if len(state.OverflowNodes) == 0 {
+		return
+	}
+	notice := strings.TrimSpace(state.OverflowNotice)
+	if notice == "" {
+		notice = fmt.Sprintf("[FALLBACK_TO_NATIVE_SWARM] Gemini.app 槽位不足，%d 个溢出节点请立即使用原生 /swarm 或 invoke_subagent 并行接管。", len(state.OverflowNodes))
+	}
+	fmt.Fprintln(w, notice)
+	fmt.Fprintf(w, "overflow_nodes (%d): %s\n", len(state.OverflowNodes), strings.Join(state.OverflowNodes, ", "))
+}
+
 func cmdSwarmRun() *cobra.Command {
-	var runID, projectRoot, backend string
+	var runID, projectRoot, backend, onFull string
 	var maxConcurrent int
 	var dryRun, resume, asJSON bool
 	cmd := &cobra.Command{
 		Use:   "run <plan.json>",
 		Short: "按 DAG 波次执行 plan",
 		Args:  cobra.ExactArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) error {
 			plan, err := dock.LoadSwarmPlan(args[0])
 			if err != nil {
 				return err
@@ -133,10 +147,22 @@ func cmdSwarmRun() *cobra.Command {
 			if maxConcurrent > 0 {
 				plan.MaxConcurrent = maxConcurrent
 			}
+			if strings.TrimSpace(onFull) != "" {
+				plan.OnFull = strings.TrimSpace(onFull)
+			}
+			out := cmd.OutOrStdout()
+			errOut := cmd.ErrOrStderr()
 			mgr := newDockManagerFromConfig(loadCfg())
 			state, err := mgr.RunSwarm(context.Background(), plan, runID, resume, dryRun)
+			if err != nil {
+				var be *dock.DispatchBlockedError
+				if errors.As(err, &be) {
+					return renderDispatchBlockedError(be, asJSON, out, errOut)
+				}
+			}
+			printSwarmOverflowNotice(errOut, state)
 			if asJSON {
-				printJSON(state)
+				writeJSON(out, state)
 			} else if err == nil {
 				printSwarmState(state)
 			}
@@ -147,6 +173,7 @@ func cmdSwarmRun() *cobra.Command {
 	cmd.Flags().StringVar(&projectRoot, "project-root", "", "覆盖 plan.project_root")
 	cmd.Flags().StringVar(&backend, "backend", "", "覆盖默认执行后端（auto|gemini-app|windows-uia|gemini-cli|claude|codex|api）")
 	cmd.Flags().IntVar(&maxConcurrent, "max-concurrent", 0, "覆盖并发上限（上限 15）")
+	cmd.Flags().StringVar(&onFull, "on-full", "", "槽位满载策略覆盖（fallback=溢出节点回退原生 / queue=排队等待）")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "只生成状态，不派发")
 	cmd.Flags().BoolVar(&resume, "resume", false, "跳过已完成节点")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 输出")

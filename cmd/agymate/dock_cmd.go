@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"sort"
@@ -16,16 +17,24 @@ import (
 
 	"github.com/realchendahuang/AgyMate/internal/config"
 	"github.com/realchendahuang/AgyMate/internal/dock"
+	"github.com/realchendahuang/AgyMate/internal/hubclient"
 )
 
-func newDockEngineFromConfig(cfg config.Config) *dock.Engine {
+func dockEngineConfigFromConfig(cfg config.Config) dock.EngineConfig {
 	autoRestart := cfg.Dock.AutoRestart
-	return dock.NewEngine(dock.EngineConfig{
-		StateDir:        cfg.Dock.StateDir,
-		ParentRoots:     cfg.Dock.ParentRoots,
-		MaxIdlePerMount: cfg.Dock.MaxIdlePerMount,
-		AutoRestart:     &autoRestart,
-	})
+	return dock.EngineConfig{
+		StateDir:           cfg.Dock.StateDir,
+		ParentRoots:        cfg.Dock.ParentRoots,
+		MaxIdlePerMount:    cfg.Dock.MaxIdlePerMount,
+		AutoRestart:        &autoRestart,
+		OffloadMode:        cfg.Dock.OffloadMode,
+		SlotOverflowPolicy: cfg.Dock.SlotOverflowPolicy,
+		MaxRunning:         cfg.Dock.MaxRunning,
+	}
+}
+
+func newDockEngineFromConfig(cfg config.Config) *dock.Engine {
+	return dock.NewEngine(dockEngineConfigFromConfig(cfg))
 }
 
 func cmdDock() *cobra.Command {
@@ -42,6 +51,10 @@ func cmdDock() *cobra.Command {
 	root.AddCommand(
 		// 核心高频命令（agymate dock --help 首屏可见）
 		cmdDockRun(),
+		cmdDockMode(),
+		cmdDockOn(),
+		cmdDockOff(),
+		cmdDockAuto(),
 		cmdDockStatus(),
 		cmdDockCheck(),
 		cmdDockBatch(),
@@ -170,12 +183,14 @@ func cmdDockRun() *cobra.Command {
 		attachments     []string
 		chatMode        bool
 		newConv         bool
+		onFull          string
+		forceOffload    bool
 		asJSON          bool
 	)
 	cmd := &cobra.Command{
 		Use:   "run",
 		Short: "派发任务/对话/媒体给 Gemini.app（或传 --conv-id 追问），默认等待 result.md 末行 DONE",
-		Run: func(_ *cobra.Command, _ []string) {
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			cfg := loadCfg()
 			eng := newDockEngineFromConfig(cfg)
 			if timeoutMin == 0 {
@@ -188,6 +203,9 @@ func cmdDockRun() *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
 
+			out := cmd.OutOrStdout()
+			errOut := cmd.ErrOrStderr()
+
 			mode = strings.ToLower(strings.TrimSpace(mode))
 			if chatMode || mode == "chat" {
 				res := eng.RunChat(ctx, dock.ChatOptions{
@@ -196,24 +214,24 @@ func cmdDockRun() *cobra.Command {
 					Attachments: attachments, TimeoutMin: timeoutMin, NewConv: newConv,
 				})
 				if asJSON {
-					printJSON(res)
+					writeJSON(out, res)
 					if res.ExitCode != dock.ExitOK {
-						os.Exit(res.ExitCode)
+						return &exitCodeError{code: res.ExitCode, printed: true}
 					}
-					return
+					return nil
 				}
 				if res.ExitCode == dock.ExitOK {
 					if res.OutPath != "" {
-						fmt.Println(res.OutPath)
+						fmt.Fprintln(out, res.OutPath)
 					} else {
-						fmt.Println(res.ReplyText)
+						fmt.Fprintln(out, res.ReplyText)
 					}
-					return
+					return nil
 				}
 				if res.Error != "" {
-					fmt.Fprintf(os.Stderr, "错误（退出码 %d）：%s\n", res.ExitCode, res.Error)
+					fmt.Fprintf(errOut, "错误（退出码 %d）：%s\n", res.ExitCode, res.Error)
 				}
-				os.Exit(res.ExitCode)
+				return &exitCodeError{code: res.ExitCode, printed: true}
 			}
 			if mode == "image" || mode == "video" || mode == "music" {
 				res := eng.RunMedia(ctx, dock.MediaOptions{
@@ -222,23 +240,23 @@ func cmdDockRun() *cobra.Command {
 					Attachments: attachments, TimeoutMin: timeoutMin, NewConv: newConv,
 				})
 				if asJSON {
-					printJSON(res)
+					writeJSON(out, res)
 					if res.ExitCode != dock.ExitOK {
-						os.Exit(res.ExitCode)
+						return &exitCodeError{code: res.ExitCode, printed: true}
 					}
-					return
+					return nil
 				}
 				if res.ExitCode == dock.ExitOK {
-					fmt.Printf("media %s -> %s\n", mode, res.OutDir)
+					fmt.Fprintf(out, "media %s -> %s\n", mode, res.OutDir)
 					for _, f := range res.Files {
-						fmt.Printf("  - %s\n", f)
+						fmt.Fprintf(out, "  - %s\n", f)
 					}
-					return
+					return nil
 				}
 				if res.Error != "" {
-					fmt.Fprintf(os.Stderr, "错误（退出码 %d）：%s\n", res.ExitCode, res.Error)
+					fmt.Fprintf(errOut, "错误（退出码 %d）：%s\n", res.ExitCode, res.Error)
 				}
-				os.Exit(res.ExitCode)
+				return &exitCodeError{code: res.ExitCode, printed: true}
 			}
 
 			res := eng.Run(ctx, dock.RunOptions{
@@ -264,22 +282,10 @@ func cmdDockRun() *cobra.Command {
 				Model:           model,
 				Attachments:     attachments,
 				NewConv:         newConv,
+				OnFull:          onFull,
+				ForceOffload:    forceOffload,
 			})
-			if asJSON {
-				printJSON(res)
-				if res.ExitCode != dock.ExitOK {
-					os.Exit(res.ExitCode)
-				}
-				return
-			}
-			if res.ExitCode == dock.ExitOK {
-				fmt.Println(res.ResultPath)
-				return
-			}
-			if res.Error != "" {
-				fmt.Fprintf(os.Stderr, "错误（退出码 %d）：%s\n", res.ExitCode, res.Error)
-			}
-			os.Exit(res.ExitCode)
+			return renderDockRunResult(res, asJSON, out, errOut)
 		},
 	}
 	cmd.Flags().StringVar(&dir, "dir", "", "目标项目文件夹绝对路径")
@@ -308,6 +314,8 @@ func cmdDockRun() *cobra.Command {
 	cmd.Flags().StringArrayVar(&attachments, "attach", nil, "附件路径（可重复）")
 	cmd.Flags().BoolVar(&chatMode, "chat", false, "轻量对话模式（等价于 --mode chat）")
 	cmd.Flags().BoolVar(&newConv, "new-conv", false, "强制新建对话")
+	cmd.Flags().StringVar(&onFull, "on-full", "", "槽位满载策略覆盖（fallback=立即回退原生 / queue=排队等待）")
+	cmd.Flags().BoolVar(&forceOffload, "force-offload", false, "忽略 auto/off 下放开关强制下放给 Gemini.app")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 输出")
 	return cmd
 }
@@ -363,11 +371,7 @@ func runDockStatus(showAll, asJSON, fleetMode bool) error {
 		return runDockFleetStatus(asJSON)
 	}
 	cfg := loadCfg()
-	mgr := dock.NewManager(dock.EngineConfig{
-		StateDir:        cfg.Dock.StateDir,
-		ParentRoots:     cfg.Dock.ParentRoots,
-		MaxIdlePerMount: cfg.Dock.MaxIdlePerMount,
-	})
+	mgr := newDockManagerFromConfig(cfg)
 	snap := mgr.Snapshot(context.Background(), false)
 	if asJSON {
 		printJSON(snap)
@@ -1157,4 +1161,317 @@ func maxExit(code, fallback int) int {
 		return code
 	}
 	return fallback
+}
+
+var quitGeminiAppFn = dock.QuitGeminiApp
+
+type dockModeStatus struct {
+	OffloadMode        string `json:"offloadMode"`
+	AppRunning         bool   `json:"appRunning"`
+	SlotOverflowPolicy string `json:"slotOverflowPolicy"`
+	MaxRunning         int    `json:"maxRunning"`
+	SlotsRunning       int    `json:"slotsRunning"`
+	SlotsAvailable     int    `json:"slotsAvailable"`
+	EffectiveTarget    string `json:"effectiveTarget"`
+	HubSynced          bool   `json:"hubSynced,omitempty"`
+	AppQuit            bool   `json:"appQuit,omitempty"`
+}
+
+func writeJSON(w io.Writer, v any) {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	_ = enc.Encode(v)
+}
+
+func buildDockModeStatus(eng *dock.Engine) dockModeStatus {
+	offloadMode := eng.OffloadMode()
+	appRunning := eng.IsAppRunning()
+	overflowPolicy := eng.SlotOverflowPolicy("")
+	running, maxR, avail := eng.SlotCapacity()
+	effectiveTarget := "native"
+	if offloadMode == dock.OffloadModeOn || (offloadMode == dock.OffloadModeAuto && appRunning) {
+		effectiveTarget = "gemini_app"
+	}
+	return dockModeStatus{
+		OffloadMode:        offloadMode,
+		AppRunning:         appRunning,
+		SlotOverflowPolicy: overflowPolicy,
+		MaxRunning:         maxR,
+		SlotsRunning:       running,
+		SlotsAvailable:     avail,
+		EffectiveTarget:    effectiveTarget,
+	}
+}
+
+func syncDockModeToHub(ctx context.Context, cfg config.Config) bool {
+	if strings.TrimSpace(cfg.ListenAddr) == "" {
+		return false
+	}
+	c := hubclient.NewWithOptions(hubclient.Options{
+		ListenAddr: cfg.ListenAddr,
+		Timeout:    1500 * time.Millisecond,
+	})
+	modePayload := map[string]any{
+		"offloadMode":        cfg.Dock.OffloadMode,
+		"slotOverflowPolicy": cfg.Dock.SlotOverflowPolicy,
+		"maxRunning":         cfg.Dock.MaxRunning,
+	}
+	if err := c.PostJSON(ctx, "/api/dock/mode", modePayload, nil); err == nil {
+		return true
+	} else if _, isStatus := hubclient.IsStatusError(err); !isStatus {
+		return false
+	}
+	cfgPayload := map[string]any{
+		"dock": map[string]any{
+			"enabled":            cfg.Dock.Enabled,
+			"offloadMode":        cfg.Dock.OffloadMode,
+			"slotOverflowPolicy": cfg.Dock.SlotOverflowPolicy,
+			"maxRunning":         cfg.Dock.MaxRunning,
+		},
+	}
+	return c.PutJSON(ctx, "/api/config", cfgPayload, nil) == nil
+}
+
+func runDockMode(cmd *cobra.Command, modeArg, overflowArg string, overflowSet bool, maxRunningArg int, maxRunningSet, quitApp, asJSON bool) error {
+	out := cmd.OutOrStdout()
+	errOut := cmd.ErrOrStderr()
+
+	normMode := ""
+	if strings.TrimSpace(modeArg) != "" {
+		switch strings.ToLower(strings.TrimSpace(modeArg)) {
+		case dock.OffloadModeAuto, dock.OffloadModeOn, dock.OffloadModeOff:
+			normMode = strings.ToLower(strings.TrimSpace(modeArg))
+		default:
+			return fmt.Errorf("无效的下放模式 %q，仅支持 auto | on | off", modeArg)
+		}
+	}
+
+	normOverflow := ""
+	if overflowSet {
+		switch strings.ToLower(strings.TrimSpace(overflowArg)) {
+		case dock.OverflowPolicyFallback, dock.OverflowPolicyQueue:
+			normOverflow = strings.ToLower(strings.TrimSpace(overflowArg))
+		default:
+			return fmt.Errorf("无效的溢出策略 %q，仅支持 fallback | queue", overflowArg)
+		}
+	}
+
+	if maxRunningSet {
+		if maxRunningArg < 1 || maxRunningArg > dock.GeminiAppMaxRunningTasks {
+			return fmt.Errorf("无效的 --max-running=%d，有效范围为 1..%d", maxRunningArg, dock.GeminiAppMaxRunningTasks)
+		}
+	}
+
+	mutating := normMode != "" || overflowSet || maxRunningSet || quitApp
+	var cfg config.Config
+	var err error
+	hubSynced := false
+	appQuit := false
+
+	if mutating {
+		cfg, err = loadCfgStrict()
+		if err != nil {
+			return err
+		}
+		if normMode != "" {
+			cfg.Dock.OffloadMode = normMode
+			cfg.Dock.Enabled = normMode != config.DockOffloadOff
+		}
+		if overflowSet {
+			cfg.Dock.SlotOverflowPolicy = normOverflow
+		}
+		if maxRunningSet {
+			cfg.Dock.MaxRunning = maxRunningArg
+		}
+		if err := config.Save(cfg); err != nil {
+			return fmt.Errorf("保存配置失败：%w", err)
+		}
+		if quitApp && cfg.Dock.OffloadMode == dock.OffloadModeOff {
+			qctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			qerr := quitGeminiAppFn(qctx)
+			cancel()
+			if qerr != nil {
+				fmt.Fprintf(errOut, "警告：温和退出 Gemini.app 失败：%v\n", qerr)
+			} else {
+				appQuit = true
+			}
+		}
+		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		hubSynced = syncDockModeToHub(sctx, cfg)
+		cancel()
+	} else {
+		cfg = loadCfg()
+	}
+
+	eng := newDockEngineFromConfig(cfg)
+	status := buildDockModeStatus(eng)
+	status.HubSynced = hubSynced
+	status.AppQuit = appQuit
+
+	if asJSON {
+		writeJSON(out, status)
+		return nil
+	}
+	fmt.Fprintf(out, "offloadMode:        %s (effectiveTarget: %s)\n", status.OffloadMode, status.EffectiveTarget)
+	fmt.Fprintf(out, "appRunning:         %v\n", status.AppRunning)
+	fmt.Fprintf(out, "slotOverflowPolicy: %s\n", status.SlotOverflowPolicy)
+	fmt.Fprintf(out, "slots:              %d/%d running (%d available)\n", status.SlotsRunning, status.MaxRunning, status.SlotsAvailable)
+	if status.AppQuit {
+		fmt.Fprintln(out, "appQuit:            已请求温和退出 Gemini.app")
+	}
+	if status.HubSynced {
+		fmt.Fprintln(out, "hubSynced:          已热更新本地 Hub")
+	}
+	return nil
+}
+
+func cmdDockMode() *cobra.Command {
+	var (
+		overflow   string
+		maxRunning int
+		quitApp    bool
+		asJSON     bool
+	)
+	cmd := &cobra.Command{
+		Use:   "mode [auto|on|off]",
+		Short: "查看或切换 Gemini.app 三态下放开关（auto|on|off）与满载溢出策略",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			modeArg := ""
+			if len(args) == 1 {
+				modeArg = args[0]
+			}
+			return runDockMode(
+				cmd,
+				modeArg,
+				overflow,
+				cmd.Flags().Changed("overflow"),
+				maxRunning,
+				cmd.Flags().Changed("max-running"),
+				quitApp,
+				asJSON,
+			)
+		},
+	}
+	cmd.Flags().StringVar(&overflow, "overflow", "", "槽位满载策略（fallback|queue）")
+	cmd.Flags().IntVar(&maxRunning, "max-running", 0, "最大并行任务槽位数（1..15）")
+	cmd.Flags().BoolVar(&quitApp, "quit-app", false, "设为 off 时温和退出运行中的 Gemini.app")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
+	return cmd
+}
+
+func cmdDockOn() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "on",
+		Short: "强制开启 Gemini.app 下放（等价于 dock mode on）",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runDockMode(cmd, dock.OffloadModeOn, "", false, 0, false, false, asJSON)
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
+	return cmd
+}
+
+func cmdDockOff() *cobra.Command {
+	var quitApp, asJSON bool
+	cmd := &cobra.Command{
+		Use:   "off",
+		Short: "关闭 Gemini.app 下放并全部回退原生执行（等价于 dock mode off）",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runDockMode(cmd, dock.OffloadModeOff, "", false, 0, false, quitApp, asJSON)
+		},
+	}
+	cmd.Flags().BoolVar(&quitApp, "quit-app", false, "同时温和退出运行中的 Gemini.app")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
+	return cmd
+}
+
+func cmdDockAuto() *cobra.Command {
+	var asJSON bool
+	cmd := &cobra.Command{
+		Use:   "auto",
+		Short: "自动跟随 Gemini.app 运行状态决定是否下放（等价于 dock mode auto）",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return runDockMode(cmd, dock.OffloadModeAuto, "", false, 0, false, false, asJSON)
+		},
+	}
+	cmd.Flags().BoolVar(&asJSON, "json", false, "以 JSON 格式输出")
+	return cmd
+}
+
+func renderDockRunResult(res dock.RunResult, asJSON bool, stdout, stderr io.Writer) error {
+	if asJSON {
+		writeJSON(stdout, res)
+		if res.ExitCode != dock.ExitOK {
+			return &exitCodeError{code: res.ExitCode, printed: true}
+		}
+		return nil
+	}
+	if res.ExitCode == dock.ExitOK {
+		fmt.Fprintln(stdout, res.ResultPath)
+		return nil
+	}
+	if res.ExitCode == dock.ExitOffloadDisabled || res.ExitCode == dock.ExitSlotsFull {
+		if strings.TrimSpace(res.Error) != "" {
+			fmt.Fprintln(stderr, res.Error)
+		} else if res.ExitCode == dock.ExitOffloadDisabled {
+			fmt.Fprintln(stderr, "[FALLBACK_TO_NATIVE] Gemini.app 下放未启用，请改用原生模式执行。")
+		} else {
+			fmt.Fprintf(stderr, "[FALLBACK_TO_NATIVE_SWARM] Gemini.app 槽位已满（%d/%d），请改用原生 /swarm 或 invoke_subagent。\n", res.SlotsRunning, res.SlotsMax)
+		}
+		return &exitCodeError{code: res.ExitCode, printed: true}
+	}
+	if res.Error != "" {
+		fmt.Fprintf(stderr, "错误（退出码 %d）：%s\n", res.ExitCode, res.Error)
+	}
+	return &exitCodeError{code: res.ExitCode, printed: true}
+}
+
+func renderDispatchBlockedError(be *dock.DispatchBlockedError, asJSON bool, stdout, stderr io.Writer) error {
+	if be == nil {
+		return nil
+	}
+	code := be.ExitCode
+	if code == 0 {
+		code = dock.ExitOffloadDisabled
+	}
+	if asJSON {
+		writeJSON(stdout, be)
+		return &exitCodeError{code: code, printed: true, err: be}
+	}
+	msg := strings.TrimSpace(be.Message)
+	if msg == "" {
+		msg = be.Error()
+	}
+	if msg != "" {
+		fmt.Fprintln(stderr, msg)
+	}
+	if len(be.OverflowItems) > 0 {
+		fmt.Fprintf(stderr, "overflow_items (%d): %s\n", len(be.OverflowItems), strings.Join(be.OverflowItems, ", "))
+	}
+	return &exitCodeError{code: code, printed: true, err: be}
+}
+
+func parseDispatchBlockedJSON(raw []byte) *dock.DispatchBlockedError {
+	var direct dock.DispatchBlockedError
+	if err := json.Unmarshal(raw, &direct); err == nil && (direct.ExitCode == dock.ExitOffloadDisabled || direct.ExitCode == dock.ExitSlotsFull) {
+		return &direct
+	}
+	var wrapped struct {
+		Blocked *dock.DispatchBlockedError `json:"blocked"`
+		Error   *dock.DispatchBlockedError `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &wrapped); err == nil {
+		if wrapped.Blocked != nil && (wrapped.Blocked.ExitCode == dock.ExitOffloadDisabled || wrapped.Blocked.ExitCode == dock.ExitSlotsFull) {
+			return wrapped.Blocked
+		}
+		if wrapped.Error != nil && (wrapped.Error.ExitCode == dock.ExitOffloadDisabled || wrapped.Error.ExitCode == dock.ExitSlotsFull) {
+			return wrapped.Error
+		}
+	}
+	return nil
 }

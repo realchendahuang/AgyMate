@@ -173,6 +173,9 @@ case "$sub" in
   status|fleet-status)
     shift
     exec "$NATIVE" dock status --fleet "$@" ;;
+  mode|on|off|auto)
+    shift
+    exec "$NATIVE" dock "$sub" "$@" ;;
   swarm)
     shift
     exec "$NATIVE" swarm "$@" ;;
@@ -269,6 +272,10 @@ func dockShimScriptWindows(nativeBin string) string {
 		`)`,
 		`if /i "%SUB%"=="status" (set "TARGET=dock status --fleet" & goto :shift_exec)`,
 		`if /i "%SUB%"=="fleet-status" (set "TARGET=dock status --fleet" & goto :shift_exec)`,
+		`if /i "%SUB%"=="mode" (set "TARGET=dock mode" & goto :shift_exec)`,
+		`if /i "%SUB%"=="on" (set "TARGET=dock on" & goto :shift_exec)`,
+		`if /i "%SUB%"=="off" (set "TARGET=dock off" & goto :shift_exec)`,
+		`if /i "%SUB%"=="auto" (set "TARGET=dock auto" & goto :shift_exec)`,
 		`if /i "%SUB%"=="swarm" (set "TARGET=swarm" & goto :shift_exec)`,
 		`if /i "%SUB%"=="list-tools" (set "TARGET=dock list tools" & goto :shift_exec)`,
 		`if /i "%SUB%"=="list-models" (set "TARGET=dock list models" & goto :shift_exec)`,
