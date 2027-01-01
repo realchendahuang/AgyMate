@@ -206,6 +206,20 @@
         <button type="button" class="mnav-btn mnav-secondary tone-focus" data-view="settings">设置</button>
       </nav>
 
+      <!-- Sidecar Compact Offload Strip (visible only in sidecar-mode) -->
+      <div class="sidecar-dock-strip" id="sidecar-dock-strip" aria-label="Gemini.app 下放控制">
+        <span class="sidecar-dock-label">Gemini.app 下放</span>
+        <div class="sidecar-dock-controls">
+          <div class="segs compact" id="sidecar-dock-mode-seg" role="group" aria-label="下放模式">
+            <div class="thumb" aria-hidden="true"></div>
+            <button type="button" class="opt on" data-dock-mode="auto">自动</button>
+            <button type="button" class="opt" data-dock-mode="on">开</button>
+            <button type="button" class="opt" data-dock-mode="off">关</button>
+          </div>
+          <span class="dock-slot-counter mono" id="sidecar-dock-slots" data-no-i18n>0/15</span>
+        </div>
+      </div>
+
       <main class="view-scroll tone-scrollbar tone-vt-main" id="view-scroll">
         <!-- 视图 1：总览 -->
         <section class="view-panel" id="view-overview">
@@ -374,12 +388,24 @@
         <!-- 视图 3.5：子代理 (原生 Go 引擎) -->
         <section class="view-panel" id="view-dock" hidden>
           <div class="page-header actions-bar">
+            <div class="dock-offload-bar">
+              <div class="segs compact" id="dock-mode-seg" role="group" aria-label="下放模式">
+                <div class="thumb" aria-hidden="true"></div>
+                <button type="button" class="opt on" data-dock-mode="auto">自动跟随</button>
+                <button type="button" class="opt" data-dock-mode="on">强制开</button>
+                <button type="button" class="opt" data-dock-mode="off">关闭</button>
+              </div>
+              <span class="dock-slot-counter mono" id="dock-slot-counter" data-no-i18n>0/15</span>
+              <button type="button" class="text ghost" id="btn-dock-quit-app" hidden>关闭并退出 Gemini.app</button>
+            </div>
             <div class="page-header-actions">
               <button type="button" class="text" id="btn-dock-check">检测环境</button>
               <button type="button" class="text" id="btn-dock-prepare">预建槽位</button>
               <button type="button" class="text primary" id="btn-dock-dispatch">+ 派发任务</button>
             </div>
           </div>
+
+          <div class="dock-mode-note" id="dock-mode-note" hidden></div>
 
           <div id="dock-alert-banner" hidden></div>
 
@@ -709,6 +735,28 @@
                       <div class="name">启用子代理引擎</div>
                     </div>
                     <button type="button" class="switch" role="switch" aria-checked="false" id="cfg-dock-enabled"><i></i></button>
+                  </div>
+                  <div class="row pref stack-narrow">
+                    <div class="who">
+                      <div class="name">下放模式</div>
+                    </div>
+                    <button type="button" class="field" data-select="cfg-dock-offload-mode" id="cfg-dock-offload-mode">
+                      <span class="v">自动跟随 App</span>
+                      <span class="chev"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2.5 3.75 5 6.25 7.5 3.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </button>
+                  </div>
+                  <div class="row pref stack-narrow">
+                    <div class="who">
+                      <div class="name">槽位满处理策略</div>
+                    </div>
+                    <button type="button" class="field" data-select="cfg-dock-overflow" id="cfg-dock-overflow">
+                      <span class="v">吃满剩余槽位，超出立即转原生 Swarm</span>
+                      <span class="chev"><svg width="10" height="10" viewBox="0 0 10 10"><path d="M2.5 3.75 5 6.25 7.5 3.75" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    </button>
+                  </div>
+                  <div class="row pref">
+                    <div class="who"><div class="name">最大并发槽位上限</div></div>
+                    <input type="number" class="set-field" id="cfg-dock-maxrunning" min="1" max="15" value="15">
                   </div>
                   <div class="row pref stack-narrow">
                     <div class="who">

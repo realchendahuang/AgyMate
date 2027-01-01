@@ -963,6 +963,30 @@
     '次任务': 'tasks',
     '停工熔断': 'Paused (Circuit Breaker)',
     '主配额偏低，可将单测/文档/局部修改卸载至 Gemini.app 后台执行': 'Primary quota is low — offload tests, docs, or scoped edits to Gemini.app subagents',
+    'Gemini.app 下放控制': 'Gemini.app Offload Control',
+    'Gemini.app 下放': 'Gemini.app Offload',
+    '下放模式': 'Offload Mode',
+    '自动跟随': 'Auto',
+    '强制开': 'Force On',
+    '开': 'On',
+    '关': 'Off',
+    '关闭并退出 Gemini.app': 'Off & Quit Gemini.app',
+    '已关闭下放，原生 Swarm 优先': 'Offload disabled — native Swarm takes priority',
+    '当前走原生模式（Gemini.app 未运行）': 'Running in native mode (Gemini.app is not running)',
+    '自动跟随 App': 'Auto (Follow App)',
+    '强制开启': 'Force On',
+    '关闭（原生优先）': 'Off (Native Priority)',
+    '槽位满处理策略': 'Slot Overflow Policy',
+    '吃满剩余槽位，超出立即转原生 Swarm': 'Fill remaining slots, overflow to native Swarm',
+    '排队等待': 'Queue & Wait',
+    '最大并发槽位上限': 'Max Concurrent Slots',
+    '关闭下放并退出 Gemini.app': 'Disable Offload & Quit Gemini.app',
+    '将把下放模式切换为「关闭（原生优先）」并退出正在运行的 Gemini.app。': 'Switch offload mode to "Off (Native Priority)" and quit the running Gemini.app.',
+    '关闭并退出': 'Turn Off & Quit',
+    '已关闭下放并退出 Gemini.app': 'Offload disabled and Gemini.app quit',
+    '下放模式已切换为：自动跟随': 'Offload mode set to: Auto',
+    '下放模式已切换为：强制开': 'Offload mode set to: Force On',
+    '下放模式已切换为：关闭': 'Offload mode set to: Off',
   };
 
   // Dynamic regex patterns (zh-CN -> en)
@@ -1153,6 +1177,7 @@
     [/^(.+?)\s*·\s*([\d,]+) 次调用$/, '$1 · $2 calls'],
     [/^(.+?)（([\d,]+) 次调用）$/, '$1 ($2 calls)'],
     [/^(.+?)\s*·\s*([\d,]+) 次任务$/, '$1 · $2 tasks'],
+    [/^切换下放模式失败：(.+)$/, 'Failed to switch offload mode: $1'],
   ];
 
   // Reverse cache for exact source recovery

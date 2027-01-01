@@ -4690,3 +4690,89 @@ button:focus-visible {
   flex: none;
   cursor: pointer;
 }
+
+/* ==========================================================================
+ * Gemini.app Offload 3-Way Switch, Slot Counter & Sidecar Strip (Tone UI v1.3)
+ * ========================================================================== */
+.sidecar-dock-strip {
+  display: none;
+}
+html.sidecar-mode .sidecar-dock-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--tone-border);
+  background: var(--tone-surface-subtle);
+  flex: none;
+  min-width: 0;
+}
+.sidecar-dock-label {
+  font-size: var(--tone-text-xs);
+  font-weight: 500;
+  color: var(--tone-ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.sidecar-dock-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+html.sidecar-mode .sidecar-dock-strip .segs.compact .opt {
+  padding: 0 7px;
+}
+.dock-slot-counter {
+  font-size: var(--tone-text-xs);
+  color: var(--tone-ink-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding: 0 2px;
+}
+#view-dock .page-header.actions-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dock-offload-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+#view-dock .page-header-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.dock-mode-note {
+  display: flex;
+  align-items: center;
+  padding: 9px 12px;
+  border-radius: var(--tone-radius-md);
+  border: 1px solid var(--tone-border);
+  background: var(--tone-surface-subtle);
+  color: var(--tone-ink-secondary);
+  font-size: var(--tone-text-sm);
+  line-height: 1.45;
+}
+.dock-mode-note[hidden] {
+  display: none;
+}
+@media (max-width: 480px) {
+  #view-dock .page-header.actions-bar {
+    align-items: flex-start;
+  }
+  .dock-offload-bar {
+    width: 100%;
+  }
+}

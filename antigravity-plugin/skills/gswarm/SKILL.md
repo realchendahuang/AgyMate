@@ -20,10 +20,14 @@ description: 用本机 Gemini.app 独立额度池跑多 Agent DAG Swarm（推荐
    - 并行写代码节点一律设 `"worktree": true`；`"review"` 默认关闭，仅在需要独立交叉审查时启用。
 3. **静态校验 + 并发派发**
    ```bash
+   # 按需切换下放模式（auto 自动跟随 App / on 强制开启 / off 关闭走原生；支持 --quit-app）
+   grun mode | grun auto | grun on | grun off [--quit-app]
+
    gswarm validate plan.json --json
-   gswarm run plan.json --max-concurrent 12 --json
+   gswarm run plan.json --max-concurrent 12 --on-full fallback --json
    ```
-   - 扁平无依赖且无需自动合并的批处理，可直接用 `grun batch --spec tasks.json --json && grun watch --batch <batch_id> --json`。
+   - `--on-full fallback|queue` 控制 15 槽位满时的行为：默认 `fallback`（吃满剩余槽位，超出部分立刻返回 `overflow_nodes` 交由原生 Swarm 接管），也可按需指定 `queue` 排队等待。
+   - 扁平无依赖且无需自动合并的批处理，可直接用 `grun batch --spec tasks.json --on-full fallback --json && grun watch --batch <batch_id> --json`。
 4. **运行中盯盘、纠偏与断点续跑**
    - 查状态 / 留言板：`gswarm status latest`、`gswarm board latest --tail 30`
    - 单任务透视：`grun peek <task_id>`
@@ -37,6 +41,9 @@ description: 用本机 Gemini.app 独立额度池跑多 Agent DAG Swarm（推荐
    ```
    - 若验收命令失败，`gswarm merge` 会自动 `git reset --hard` 回滚并保留 worktree 供排查。
    - 侧栏会话累积过多时执行：`grun gc --max-age-hours 6 --keep 15`。
+
+## 原生回退协议（硬约束）
+- 只要 `grun` / `gswarm` 退出码为 **`20`**（`[FALLBACK_TO_NATIVE]`：开关关闭或 `auto` 模式下 Gemini.app 未运行）或 **`21`**（`[FALLBACK_TO_NATIVE_SWARM]`：15 槽位已满），或者输出中包含 `overflow_tasks` / `overflow_nodes`，宿主 AI **必须零犹豫立即将这些任务或溢出节点交给 Antigravity 原生 `invoke_subagent` 或原生 `/swarm` 执行**，禁止重试下放或排队死等。
 
 ## 进阶参考
 - 完整 `plan.json` 字段、内置模板与合码护栏：[../gemini-app/references/swarm-playbook.md](../gemini-app/references/swarm-playbook.md)

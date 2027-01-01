@@ -249,7 +249,11 @@
       $('cfg-warn-quota').value = cfg.quotaWarnPct ?? 20;
       $('cfg-warn-ctx').value = cfg.contextWarnPct ?? 80;
 
-      setSwitch('cfg-dock-enabled', !!cfg.dock?.enabled);
+      const offloadMode = cfg.dock?.offloadMode || (cfg.dock?.enabled === false ? 'off' : 'auto');
+      getState().cfgDockOffloadMode = offloadMode;
+      getState().cfgDockOverflow = cfg.dock?.slotOverflowPolicy || 'fallback';
+      setSwitch('cfg-dock-enabled', offloadMode !== 'off');
+      if ($('cfg-dock-maxrunning')) $('cfg-dock-maxrunning').value = cfg.dock?.maxRunning ?? 15;
       if ($('cfg-dock-statedir')) $('cfg-dock-statedir').value = cfg.dock?.stateDir || '';
       if ($('cfg-dock-maxidle')) $('cfg-dock-maxidle').value = cfg.dock?.maxIdlePerMount ?? 3;
       if ($('cfg-dock-timeout')) $('cfg-dock-timeout').value = cfg.dock?.defaultTimeoutMin ?? 15;
@@ -615,7 +619,10 @@
         },
         paths: base.paths || {},
         dock: {
-          enabled: getSwitch('cfg-dock-enabled'),
+          enabled: (getState().cfgDockOffloadMode || 'auto') !== 'off' && getSwitch('cfg-dock-enabled'),
+          offloadMode: getSwitch('cfg-dock-enabled') ? (getState().cfgDockOffloadMode || 'auto') : 'off',
+          slotOverflowPolicy: getState().cfgDockOverflow || 'fallback',
+          maxRunning: Math.min(15, Math.max(1, numOr('cfg-dock-maxrunning', 15))),
           stateDir: $('cfg-dock-statedir')?.value.trim() || '',
           parentRoots: base.dock?.parentRoots || [],
           maxIdlePerMount: numOr('cfg-dock-maxidle', 3),
@@ -628,6 +635,17 @@
       };
       try {
         getState().config = await api('/api/config', { method: 'PUT', body: JSON.stringify(next) });
+        if (getState().dock) {
+          getState().dock = Object.assign({}, getState().dock, {
+            enabled: next.dock.enabled,
+            offloadMode: next.dock.offloadMode,
+            slotOverflowPolicy: next.dock.slotOverflowPolicy,
+            maxRunning: next.dock.maxRunning,
+          });
+          if (typeof NS.syncDockOffloadControls === 'function') {
+            NS.syncDockOffloadControls(getState().dock);
+          }
+        }
         if (window.AgyI18n) {
           window.AgyI18n.setPreference(next.language || 'auto', { persist: true });
         }

@@ -25,12 +25,15 @@ agymate dock check
 ## 核心命令速查
 
 ```bash
-# 1. Task / Chat 单任务派发（推荐显式指定 --model，如 Neon / Helium）
-grun run --dir <目录> --brief <brief.md> --model Neon --new-conv [--timeout 25] [--json]
+# 0. 三态下放开关（auto 自动跟随 App / on 强制开启 / off 关闭走原生；同 agymate dock mode|on|off|auto）
+grun mode | grun auto | grun on | grun off [--quit-app]
+
+# 1. Task / Chat 单任务派发（推荐显式指定 --model，如 Neon / Helium；支持 --on-full fallback|queue）
+grun run --dir <目录> --brief <brief.md> --model Neon --new-conv [--on-full fallback|queue] [--timeout 25] [--json]
 grun --chat --brief <brief.md> --out <out.md> --model Neon [--tool deep_research|canvas|remote_browser|image|video|music] [--notebook <名>] [--gem <名>]
 
 # 2. 多路并发批处理与实时观测/纠偏/取消
-grun batch --spec <tasks.json> --json && grun watch --batch <batch_id> [--json]
+grun batch --spec <tasks.json> [--on-full fallback|queue] --json && grun watch --batch <batch_id> [--json]
 grun peek <task_id> [--json]
 grun steer --conv-id <conv_id> --dir <目录> --text "修正方向"
 grun cancel <task_id>
@@ -49,13 +52,14 @@ grun guardian approve-all [--dry-run] [--json]
 
 # 4. 多 Agent DAG + 自动 Worktree 隔离 +（可选）对抗 Review + 断点续跑 + 原子合码回滚
 gswarm init --out plan.json [--template code|ui-audit|content-media]
-gswarm validate plan.json && gswarm run plan.json --max-concurrent 12 [--dry-run] [--json]
+gswarm validate plan.json && gswarm run plan.json --max-concurrent 12 [--on-full fallback|queue] [--dry-run] [--json]
 gswarm resume <id|latest> [--max-concurrent 12] [--json] | gswarm status <id|latest> | gswarm board <id|latest>
 gswarm merge <id|latest> [--dry-run] [--verify-cmd "<cmd>"] [--cleanup] [--json]
 gswarm clean <id|latest>
 ```
 
 ## 派活硬约束
+- **原生回退协议（零犹豫接管）**：只要 `grun` / `gswarm` 返回退出码 **`20`**（`[FALLBACK_TO_NATIVE]`：下放开关已关闭，或 `auto` 模式下 Gemini.app 未运行）或 **`21`**（`[FALLBACK_TO_NATIVE_SWARM]`：15 个并发槽位已满），或者 JSON/日志输出了 `overflow_tasks` / `overflow_nodes`，宿主 AI **必须零犹豫立即将这些任务或溢出节点改派给 Antigravity 原生 `invoke_subagent` 或原生 `/swarm`**，严禁原地重试或死等排队。
 - **目录须已挂载**：Task 模式先跑 `grun resolve-mount --dir <目录>` 确认位于 Gemini.app 已连接父目录下；纯对话/生图/写作可改用 `--chat` 跳过挂载与 worktree。
 - **同仓多路必隔离**：并发改同仓一律开 `"worktree": true` 并划分互不重叠 `owned_paths`，收口用 `gswarm merge --verify-cmd`。
 - **模型选择显式指定**：切模型请显式传 `--model Neon`（常规主力）、`--model Helium`（高速批处理）或 `--model Carbon`（重推理），或在 `plan.json` 每节点显式写 `"model": "Neon"`；派发后可用 `grun read-model` 核验。

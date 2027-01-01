@@ -154,6 +154,7 @@
     buildRecapSVG,
     renderRecapPreview,
     svgToPngBlob,
+    syncDockOffloadControls,
     syncDockNavBadge,
     renderOverviewFleet,
     loadGeminiDockFleet,
@@ -359,6 +360,26 @@
       options: [
         { value: 'host', label: '宿主机脱敏继承', desc: '保留偏好设置并清除登录态' },
         { value: '', label: '空白初始化', desc: '使用默认配置' },
+      ],
+    },
+    'cfg-dock-offload-mode': {
+      get: () => state.cfgDockOffloadMode || 'auto',
+      set: (v) => {
+        state.cfgDockOffloadMode = v;
+        setSwitch('cfg-dock-enabled', v !== 'off');
+      },
+      options: [
+        { value: 'auto', label: '自动跟随 App' },
+        { value: 'on', label: '强制开启' },
+        { value: 'off', label: '关闭（原生优先）' },
+      ],
+    },
+    'cfg-dock-overflow': {
+      get: () => state.cfgDockOverflow || 'fallback',
+      set: (v) => { state.cfgDockOverflow = v; },
+      options: [
+        { value: 'fallback', label: '吃满剩余槽位，超出立即转原生 Swarm' },
+        { value: 'queue', label: '排队等待' },
       ],
     },
   };
@@ -814,6 +835,7 @@
 
     renderRecommendStrip(ov);
     refreshQuotaRecommend(false);
+    syncDockOffloadControls(ov.dock);
     renderDockRadar(ov.dock, accounts, ov.geminiDockFleet);
     renderOverviewFleet(ov.geminiDockFleet);
     renderVersionSyncBanner(ov);

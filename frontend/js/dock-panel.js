@@ -26,6 +26,7 @@
     syncActiveTipAfterRender,
     showStatus,
     copyText,
+    syncSegThumb,
     openModal,
     closeModal,
     setBtnBusy,
@@ -47,7 +48,101 @@
   let dockConversationsInFlight = null;
   let dockSkillsInFlight = null;
 
+  function normalizeDockOffloadMode(dockSnap) {
+    const raw = String(dockSnap?.offloadMode || '').trim().toLowerCase();
+    if (raw === 'auto' || raw === 'on' || raw === 'off') return raw;
+    if (dockSnap && dockSnap.enabled === false) return 'off';
+    return 'auto';
+  }
+
+  function syncDockOffloadControls(dockSnap) {
+    const snap = dockSnap || getState().dock || getState().overview?.dock || {};
+    const mode = normalizeDockOffloadMode(snap);
+    const runningCount = Number(
+      snap.slotsRunning ?? (Array.isArray(snap.runningTasks) ? snap.runningTasks.length : (snap.pool?.busy || 0))
+    );
+    const maxRunning = Math.max(1, Number(snap.maxRunning || 15));
+    const slotText = `${runningCount}/${maxRunning}`;
+    const appRunning = Boolean(snap.platform?.appRunning);
+
+    ['dock-mode-seg', 'sidecar-dock-mode-seg'].forEach((segId) => {
+      const seg = $(segId);
+      if (!seg) return;
+      seg.querySelectorAll('.opt').forEach((btn) => {
+        const on = btn.dataset.dockMode === mode;
+        btn.classList.toggle('on', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      if (typeof syncSegThumb === 'function') {
+        syncSegThumb(seg, true);
+      }
+    });
+
+    const mainCounter = $('dock-slot-counter');
+    if (mainCounter) mainCounter.textContent = slotText;
+    const sidecarCounter = $('sidecar-dock-slots');
+    if (sidecarCounter) sidecarCounter.textContent = slotText;
+
+    const quitBtn = $('btn-dock-quit-app');
+    if (quitBtn) {
+      quitBtn.hidden = !(appRunning && mode !== 'off');
+    }
+
+    const noteEl = $('dock-mode-note');
+    if (noteEl) {
+      if (mode === 'off') {
+        noteEl.textContent = '已关闭下放，原生 Swarm 优先';
+        noteEl.hidden = false;
+      } else if (mode === 'auto' && !appRunning) {
+        noteEl.textContent = '当前走原生模式（Gemini.app 未运行）';
+        noteEl.hidden = false;
+      } else {
+        noteEl.textContent = '';
+        noteEl.hidden = true;
+      }
+    }
+  }
+
+  async function setDockOffloadMode(mode, { quitApp = false, triggerBtn = null } = {}) {
+    const nextMode = (mode === 'on' || mode === 'off') ? mode : 'auto';
+    const payload = quitApp ? { offloadMode: nextMode, quitApp: true } : { offloadMode: nextMode };
+    if (triggerBtn) setBtnBusy(triggerBtn, true);
+    try {
+      const res = await api('/api/dock/mode', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const updatedDock = res?.dock || Object.assign({}, getState().dock || {}, {
+        offloadMode: nextMode,
+        enabled: nextMode !== 'off',
+      });
+      getState().dock = updatedDock;
+      if (getState().overview) {
+        getState().overview.dock = updatedDock;
+      }
+      syncDockOffloadControls(updatedDock);
+      if (getState().view === 'dock') {
+        renderDock();
+      }
+      if (quitApp) {
+        showStatus('已关闭下放并退出 Gemini.app', 'ok');
+      } else if (nextMode === 'on') {
+        showStatus('下放模式已切换为：强制开', 'ok');
+      } else if (nextMode === 'off') {
+        showStatus('下放模式已切换为：关闭', 'ok');
+      } else {
+        showStatus('下放模式已切换为：自动跟随', 'ok');
+      }
+    } catch (err) {
+      syncDockOffloadControls(getState().dock);
+      showStatus('切换下放模式失败：' + humanizeError(err), 'err');
+    } finally {
+      if (triggerBtn) setBtnBusy(triggerBtn, false);
+    }
+  }
+
   function syncDockNavBadge(dockSnap) {
+    syncDockOffloadControls(dockSnap);
     const badge = $('badge-dock');
     if (!badge) return;
     if (!dockSnap) {
@@ -633,6 +728,8 @@
       }
     }
 
+    syncDockOffloadControls(snap);
+
     // 4 KPI Cards
     const kpiHost = $('dock-kpis');
     if (kpiHost) {
@@ -1120,6 +1217,24 @@
         if (p) copyText(p, 'Skill 路径');
       }
     });
+    ['dock-mode-seg', 'sidecar-dock-mode-seg'].forEach((segId) => {
+      $(segId)?.addEventListener('click', (e) => {
+        const btn = e.target.closest('button[data-dock-mode]');
+        if (!btn) return;
+        const mode = btn.dataset.dockMode;
+        const curMode = normalizeDockOffloadMode(getState().dock || getState().overview?.dock);
+        if (mode === curMode) return;
+        setDockOffloadMode(mode);
+      });
+    });
+    $('btn-dock-quit-app')?.addEventListener('click', () => {
+      openConfirmModal({
+        title: '关闭下放并退出 Gemini.app',
+        message: '将把下放模式切换为「关闭（原生优先）」并退出正在运行的 Gemini.app。',
+        confirmText: '关闭并退出',
+        onConfirm: () => setDockOffloadMode('off', { quitApp: true, triggerBtn: $('btn-dock-quit-app') }),
+      });
+    });
     $('btn-dock-check')?.addEventListener('click', () => loadDock(true));
     $('btn-dock-dispatch')?.addEventListener('click', () => openDockDispatchModal());
     $('btn-dock-prepare')?.addEventListener('click', () => openDockPrepareModal());
@@ -1366,6 +1481,7 @@
   }
 
   Object.assign(NS, {
+    syncDockOffloadControls,
     syncDockNavBadge,
     renderOverviewFleet,
     loadGeminiDockFleet,
