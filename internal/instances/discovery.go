@@ -635,9 +635,22 @@ func readAliveHubCandidates(daemonDir string, procs []procEntry) []hubCandidate 
 		if err != nil {
 			continue
 		}
-		var h HubInfo
-		if err := json.Unmarshal(raw, &h); err != nil || h.PID <= 0 || h.HTTPPort <= 0 {
+		var shadow struct {
+			PID       int    `json:"pid"`
+			HTTPPort  int    `json:"httpPort"`
+			HTTPSPort int    `json:"httpsPort"`
+			LSVersion string `json:"lsVersion"`
+			CSRFToken string `json:"csrfToken"`
+		}
+		if err := json.Unmarshal(raw, &shadow); err != nil || shadow.PID <= 0 || shadow.HTTPPort <= 0 {
 			continue
+		}
+		h := HubInfo{
+			PID:       shadow.PID,
+			HTTPPort:  shadow.HTTPPort,
+			HTTPSPort: shadow.HTTPSPort,
+			LSVersion: shadow.LSVersion,
+			CSRFToken: shadow.CSRFToken,
 		}
 		if len(procs) > 0 {
 			if !procAlive[h.PID] {
