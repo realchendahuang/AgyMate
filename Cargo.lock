@@ -60,7 +60,7 @@ dependencies = [
 
 [[package]]
 name = "agymate-app"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "agymate-core",
  "chrono",
@@ -79,7 +79,7 @@ dependencies = [
 
 [[package]]
 name = "agymate-cdp"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "agymate-core",
  "agymate-instances",
@@ -99,7 +99,7 @@ dependencies = [
 
 [[package]]
 name = "agymate-cli"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "agymate-cdp",
  "agymate-core",
@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "agymate-core"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -144,7 +144,7 @@ dependencies = [
 
 [[package]]
 name = "agymate-dock"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "agymate-core",
  "anyhow",
@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "agymate-hub"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "agymate-cdp",
  "agymate-core",
@@ -196,7 +196,7 @@ dependencies = [
 
 [[package]]
 name = "agymate-instances"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "agymate-core",
  "anyhow",
@@ -213,7 +213,7 @@ dependencies = [
 
 [[package]]
 name = "agymate-mcpapp"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "agymate-core",
  "anyhow",
@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "agymate-ops"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "agymate-cdp",
  "agymate-core",
@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "agymate-rpc"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "agymate-core",
  "anyhow",
@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "agymate-telemetry"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "agymate-core",
  "agymate-instances",

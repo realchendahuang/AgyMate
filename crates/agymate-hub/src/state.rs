@@ -222,15 +222,19 @@ impl HubState {
 }
 
 /// Spawns the background polling loop that refreshes instances, RPC quotas/trajectories,
-/// live sessions, optional CDP HUD sync, and broadcasts `"overview"` updates over SSE.
+/// live sessions, fast 3s CDP HUD sync, and broadcasts `"overview"` updates over SSE.
 pub fn spawn_background_poller(
     state: Arc<HubState>,
     mut shutdown: watch::Receiver<bool>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        // Initial warm-up refresh.
-        let _ = collect_overview(&state, true).await;
+        // Initial warm-up refresh + immediate CDP HUD sync so windows don't wait 15s.
+        let ov = collect_overview(&state, true).await;
+        let _ = crate::hud_builder::sync_cdp_hud(&state, &ov).await;
         state.broadcast("overview");
+        state.broadcast("cdp");
+
+        let mut last_full_poll = std::time::Instant::now();
 
         loop {
             let interval_sec = state.config_snapshot().poll_interval_sec.clamp(5, 120);
@@ -241,31 +245,19 @@ pub fn spawn_background_poller(
                         break;
                     }
                 }
-                _ = tokio::time::sleep(Duration::from_secs(interval_sec)) => {
-                    let ov = collect_overview(&state, true).await;
+                _ = tokio::time::sleep(Duration::from_secs(3)) => {
+                    let do_full = last_full_poll.elapsed() >= Duration::from_secs(interval_sec);
+                    let ov = collect_overview(&state, do_full).await;
+                    if do_full {
+                        last_full_poll = std::time::Instant::now();
+                        state.broadcast("overview");
+                    }
                     let cfg = state.config_snapshot();
                     if cfg.cdp.enabled && cfg.cdp.window_hud {
-                        let hud_data = build_hud_payload_json(&ov, &cfg);
-                        let _ = state.cdp.sync_all_detailed(&ov.instances, &hud_data).await;
+                        let _ = crate::hud_builder::sync_cdp_hud(&state, &ov).await;
                     }
-                    state.broadcast("overview");
                 }
             }
         }
-    })
-}
-
-/// Builds a concise JSON payload pushed to the injected Shadow-DOM CDP HUD.
-pub fn build_hud_payload_json(ov: &OverviewSnapshot, cfg: &Config) -> serde_json::Value {
-    serde_json::json!({
-        "position": cfg.cdp.hud_position,
-        "currency": cfg.pricing.currency,
-        "usdToCny": cfg.pricing.usd_to_cny,
-        "todayUsd": ov.today_usd,
-        "todayTokens": ov.today_tokens,
-        "todaySavedUsd": ov.today_saved_usd,
-        "accounts": ov.accounts,
-        "liveSessions": ov.live_sessions,
-        "dock": ov.dock,
     })
 }

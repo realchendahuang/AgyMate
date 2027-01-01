@@ -22,7 +22,11 @@ use std::path::{Path, PathBuf};
 pub struct AntigravityPluginAssets;
 
 /// Options controlling [`run_setup`].
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+/// By default, redundant Antigravity plugin & legacy Web Sidecar are disabled to avoid
+/// duplicating `~/.agents/skills/` and bloating agent context (native `AgyMate.app` +
+/// CDP HUD + CLI + Hooks are used instead). Pass `skip_plugin: false` / `skip_sidecar: false`
+/// to explicitly opt in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupOpts {
     #[serde(default)]
@@ -31,14 +35,57 @@ pub struct SetupOpts {
     pub skip_service: bool,
     #[serde(default)]
     pub skip_hooks: bool,
-    #[serde(default)]
+    #[serde(default = "default_true_opt")]
     pub skip_sidecar: bool,
-    #[serde(default)]
+    #[serde(default = "default_true_opt")]
     pub skip_plugin: bool,
     #[serde(default)]
     pub skip_runtime: bool,
     #[serde(default)]
     pub dry_run: bool,
+}
+
+fn default_true_opt() -> bool {
+    true
+}
+
+impl Default for SetupOpts {
+    fn default() -> Self {
+        Self {
+            cli_bin: None,
+            skip_service: false,
+            skip_hooks: false,
+            skip_sidecar: true,
+            skip_plugin: true,
+            skip_runtime: false,
+            dry_run: false,
+        }
+    }
+}
+
+/// Removes legacy/redundant `~/.gemini/config/plugins/agymate` and `sidecars/agymate`
+/// across host home and all isolated profiles to prevent Skill duplication/conflicts.
+pub fn remove_legacy_plugin_and_sidecar(cfg: &Config) -> (usize, usize) {
+    let mut removed_plugins = 0usize;
+    let mut homes = vec![host_home_dir()];
+    for inst in discover_all(cfg) {
+        if inst.kind == KIND_PROFILE && !inst.profile_dir.trim().is_empty() {
+            let prof_home = Path::new(&inst.profile_dir).join("home");
+            if prof_home.is_dir() {
+                homes.push(prof_home);
+            }
+        }
+    }
+    for h in &homes {
+        let pdir = plugin_dir_in(h);
+        if pdir.exists() && fs::remove_dir_all(&pdir).is_ok() {
+            removed_plugins += 1;
+        }
+    }
+    let removed_sidecars = uninstall_sidecar_for_profiles(cfg)
+        .map(|v| v.len())
+        .unwrap_or(0);
+    (removed_plugins, removed_sidecars)
 }
 
 /// One step outcome inside [`SetupReport`].
@@ -279,45 +326,71 @@ pub fn run_setup(cfg: &Config, opts: &SetupOpts) -> SetupReport {
         }
     });
 
-    // Step 4: sidecar
-    steps.push(if opts.skip_sidecar || opts.dry_run {
+    // Step 4: sidecar (disabled by default; cleans stale sidecar manifests to avoid redundancy)
+    steps.push(if opts.dry_run {
         SetupStep {
             id: "sidecar".into(),
-            name: "Antigravity Sidecar Manifest".into(),
+            name: "Antigravity Sidecar".into(),
             status: "skipped".into(),
-            detail: if opts.dry_run {
-                "dry-run: would write sidecar.json".into()
+            detail: if opts.skip_sidecar {
+                "dry-run: sidecar disabled by default (native AgyMate.app + CDP HUD active)".into()
             } else {
-                "skipped by option".into()
+                "dry-run: would write sidecar.json".into()
+            },
+        }
+    } else if opts.skip_sidecar {
+        let cleaned = uninstall_sidecar_for_profiles(cfg)
+            .map(|v| v.len())
+            .unwrap_or(0);
+        SetupStep {
+            id: "sidecar".into(),
+            name: "Antigravity Sidecar".into(),
+            status: "ok".into(),
+            detail: if cleaned > 0 {
+                format!("cleaned {cleaned} legacy sidecar manifest(s) (disabled by default)")
+            } else {
+                "not installed (disabled by default; using native AgyMate.app + CDP HUD)".into()
             },
         }
     } else {
         match install_sidecar_for_profiles(cfg, opts.cli_bin.as_deref()) {
             Ok(paths) => SetupStep {
                 id: "sidecar".into(),
-                name: "Antigravity Sidecar Manifest".into(),
+                name: "Antigravity Sidecar".into(),
                 status: "ok".into(),
                 detail: format!("registered {} sidecar manifest(s)", paths.len()),
             },
             Err(e) => SetupStep {
                 id: "sidecar".into(),
-                name: "Antigravity Sidecar Manifest".into(),
+                name: "Antigravity Sidecar".into(),
                 status: "error".into(),
                 detail: e.to_string(),
             },
         }
     });
 
-    // Step 5: plugin
-    steps.push(if opts.skip_plugin || opts.dry_run {
+    // Step 5: plugin (disabled by default; cleans legacy conflicting plugin dir)
+    steps.push(if opts.dry_run {
         SetupStep {
             id: "plugin".into(),
-            name: "Embedded Antigravity Plugin".into(),
+            name: "Antigravity Plugin".into(),
             status: "skipped".into(),
-            detail: if opts.dry_run {
-                "dry-run: would extract antigravity-plugin".into()
+            detail: if opts.skip_plugin {
+                "dry-run: plugin disabled by default to avoid skill conflicts".into()
             } else {
-                "skipped by option".into()
+                "dry-run: would extract antigravity-plugin".into()
+            },
+        }
+    } else if opts.skip_plugin {
+        let (cleaned_plugins, _) = remove_legacy_plugin_and_sidecar(cfg);
+        SetupStep {
+            id: "plugin".into(),
+            name: "Antigravity Plugin".into(),
+            status: "ok".into(),
+            detail: if cleaned_plugins > 0 {
+                format!("removed {cleaned_plugins} legacy conflicting plugin dir(s)")
+            } else {
+                "not installed (disabled by default to avoid skill conflicts)".into()
             },
         }
     } else {

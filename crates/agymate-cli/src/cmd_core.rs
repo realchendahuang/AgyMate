@@ -50,6 +50,10 @@ pub struct SetupArgs {
     #[arg(long)]
     pub no_plugin: bool,
     #[arg(long)]
+    pub with_sidecar: bool,
+    #[arg(long)]
+    pub with_plugin: bool,
+    #[arg(long)]
     pub no_wait: bool,
     #[arg(long)]
     pub json: bool,
@@ -238,8 +242,8 @@ pub fn run_setup_cmd(cfg: &Config, args: SetupArgs) -> Result<i32> {
         cli_bin: args.bin,
         skip_service: args.no_service || args.minimal,
         skip_hooks: args.no_hooks,
-        skip_sidecar: args.no_sidecar || args.minimal,
-        skip_plugin: args.no_plugin,
+        skip_sidecar: !args.with_sidecar || args.no_sidecar || args.minimal,
+        skip_plugin: !args.with_plugin || args.no_plugin,
         skip_runtime: args.no_wait,
         dry_run: args.dry_run,
     };

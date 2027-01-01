@@ -1,8 +1,9 @@
 //! CDP HUD sync/inject, Antigravity lifecycle hooks ingestion, and Antigravity updater handlers.
 
+use crate::hud_builder::sync_cdp_hud;
 use crate::overview::collect_overview;
 use crate::security::json_error;
-use crate::state::{HubState, build_hud_payload_json};
+use crate::state::HubState;
 use agymate_ops::{ApplyOpts, EventPayload, apply_pending_update, diagnose, fix_permissions};
 use axum::Json;
 use axum::extract::State;
@@ -15,9 +16,7 @@ use std::sync::Arc;
 /// `POST /api/cdp/inject-now` and `POST /api/cdp/sync`.
 pub async fn post_cdp_sync(State(state): State<Arc<HubState>>) -> impl IntoResponse {
     let ov = collect_overview(&state, true).await;
-    let cfg = state.config_snapshot();
-    let hud_data = build_hud_payload_json(&ov, &cfg);
-    let targets = state.cdp.sync_all_detailed(&ov.instances, &hud_data).await;
+    let targets = sync_cdp_hud(&state, &ov).await;
     state.broadcast("cdp");
     Json(json!({
         "ok": true,

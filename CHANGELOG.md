@@ -4,6 +4,15 @@ All notable changes to AgyMate are documented in this file.
 
 ## [Unreleased]
 
+## [0.18.1] - 2027-01-01
+
+### CDP 悬浮窗 HUD 满血修复 & 彻底消除插件/Skill 冲突
+- **彻底修复 Antigravity 窗口右上角 CDP HUD 胶囊与 4-Tab 浮窗**：新增 `crates/agymate-hub/src/hud_builder.rs`，按每个 Antigravity 实例完整组装 `HUDData`（含主窗口/Profile 徽章、真实配额环与燃尽预测、上下文进度环与法医诊断、`t/s` 吐字速度与 TTFT、今日花费/缓存命中/节省金额、多账号切换条、12 周活动热力图以及 `hubUrl` / `hubToken`），并引入启动即推 + 3 秒增量快同步循环。
+- **彻底清除冗余的 Antigravity 插件与 Sidecar 冲突**：
+  - 删除 `antigravity-plugin/skills/{gemini-app,gswarm}` 重复副本，根治与全局 `~/.agents/skills/` 的重名冲突；
+  - `agymate setup` 与 `agymate init` 默认不再安装多余的 Antigravity 插件和老版 Web Sidecar（改由纯 Rust + NSH 原生桌面端 + 窗口内 CDP HUD + Hooks + CLI 承担，仅在显式传 `--with-plugin` / `--with-sidecar` 时启用），并自动清理宿主机及隔离 Profile 下的旧冲突目录；
+  - `agymate doctor` / `--fix` 升级为冲突体检：不再催装多余插件/Sidecar，改为检测并一键清理旧冲突目录。
+
 ## [0.18.0] - 2027-01-01
 
 ### 全栈纯 Rust + Native Shell（`nsh 0.12.0`）彻底重构

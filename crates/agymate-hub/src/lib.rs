@@ -1,10 +1,12 @@
 //! `agymate-hub`: Local loopback HTTP/SSE telemetry Hub server and embedded static Web UI.
+#![recursion_limit = "256"]
 
 pub mod handlers_core;
 pub mod handlers_dock;
 pub mod handlers_instances;
 pub mod handlers_ops;
 pub mod handlers_telemetry;
+pub mod hud_builder;
 pub mod overview;
 pub mod security;
 pub mod server;

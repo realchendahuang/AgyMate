@@ -1,8 +1,8 @@
 //! Full-stack read-only environment diagnostics (`run_checks`) and safe autofixes (`run_fix`).
 
 use crate::hooks::{check_hooks_installed, install_hooks};
-use crate::setup::{extract_antigravity_plugin, plugin_dir_in};
-use crate::sidecar::{check_sidecar_in, install_sidecar_for_profiles};
+use crate::setup::plugin_dir_in;
+use crate::sidecar::check_sidecar_in;
 use crate::updater;
 use agymate_cdp::TargetStatus;
 use agymate_core::binary::resolve_cli_binary;
@@ -15,8 +15,6 @@ use agymate_instances::{
 };
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::fs;
 use std::path::Path;
 
 /// Severity level for an individual doctor check.
@@ -298,34 +296,23 @@ fn check_profile_oauth(instances: &[Instance]) -> CheckItem {
 fn check_companion_hooks_sidecar(cfg: &Config) -> CheckItem {
     let profiles_dir = Path::new(&cfg.paths.profiles_dir);
     let (hooks_ok, hooks_total, hooks_missing) = check_hooks_installed(profiles_dir);
-    let (sidecar_ok, sidecar_detail) = check_sidecar_in(&host_home_dir(), None);
 
-    if hooks_ok == hooks_total && sidecar_ok {
+    if hooks_ok == hooks_total {
         CheckItem {
             id: "companion_hooks_sidecar".into(),
-            name: "Hooks & Sidecar Registration".into(),
+            name: "Antigravity Lifecycle Hooks".into(),
             status: CheckStatus::Ok,
-            summary: format!("Hooks ({hooks_ok}/{hooks_total}) and Sidecar registered"),
-            detail: sidecar_detail,
+            summary: format!("Hooks installed ({hooks_ok}/{hooks_total})"),
+            detail: String::new(),
             fixable: false,
             remediation: String::new(),
         }
     } else {
-        let mut parts = Vec::new();
-        if hooks_ok < hooks_total {
-            parts.push(format!(
-                "hooks missing in {} target(s)",
-                hooks_missing.len()
-            ));
-        }
-        if !sidecar_ok {
-            parts.push(format!("sidecar: {sidecar_detail}"));
-        }
         CheckItem {
             id: "companion_hooks_sidecar".into(),
-            name: "Hooks & Sidecar Registration".into(),
+            name: "Antigravity Lifecycle Hooks".into(),
             status: CheckStatus::Warn,
-            summary: parts.join("; "),
+            summary: format!("hooks missing in {} target(s)", hooks_missing.len()),
             detail: hooks_missing
                 .iter()
                 .map(|p| p.display().to_string())
@@ -340,48 +327,35 @@ fn check_companion_hooks_sidecar(cfg: &Config) -> CheckItem {
 fn check_agent_config() -> CheckItem {
     let home = host_home_dir();
     let pdir = plugin_dir_in(&home);
-    let plugin_json = pdir.join("plugin.json");
-    let mcp_json = pdir.join("mcp_config.json");
+    let (sidecar_exists, _) = check_sidecar_in(&home, None);
 
-    if !plugin_json.is_file() || !mcp_json.is_file() {
+    if !pdir.exists() && !sidecar_exists {
         return CheckItem {
             id: "agent_config".into(),
-            name: "Antigravity Plugin & MCP Config".into(),
-            status: CheckStatus::Warn,
-            summary: "Embedded Antigravity plugin not installed".into(),
-            detail: pdir.to_string_lossy().into_owned(),
-            fixable: true,
-            remediation: "Run `agymate doctor --fix` to extract the embedded plugin".into(),
+            name: "Plugin & Skill Conflict Hygiene".into(),
+            status: CheckStatus::Ok,
+            summary: "Clean: no redundant Antigravity plugin or sidecar conflicts".into(),
+            detail: format!("cli={}", resolve_cli_binary(None).display()),
+            fixable: false,
+            remediation: String::new(),
         };
     }
 
-    let valid_mcp = fs::read_to_string(&mcp_json)
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .and_then(|v| v.get("mcpServers").and_then(Value::as_object).cloned())
-        .is_some_and(|m| !m.is_empty());
-
-    let cli_bin = resolve_cli_binary(None);
-    if valid_mcp {
-        CheckItem {
-            id: "agent_config".into(),
-            name: "Antigravity Plugin & MCP Config".into(),
-            status: CheckStatus::Ok,
-            summary: "Antigravity plugin and MCP server manifest valid".into(),
-            detail: format!("plugin={}, cli={}", pdir.display(), cli_bin.display()),
-            fixable: false,
-            remediation: String::new(),
-        }
-    } else {
-        CheckItem {
-            id: "agent_config".into(),
-            name: "Antigravity Plugin & MCP Config".into(),
-            status: CheckStatus::Warn,
-            summary: "mcp_config.json is invalid or missing mcpServers".into(),
-            detail: mcp_json.to_string_lossy().into_owned(),
-            fixable: true,
-            remediation: "Run `agymate doctor --fix` to re-extract plugin files".into(),
-        }
+    let mut found = Vec::new();
+    if pdir.exists() {
+        found.push(format!("legacy plugin: {}", pdir.display()));
+    }
+    if sidecar_exists {
+        found.push("legacy sidecar manifest present".into());
+    }
+    CheckItem {
+        id: "agent_config".into(),
+        name: "Plugin & Skill Conflict Hygiene".into(),
+        status: CheckStatus::Warn,
+        summary: "Legacy Antigravity plugin/sidecar may duplicate ~/.agents/skills".into(),
+        detail: found.join("; "),
+        fixable: true,
+        remediation: "Run `agymate doctor --fix` to remove redundant legacy plugin/sidecar".into(),
     }
 }
 
@@ -481,39 +455,20 @@ pub fn run_fix(cfg: &Config, instances: &[Instance]) -> FixReport {
         Err(e) => report.errors.push(format!("hooks: {e}")),
     }
 
-    // 3. Ensure sidecar manifest installed across host + profiles.
-    match install_sidecar_for_profiles(cfg, None) {
-        Ok(paths) => report
-            .fixed
-            .push(format!("sidecar: updated {} manifest(s)", paths.len())),
-        Err(e) => report.errors.push(format!("sidecar: {e}")),
+    // 3. Remove redundant legacy Antigravity plugin & sidecar directories across host + profiles.
+    let (removed_plugins, removed_sidecars) = crate::setup::remove_legacy_plugin_and_sidecar(cfg);
+    if removed_plugins > 0 || removed_sidecars > 0 {
+        report.fixed.push(format!(
+            "legacy_cleanup: removed {removed_plugins} plugin dir(s) and {removed_sidecars} sidecar(s)"
+        ));
+    } else {
+        report
+            .skipped
+            .push("legacy_cleanup: no conflicting plugin/sidecar found".into());
     }
 
-    // 4. Extract embedded Antigravity plugin into host home and isolated profiles.
+    // 4. Heal broken symlinks and remove forbidden host Keychain symlinks inside profiles.
     let host_home = host_home_dir();
-    match extract_antigravity_plugin(&plugin_dir_in(&host_home)) {
-        Ok(files) => report.fixed.push(format!(
-            "plugin: extracted {} file(s) to host plugin dir",
-            files.len()
-        )),
-        Err(e) => report.errors.push(format!("plugin(host): {e}")),
-    }
-    for inst in instances.iter().filter(|i| i.kind == KIND_PROFILE) {
-        if inst.profile_dir.trim().is_empty() {
-            continue;
-        }
-        let prof_home = Path::new(&inst.profile_dir).join("home");
-        if prof_home.is_dir() {
-            match extract_antigravity_plugin(&plugin_dir_in(&prof_home)) {
-                Ok(_) => report
-                    .fixed
-                    .push(format!("plugin({}): extracted", inst.id)),
-                Err(e) => report.errors.push(format!("plugin({}): {e}", inst.id)),
-            }
-        }
-    }
-
-    // 5. Heal broken symlinks and remove forbidden host Keychain symlinks inside profiles.
     for inst in instances.iter().filter(|i| i.kind == KIND_PROFILE) {
         if inst.broken_symlinks == 0 && !inst.host_keychain_linked {
             continue;
