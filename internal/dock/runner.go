@@ -89,6 +89,32 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 		}
 	}
 
+	// Three-state offload gate (0ms short-circuit before creating task dir or invoking helper).
+	if blocked := e.EvaluateOffloadGate(reqBackend, opts.ForceOffload); blocked != nil {
+		return RunResult{
+			ExitCode:       blocked.ExitCode,
+			Status:         "fallback",
+			AppState:       "fallback",
+			FallbackAction: blocked.FallbackAction,
+			FallbackReason: blocked.FallbackReason,
+			Error:          blocked.Message,
+		}
+	}
+	// Pre-dispatch slot overflow gate (0ms short-circuit when fallback policy and slots are full).
+	if slotBlocked := e.EvaluateSlotGate(opts.OnFull); slotBlocked != nil {
+		return RunResult{
+			ExitCode:       slotBlocked.ExitCode,
+			Status:         "fallback",
+			AppState:       "fallback",
+			FallbackAction: slotBlocked.FallbackAction,
+			FallbackReason: slotBlocked.FallbackReason,
+			SlotsRunning:   slotBlocked.SlotsRunning,
+			SlotsMax:       slotBlocked.SlotsMax,
+			SlotsAvailable: slotBlocked.SlotsAvailable,
+			Error:          slotBlocked.Message,
+		}
+	}
+
 	// Circuit-breaker check
 	if paused, receipt := e.IsPaused(); paused {
 		reason := "连续同类失败触发停工熔断"
@@ -300,6 +326,10 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 	renameOK := false
 	renameErr := ""
 	hitTaskLimit := false
+	slotsFullFallback := false
+	slotsFullRunning := 0
+	slotsFullMax := e.EffectiveMaxRunning()
+	overflowPolicy := e.SlotOverflowPolicy(opts.OnFull)
 	lastGateLog := time.Time{}
 
 	recordGateWait := func(running, maxRunning int) {
@@ -340,15 +370,27 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 				return e.handlePreStartCancel(stateFile, state, queuedTime, ctx.Err())
 			}
 			// Lock-free global concurrency gate before acquiring followup-dispatch lock.
-			slotOK, runningNow, maxRunning, werr := e.WaitForGlobalRunningSlot(ctx, dispatchDeadline, globalGatePollInterval, recordGateWait)
-			if werr != nil {
-				return e.handlePreStartCancel(stateFile, state, queuedTime, werr)
-			}
-			if !slotOK {
-				hitTaskLimit = true
-				code = ExitMountOrPoolFailed
-				resp = HelperResponse{OK: false, Code: ExitMountOrPoolFailed, TaskLimitReached: true, Error: fmt.Sprintf("等待 Gemini.app 运行槽位释放超时（当前 %d/%d，超过 %s）", runningNow, maxRunning, FormatDuration(dispatchTimeout.Seconds()))}
-				break
+			if overflowPolicy == OverflowPolicyFallback {
+				runningNow, maxR, avail := e.SlotCapacity()
+				if avail <= 0 {
+					hitTaskLimit = true
+					slotsFullFallback = true
+					slotsFullRunning = runningNow
+					slotsFullMax = maxR
+					code = ExitSlotsFull
+					break
+				}
+			} else {
+				slotOK, runningNow, maxRunning, werr := e.WaitForGlobalRunningSlot(ctx, dispatchDeadline, globalGatePollInterval, recordGateWait)
+				if werr != nil {
+					return e.handlePreStartCancel(stateFile, state, queuedTime, werr)
+				}
+				if !slotOK {
+					hitTaskLimit = true
+					code = ExitMountOrPoolFailed
+					resp = HelperResponse{OK: false, Code: ExitMountOrPoolFailed, TaskLimitReached: true, Error: fmt.Sprintf("等待 Gemini.app 运行槽位释放超时（当前 %d/%d，超过 %s）", runningNow, maxRunning, FormatDuration(dispatchTimeout.Seconds()))}
+					break
+				}
 			}
 
 			rem := time.Until(dispatchDeadline)
@@ -367,9 +409,17 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 				e.savePoolWarn(pool, "followup-reap-leases")
 			}
 			// Re-verify global running count atomically under lock before dispatching.
-			if maxR := GlobalMaxRunningTasks(); e.CountGlobalRunningTasks(pool) >= maxR {
+			if maxR := e.EffectiveMaxRunning(); e.CountGlobalRunningTasks(pool) >= maxR {
 				runningUnderLock := e.CountGlobalRunningTasks(pool)
 				lease.Release()
+				if overflowPolicy == OverflowPolicyFallback {
+					hitTaskLimit = true
+					slotsFullFallback = true
+					slotsFullRunning = runningUnderLock
+					slotsFullMax = maxR
+					code = ExitSlotsFull
+					break
+				}
 				recordGateWait(runningUnderLock, maxR)
 				if !time.Now().Before(dispatchDeadline) {
 					hitTaskLimit = true
@@ -493,15 +543,28 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 			if code == 0 && resp.OK {
 				break
 			}
-			if retryTaskLimit && time.Now().Before(dispatchDeadline) {
-				recordTaskLimitBackoff(firstNonEmptyStr(resp.LimitHint, resp.Error))
-				if !sleepBackoff(taskLimitRetryDelay) {
-					if ctx.Err() != nil {
-						return e.handlePreStartCancel(stateFile, state, queuedTime, ctx.Err())
+			if retryTaskLimit {
+				if overflowPolicy == OverflowPolicyFallback {
+					slotsFullFallback = true
+					r, m, _ := e.SlotCapacity()
+					if r < m {
+						r = m
 					}
+					slotsFullRunning = r
+					slotsFullMax = m
+					code = ExitSlotsFull
 					break
 				}
-				continue
+				if time.Now().Before(dispatchDeadline) {
+					recordTaskLimitBackoff(firstNonEmptyStr(resp.LimitHint, resp.Error))
+					if !sleepBackoff(taskLimitRetryDelay) {
+						if ctx.Err() != nil {
+							return e.handlePreStartCancel(stateFile, state, queuedTime, ctx.Err())
+						}
+						break
+					}
+					continue
+				}
 			}
 			break
 		}
@@ -517,15 +580,27 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 			}
 
 			// Lock-free global concurrency gate before acquiring any dispatch lock.
-			slotOK, runningNow, maxRunning, werr := e.WaitForGlobalRunningSlot(ctx, dispatchDeadline, globalGatePollInterval, recordGateWait)
-			if werr != nil {
-				return e.handlePreStartCancel(stateFile, state, queuedTime, werr)
-			}
-			if !slotOK {
-				hitTaskLimit = true
-				code = ExitMountOrPoolFailed
-				resp = HelperResponse{OK: false, Code: ExitMountOrPoolFailed, TaskLimitReached: true, Error: fmt.Sprintf("等待 Gemini.app 运行槽位释放超时（当前 %d/%d，超过 %s）", runningNow, maxRunning, FormatDuration(dispatchTimeout.Seconds()))}
-				break
+			if overflowPolicy == OverflowPolicyFallback {
+				runningNow, maxR, avail := e.SlotCapacity()
+				if avail <= 0 {
+					hitTaskLimit = true
+					slotsFullFallback = true
+					slotsFullRunning = runningNow
+					slotsFullMax = maxR
+					code = ExitSlotsFull
+					break
+				}
+			} else {
+				slotOK, runningNow, maxRunning, werr := e.WaitForGlobalRunningSlot(ctx, dispatchDeadline, globalGatePollInterval, recordGateWait)
+				if werr != nil {
+					return e.handlePreStartCancel(stateFile, state, queuedTime, werr)
+				}
+				if !slotOK {
+					hitTaskLimit = true
+					code = ExitMountOrPoolFailed
+					resp = HelperResponse{OK: false, Code: ExitMountOrPoolFailed, TaskLimitReached: true, Error: fmt.Sprintf("等待 Gemini.app 运行槽位释放超时（当前 %d/%d，超过 %s）", runningNow, maxRunning, FormatDuration(dispatchTimeout.Seconds()))}
+					break
+				}
 			}
 
 			// Step 1 (short lock): read pool & reap dead leases & check preventive restart
@@ -605,9 +680,17 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 			if ReapDeadPoolLeases(pool3) {
 				e.savePoolWarn(pool3, "dispatch-phase3-reap")
 			}
-			if maxR := GlobalMaxRunningTasks(); e.CountGlobalRunningTasks(pool3) >= maxR {
+			if maxR := e.EffectiveMaxRunning(); e.CountGlobalRunningTasks(pool3) >= maxR {
 				runningUnderLock := e.CountGlobalRunningTasks(pool3)
 				lease3.Release()
+				if overflowPolicy == OverflowPolicyFallback {
+					hitTaskLimit = true
+					slotsFullFallback = true
+					slotsFullRunning = runningUnderLock
+					slotsFullMax = maxR
+					code = ExitSlotsFull
+					break
+				}
 				recordGateWait(runningUnderLock, maxR)
 				if !time.Now().Before(dispatchDeadline) {
 					hitTaskLimit = true
@@ -746,6 +829,17 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 			}
 			if IsTaskLimitReachedError(resp, resp.Error) {
 				hitTaskLimit = true
+				if overflowPolicy == OverflowPolicyFallback {
+					slotsFullFallback = true
+					r, m, _ := e.SlotCapacity()
+					if r < m {
+						r = m
+					}
+					slotsFullRunning = r
+					slotsFullMax = m
+					code = ExitSlotsFull
+					break
+				}
 				if time.Now().Before(dispatchDeadline) {
 					recordTaskLimitBackoff(firstNonEmptyStr(resp.LimitHint, resp.Error))
 					if !sleepBackoff(taskLimitRetryDelay) {
@@ -783,6 +877,42 @@ func (e *Engine) Run(ctx context.Context, opts RunOptions) RunResult {
 				continue
 			}
 			break
+		}
+	}
+
+	if slotsFullFallback {
+		fVal := false
+		leaseLastDone = &fVal
+		leaseLastOutcome = "fallback"
+		rc := ExitSlotsFull
+		errMsg := fmt.Sprintf("[FALLBACK_TO_NATIVE_SWARM] Gemini.app 运行槽位已满（%d/%d）。请勿排队等待，立即使用原生 /swarm 或 invoke_subagent 承接本任务。", slotsFullRunning, slotsFullMax)
+		el := round2(time.Since(queuedTime).Seconds())
+		state.Status = "fallback"
+		state.AppState = "fallback"
+		state.AppCheckedAt = time.Now().Format("2006-01-02T15:04:05")
+		state.FinishedAt = state.AppCheckedAt
+		state.Error = errMsg
+		state.ExitCode = &rc
+		state.RedispatchCount = redispatchCount
+		state.ElapsedSec = &el
+		saveTaskState(stateFile, state)
+		e.RegisterOutcome(taskID, "task-limit-reached")
+		e.emit(Event{Kind: EventTaskFailed, Timestamp: time.Now(), TaskID: taskID, ConvID: targetConvID, Dir: projectDir, Message: errMsg, ExitCode: rc, ElapsedSec: el})
+		return RunResult{
+			ExitCode:       rc,
+			TaskID:         taskID,
+			ConvID:         targetConvID,
+			ResultPath:     resultPath,
+			Status:         "fallback",
+			AppState:       "fallback",
+			FallbackAction: "native_swarm",
+			FallbackReason: "slots_full",
+			SlotsRunning:   slotsFullRunning,
+			SlotsMax:       slotsFullMax,
+			SlotsAvailable: 0,
+			Error:          errMsg,
+			ElapsedSec:     el,
+			StateFile:      stateFile,
 		}
 	}
 

@@ -212,11 +212,6 @@ func parseMajorVersion(ver string) int {
 	return n
 }
 
-type geminiProc struct {
-	PID       int
-	UptimeSec float64
-}
-
 // GetGeminiAppPIDs returns running /Applications/Gemini.app/Contents/MacOS/Gemini processes
 // using a short TTL cache so repeated overview/UI reads avoid spawning `ps`.
 func GetGeminiAppPIDs() []geminiProc {
@@ -240,29 +235,7 @@ func getGeminiAppPIDsFresh() []geminiProc {
 	if err != nil {
 		return nil
 	}
-	var procs []geminiProc
-	for _, line := range strings.Split(string(out), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 3 {
-			continue
-		}
-		pid, err := strconv.Atoi(fields[0])
-		if err != nil {
-			continue
-		}
-		etime := fields[1]
-		comm := strings.Join(fields[2:], " ")
-		if strings.TrimSpace(comm) == "/Applications/Gemini.app/Contents/MacOS/Gemini" {
-			procs = append(procs, geminiProc{
-				PID:       pid,
-				UptimeSec: ParsePSEtimeSec(etime),
-			})
-		}
-	}
+	procs := parseDarwinGeminiPSOutput(string(out))
 	cached := make([]geminiProc, len(procs))
 	copy(cached, procs)
 	geminiPIDCacheMu.Lock()
@@ -484,6 +457,26 @@ func cleanupStaleHelperTempFiles(dir string) {
 			_ = os.Remove(filepath.Join(dir, name))
 		}
 	}
+}
+
+// QuitGeminiApp gracefully asks macOS Gemini.app to quit via AppleScript without launching it if already closed.
+func QuitGeminiApp(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	invalidateGeminiPIDCache()
+	defer invalidateGeminiPIDCache()
+	if len(getGeminiAppPIDsFresh()) == 0 {
+		return nil
+	}
+	qctx, qcancel := context.WithTimeout(ctx, time.Duration(AppQuitCmdTimeoutSec*float64(time.Second)))
+	defer qcancel()
+	if err := exec.CommandContext(qctx, "osascript", "-e", `tell application id "com.google.GeminiMacOS" to quit`).Run(); err == nil {
+		return nil
+	}
+	fctx, fcancel := context.WithTimeout(ctx, time.Duration(AppQuitCmdTimeoutSec*float64(time.Second)))
+	defer fcancel()
+	return exec.CommandContext(fctx, "osascript", "-e", `tell application "Gemini" to quit`).Run()
 }
 
 // RestartGeminiAppProcess gracefully quits Gemini.app, waits for exit (SIGKILL fallback),

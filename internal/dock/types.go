@@ -70,8 +70,16 @@ const (
 	ExitNeedsAttention    = 17
 	ExitConvUnhealthy     = 18
 	ExitConvLost          = 19
+	ExitOffloadDisabled   = 20
+	ExitSlotsFull         = 21
 	ExitTimeout           = 124
 	ExitInterrupted       = 130
+
+	OffloadModeAuto        = "auto"
+	OffloadModeOn          = "on"
+	OffloadModeOff         = "off"
+	OverflowPolicyFallback = "fallback"
+	OverflowPolicyQueue    = "queue"
 )
 
 // Priority levels for FairLock.
@@ -473,20 +481,25 @@ type HealthSummary struct {
 
 // Snapshot is the complete read-model served by Hub API, CLI, and Dashboard.
 type Snapshot struct {
-	Enabled          bool            `json:"enabled"`
-	StateDir         string          `json:"stateDir"`
-	CheckedAt        int64           `json:"checkedAt"`
-	Platform         PlatformInfo    `json:"platform"`
-	Trusted          *bool           `json:"trusted,omitempty"`
-	ActiveUserAlias  string          `json:"activeUserAlias,omitempty"`
-	ConnectedFolders []string        `json:"connectedFolders,omitempty"`
-	RecommendedRoots map[string]bool `json:"recommendedRoots,omitempty"`
-	Pool             PoolSummary     `json:"pool"`
-	RunningTasks     []TaskState     `json:"runningTasks"`
-	QueuedTasks      []TaskState     `json:"queuedTasks"`
-	RecentTasks      []TaskState     `json:"recentTasks"`
-	Health           HealthSummary   `json:"health"`
-	LastCheckError   string          `json:"lastCheckError,omitempty"`
+	Enabled            bool            `json:"enabled"`
+	OffloadMode        string          `json:"offloadMode"`
+	SlotOverflowPolicy string          `json:"slotOverflowPolicy"`
+	MaxRunning         int             `json:"maxRunning"`
+	SlotsRunning       int             `json:"slotsRunning"`
+	SlotsAvailable     int             `json:"slotsAvailable"`
+	StateDir           string          `json:"stateDir"`
+	CheckedAt          int64           `json:"checkedAt"`
+	Platform           PlatformInfo    `json:"platform"`
+	Trusted            *bool           `json:"trusted,omitempty"`
+	ActiveUserAlias    string          `json:"activeUserAlias,omitempty"`
+	ConnectedFolders   []string        `json:"connectedFolders,omitempty"`
+	RecommendedRoots   map[string]bool `json:"recommendedRoots,omitempty"`
+	Pool               PoolSummary     `json:"pool"`
+	RunningTasks       []TaskState     `json:"runningTasks"`
+	QueuedTasks        []TaskState     `json:"queuedTasks"`
+	RecentTasks        []TaskState     `json:"recentTasks"`
+	Health             HealthSummary   `json:"health"`
+	LastCheckError     string          `json:"lastCheckError,omitempty"`
 }
 
 // PoolFreeReport matches `pool-free --json`.
@@ -529,21 +542,28 @@ type RunOptions struct {
 	Attachments     []string
 	NewConv         bool
 	ChatOut         string
+	OnFull          string // "" | "fallback" | "queue"
+	ForceOffload    bool
 }
 
 // RunResult summarizes the outcome of Engine.Run.
 type RunResult struct {
-	ExitCode   int
-	TaskID     string
-	ConvID     string
-	ResultPath string
-	ResultText string
-	Status     string
-	AppState   string
-	MountDir   string
-	ElapsedSec float64
-	Error      string
-	StateFile  string
+	ExitCode       int     `json:"exit_code"`
+	TaskID         string  `json:"task_id,omitempty"`
+	ConvID         string  `json:"conv_id,omitempty"`
+	ResultPath     string  `json:"result_path,omitempty"`
+	ResultText     string  `json:"result_text,omitempty"`
+	Status         string  `json:"status,omitempty"`
+	AppState       string  `json:"app_state,omitempty"`
+	MountDir       string  `json:"mount_dir,omitempty"`
+	ElapsedSec     float64 `json:"elapsed_sec,omitempty"`
+	Error          string  `json:"error,omitempty"`
+	StateFile      string  `json:"state_file,omitempty"`
+	FallbackAction string  `json:"fallback_action,omitempty"` // native | native_swarm
+	FallbackReason string  `json:"fallback_reason,omitempty"` // offload_disabled | app_not_running | slots_full
+	SlotsRunning   int     `json:"slots_running,omitempty"`
+	SlotsMax       int     `json:"slots_max,omitempty"`
+	SlotsAvailable int     `json:"slots_available,omitempty"`
 }
 
 // EventKind categorizes lifecycle events emitted by Engine during execution.
@@ -589,6 +609,10 @@ type EngineConfig struct {
 	HelperTimeoutSec     float64
 	ConvStatusTimeoutSec float64
 	DispatchTimeoutSec   float64
+	OffloadMode          string
+	SlotOverflowPolicy   string
+	MaxRunning           int
+	AppRunningCheck      func() bool
 	LogFunc              func(format string, args ...any)
 	OnEvent              func(Event)
 }

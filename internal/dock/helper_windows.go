@@ -224,6 +224,39 @@ func (e *Engine) EnsureHelperBinary() (string, error) {
 	return BuiltinWindowsUIAHelper, nil
 }
 
+// QuitGeminiApp gracefully requests running Windows Gemini desktop processes to close.
+func QuitGeminiApp(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	invalidateWinGeminiPIDCache()
+	defer invalidateWinGeminiPIDCache()
+	procs := getWindowsGeminiProcsFresh()
+	if len(procs) == 0 {
+		return nil
+	}
+	pids := make([]int, 0, len(procs))
+	for _, p := range procs {
+		if p.PID > 0 {
+			pids = append(pids, p.PID)
+		}
+	}
+	if len(pids) == 0 {
+		return nil
+	}
+	reqBytes, _ := json.Marshal(map[string]any{"pids": pids})
+	qctx, qcancel := context.WithTimeout(ctx, time.Duration(AppQuitCmdTimeoutSec*float64(time.Second)))
+	defer qcancel()
+	_, err := runHiddenPowerShell(qctx, `
+$req = $env:AGYMATE_UIA_REQ_JSON | ConvertFrom-Json
+foreach ($id in $req.pids) {
+  $p = Get-Process -Id $id -ErrorAction SilentlyContinue
+  if ($p) { $null = $p.CloseMainWindow() }
+}
+`, string(reqBytes))
+	return err
+}
+
 // RestartGeminiAppProcess gracefully closes Windows Gemini desktop processes, falls back to
 // forceful termination, relaunches minimized in the background, and waits for the UIA window.
 func (e *Engine) RestartGeminiAppProcess(ctx context.Context, probeConvID string) (bool, string, float64) {

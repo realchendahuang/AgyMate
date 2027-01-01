@@ -128,18 +128,27 @@ func (m *Manager) Snapshot(ctx context.Context, probeHelper bool) Snapshot {
 	m.mu.RUnlock()
 
 	plat := ProbePlatform(helperOverride)
+	if eng.cfg.AppRunningCheck != nil {
+		plat.AppRunning = eng.IsAppRunning()
+	}
 	allTasks := eng.ListAllTasks()
+	slotsRunning, slotsMax, slotsAvail := eng.SlotCapacity()
 	snap := Snapshot{
-		Enabled:         enabled,
-		StateDir:        eng.StateDir(),
-		CheckedAt:       now.Unix(),
-		Platform:        plat,
-		ActiveUserAlias: ResolveActiveUserAlias(),
-		Pool:            eng.BuildPoolSummaryWithTasks(now, allTasks),
-		RunningTasks:    []TaskState{},
-		QueuedTasks:     []TaskState{},
-		RecentTasks:     []TaskState{},
-		Health:          eng.HealthSummary(),
+		Enabled:            enabled,
+		OffloadMode:        eng.OffloadMode(),
+		SlotOverflowPolicy: eng.SlotOverflowPolicy(""),
+		MaxRunning:         slotsMax,
+		SlotsRunning:       slotsRunning,
+		SlotsAvailable:     slotsAvail,
+		StateDir:           eng.StateDir(),
+		CheckedAt:          now.Unix(),
+		Platform:           plat,
+		ActiveUserAlias:    ResolveActiveUserAlias(),
+		Pool:               eng.BuildPoolSummaryWithTasks(now, allTasks),
+		RunningTasks:       []TaskState{},
+		QueuedTasks:        []TaskState{},
+		RecentTasks:        []TaskState{},
+		Health:             eng.HealthSummary(),
 	}
 
 	// Invoke helper check only when explicitly requested AND helper is already compiled.

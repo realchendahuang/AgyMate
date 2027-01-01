@@ -46,6 +46,11 @@ func (e *Engine) EnsureHelperBinary() (string, error) {
 	return "", errors.New("当前平台不支持原生桌面辅助功能助手；Linux 及无头环境请使用 --backend gemini-cli|claude|codex|api 无头后端")
 }
 
+// QuitGeminiApp is a safe no-op on Linux/other hosts where native Gemini desktop App is unavailable.
+func QuitGeminiApp(_ context.Context) error {
+	return nil
+}
+
 // RestartGeminiAppProcess is unsupported on Linux/other hosts.
 func (e *Engine) RestartGeminiAppProcess(_ context.Context, _ string) (bool, string, float64) {
 	return false, "当前平台不支持重启原生 Gemini 桌面 App（Linux 请使用 --backend gemini-cli|claude|codex|api 无头后端）", 0

@@ -49,13 +49,14 @@ type SwarmPlan struct {
 	BaseBranch    string      `json:"base_branch,omitempty"`
 	Backend       string      `json:"backend,omitempty"`
 	MaxConcurrent int         `json:"max_concurrent,omitempty"`
+	OnFull        string      `json:"on_full,omitempty"`
 	Tasks         []SwarmTask `json:"tasks"`
 }
 
 // SwarmNodeState is the runtime state of one node.
 type SwarmNodeState struct {
 	ID           string  `json:"id"`
-	Status       string  `json:"status"` // pending|running|done|failed|needs_human
+	Status       string  `json:"status"` // pending|running|done|failed|needs_human|overflow
 	TaskID       string  `json:"task_id,omitempty"`
 	ConvID       string  `json:"conv_id,omitempty"`
 	Branch       string  `json:"branch,omitempty"`
@@ -69,14 +70,21 @@ type SwarmNodeState struct {
 
 // SwarmRunState is persisted at .gemini-swarm/<run_id>/state.json.
 type SwarmRunState struct {
-	RunID       string                     `json:"run_id"`
-	Goal        string                     `json:"goal"`
-	ProjectRoot string                     `json:"project_root"`
-	Status      string                     `json:"status"`
-	StartedAt   string                     `json:"started_at,omitempty"`
-	FinishedAt  string                     `json:"finished_at,omitempty"`
-	Plan        SwarmPlan                  `json:"plan"`
-	Nodes       map[string]*SwarmNodeState `json:"nodes"`
+	RunID          string                     `json:"run_id"`
+	Goal           string                     `json:"goal"`
+	ProjectRoot    string                     `json:"project_root"`
+	Status         string                     `json:"status"`
+	StartedAt      string                     `json:"started_at,omitempty"`
+	FinishedAt     string                     `json:"finished_at,omitempty"`
+	FallbackAction string                     `json:"fallback_action,omitempty"`
+	FallbackReason string                     `json:"fallback_reason,omitempty"`
+	OverflowNodes  []string                   `json:"overflow_nodes,omitempty"`
+	OverflowNotice string                     `json:"overflow_notice,omitempty"`
+	SlotsRunning   int                        `json:"slots_running,omitempty"`
+	SlotsMax       int                        `json:"slots_max,omitempty"`
+	SlotsAvailable int                        `json:"slots_available,omitempty"`
+	Plan           SwarmPlan                  `json:"plan"`
+	Nodes          map[string]*SwarmNodeState `json:"nodes"`
 }
 
 // SwarmBoardEntry is one append-only board.jsonl row.
@@ -298,6 +306,19 @@ func NewSwarmRunID() string {
 
 // RunSwarm executes a plan using a dynamic in-degree ready-queue concurrent scheduler
 // so newly unblocked nodes start immediately without waiting for slower sibling nodes.
+func swarmUsesDesktopBackend(plan SwarmPlan) bool {
+	if isNonDesktopBackendRequest(plan.Backend) {
+		return false
+	}
+	for _, t := range plan.Tasks {
+		eff := firstNonEmptyStr(t.Backend, plan.Backend)
+		if !isNonDesktopBackendRequest(eff) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) RunSwarm(ctx context.Context, plan SwarmPlan, runID string, resume bool, dryRun bool) (SwarmRunState, error) {
 	if err := ValidateSwarmPlan(plan); err != nil {
 		return SwarmRunState{}, err
@@ -309,6 +330,21 @@ func (m *Manager) RunSwarm(ctx context.Context, plan SwarmPlan, runID string, re
 	runID = strings.TrimSpace(runID)
 	if runID == "" {
 		runID = NewSwarmRunID()
+	}
+	usesDesktop := swarmUsesDesktopBackend(plan)
+	if !dryRun && usesDesktop {
+		if blocked := m.Engine().EvaluateOffloadGate(BackendDesktop, false); blocked != nil {
+			return SwarmRunState{
+				RunID:          runID,
+				Goal:           plan.Goal,
+				ProjectRoot:    root,
+				Status:         "fallback",
+				FallbackAction: blocked.FallbackAction,
+				FallbackReason: blocked.FallbackReason,
+				Plan:           plan,
+				Nodes:          map[string]*SwarmNodeState{},
+			}, blocked
+		}
 	}
 	runDir, err := SwarmStateDirSafe(root, runID)
 	if err != nil {
@@ -432,18 +468,113 @@ func (m *Manager) RunSwarm(ctx context.Context, plan SwarmPlan, runID string, re
 
 	// Enqueue all initially ready nodes (in-degree == 0) in deterministic order.
 	var initialReady []string
+	pendingCount := 0
 	for _, t := range plan.Tasks {
-		if !terminal[t.ID] && remainingDeps[t.ID] == 0 {
-			initialReady = append(initialReady, t.ID)
+		if !terminal[t.ID] {
+			pendingCount++
+			if remainingDeps[t.ID] == 0 {
+				initialReady = append(initialReady, t.ID)
+			}
 		}
 	}
 	sort.Strings(initialReady)
+
+	workerCount := maxConc
+	if usesDesktop && pendingCount > 0 && m.Engine().SlotOverflowPolicy(plan.OnFull) == OverflowPolicyFallback {
+		running, maxR, avail := m.Engine().SlotCapacity()
+		state.SlotsRunning = running
+		state.SlotsMax = maxR
+		state.SlotsAvailable = avail
+
+		if avail <= 0 {
+			nowISO := time.Now().Format("2006-01-02T15:04:05")
+			var overflowNodes []string
+			for _, t := range plan.Tasks {
+				if terminal[t.ID] {
+					continue
+				}
+				overflowNodes = append(overflowNodes, t.ID)
+			}
+			sort.Strings(overflowNodes)
+			notice := fmt.Sprintf("[FALLBACK_TO_NATIVE_SWARM] Gemini.app 运行槽位已满（%d/%d），全部 %d 个蜂群节点已转原生接管（%s）。请立即使用原生 /swarm 或 invoke_subagent 并行承接。", running, maxR, len(overflowNodes), strings.Join(overflowNodes, ", "))
+			for _, id := range overflowNodes {
+				terminal[id] = true
+				n := state.Nodes[id]
+				n.Status = "overflow"
+				n.Error = notice
+				n.FinishedAt = nowISO
+			}
+			state.Status = "overflow"
+			state.FinishedAt = nowISO
+			state.FallbackAction = "native_swarm"
+			state.FallbackReason = "slots_full"
+			state.OverflowNodes = overflowNodes
+			state.OverflowNotice = notice
+			writeSwarmStateWarn(m.Engine().logf, runDir, state, "run-overflow")
+			appendSwarmBoard(runDir, SwarmBoardEntry{
+				Author:  "agymate",
+				Kind:    "overflow_native_swarm",
+				Message: notice,
+			})
+			m.Engine().logf("%s", notice)
+			return state, &DispatchBlockedError{
+				ExitCode:       ExitSlotsFull,
+				FallbackAction: "native_swarm",
+				FallbackReason: "slots_full",
+				SlotsRunning:   running,
+				SlotsMax:       maxR,
+				SlotsAvailable: 0,
+				OverflowItems:  overflowNodes,
+				Message:        notice,
+			}
+		}
+
+		if avail < len(initialReady) {
+			nowISO := time.Now().Format("2006-01-02T15:04:05")
+			excess := append([]string(nil), initialReady[avail:]...)
+			initialReady = initialReady[:avail]
+			if workerCount > avail {
+				workerCount = avail
+			}
+			overflowSet := map[string]struct{}{}
+			queue := append([]string(nil), excess...)
+			for len(queue) > 0 {
+				oid := queue[0]
+				queue = queue[1:]
+				if terminal[oid] {
+					continue
+				}
+				terminal[oid] = true
+				overflowSet[oid] = struct{}{}
+				queue = append(queue, dependents[oid]...)
+			}
+			overflowNodes := sortedKeys(overflowSet)
+			notice := fmt.Sprintf("[FALLBACK_TO_NATIVE_SWARM] Gemini.app 当前剩余 %d 个槽位（%d/%d），前 %d 个就绪节点已投入 Gemini.app，超出节点（%s）已立即溢出。请主控 AI 立即用原生 /swarm 或 invoke_subagent 并行接管上述溢出节点。", avail, running, maxR, avail, strings.Join(overflowNodes, ", "))
+			for _, id := range overflowNodes {
+				n := state.Nodes[id]
+				n.Status = "overflow"
+				n.Error = notice
+				n.FinishedAt = nowISO
+			}
+			state.FallbackAction = "native_swarm"
+			state.FallbackReason = "slots_full"
+			state.OverflowNodes = overflowNodes
+			state.OverflowNotice = notice
+			writeSwarmStateWarn(m.Engine().logf, runDir, state, "partial-overflow")
+			appendSwarmBoard(runDir, SwarmBoardEntry{
+				Author:  "agymate",
+				Kind:    "overflow_native_swarm",
+				Message: notice,
+			})
+			m.Engine().logf("%s", notice)
+		}
+	}
+
 	for _, id := range initialReady {
 		readyCh <- id
 	}
 	maybeCloseReadyLocked()
 
-	workerCount := maxConc
 	if workerCount > len(plan.Tasks) {
 		workerCount = len(plan.Tasks)
 	}
@@ -590,8 +721,14 @@ func (m *Manager) RunSwarm(ctx context.Context, plan SwarmPlan, runID string, re
 	wg.Wait()
 
 	var firstFailedID string
+	hasOverflow := len(state.OverflowNodes) > 0
 	for _, t := range plan.Tasks {
-		if state.Nodes[t.ID] == nil || state.Nodes[t.ID].Status != "done" {
+		n := state.Nodes[t.ID]
+		if n != nil && n.Status == "overflow" {
+			hasOverflow = true
+			continue
+		}
+		if n == nil || n.Status != "done" {
 			if firstFailedID == "" {
 				firstFailedID = t.ID
 			}
@@ -602,6 +739,11 @@ func (m *Manager) RunSwarm(ctx context.Context, plan SwarmPlan, runID string, re
 		state.Status = "failed"
 		writeSwarmStateWarn(m.Engine().logf, runDir, state, "run-failed")
 		return state, fmt.Errorf("节点 %s 失败：%s", firstFailedID, state.Nodes[firstFailedID].Error)
+	}
+	if hasOverflow {
+		state.Status = "partial_overflow"
+		writeSwarmStateWarn(m.Engine().logf, runDir, state, "run-partial-overflow")
+		return state, nil
 	}
 	state.Status = "done"
 	writeSwarmStateWarn(m.Engine().logf, runDir, state, "run-done")

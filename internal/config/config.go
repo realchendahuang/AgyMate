@@ -86,11 +86,53 @@ func (c *Config) ApplyJSONUpdate(raw []byte) error {
 	if err := json.Unmarshal(mergedBytes, &merged); err != nil {
 		return err
 	}
+	if dockPatch := findMapCaseInsensitive(patchMap, "dock"); dockPatch != nil {
+		hasOffloadMode := hasNonNilKeyCaseInsensitive(dockPatch, "offloadMode")
+		hasEnabled := hasNonNilKeyCaseInsensitive(dockPatch, "enabled")
+		switch {
+		case hasOffloadMode:
+			merged.Dock.OffloadMode = NormalizeDockOffloadMode(merged.Dock.OffloadMode, merged.Dock.Enabled)
+			merged.Dock.Enabled = merged.Dock.OffloadMode != DockOffloadOff
+		case hasEnabled:
+			if !merged.Dock.Enabled {
+				merged.Dock.OffloadMode = DockOffloadOff
+			} else if strings.EqualFold(strings.TrimSpace(merged.Dock.OffloadMode), DockOffloadOff) || strings.TrimSpace(merged.Dock.OffloadMode) == "" {
+				merged.Dock.OffloadMode = DockOffloadAuto
+			}
+			merged.Dock.OffloadMode = NormalizeDockOffloadMode(merged.Dock.OffloadMode, merged.Dock.Enabled)
+			merged.Dock.Enabled = merged.Dock.OffloadMode != DockOffloadOff
+		default:
+			merged.Dock.OffloadMode = NormalizeDockOffloadMode(merged.Dock.OffloadMode, merged.Dock.Enabled)
+			merged.Dock.Enabled = merged.Dock.OffloadMode != DockOffloadOff
+		}
+		merged.Dock.SlotOverflowPolicy = NormalizeDockOverflowPolicy(merged.Dock.SlotOverflowPolicy)
+		merged.Dock.MaxRunning = NormalizeDockMaxRunning(merged.Dock.MaxRunning)
+	}
 	if len(merged.WorkspaceBindings) == 0 {
 		merged.WorkspaceBindings = nil
 	}
 	*c = merged
 	return nil
+}
+
+func findMapCaseInsensitive(m map[string]any, key string) map[string]any {
+	for k, v := range m {
+		if strings.EqualFold(k, key) {
+			if sub, ok := v.(map[string]any); ok {
+				return sub
+			}
+		}
+	}
+	return nil
+}
+
+func hasNonNilKeyCaseInsensitive(m map[string]any, key string) bool {
+	for k, v := range m {
+		if strings.EqualFold(k, key) && v != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func decodeJSONWithNumbers(raw []byte) (any, error) {
@@ -207,6 +249,10 @@ func (c *Config) ApplyUpdate(upd ConfigUpdate) {
 	}
 	if upd.Dock != nil {
 		c.Dock = *upd.Dock
+		c.Dock.OffloadMode = NormalizeDockOffloadMode(c.Dock.OffloadMode, c.Dock.Enabled)
+		c.Dock.Enabled = c.Dock.OffloadMode != DockOffloadOff
+		c.Dock.SlotOverflowPolicy = NormalizeDockOverflowPolicy(c.Dock.SlotOverflowPolicy)
+		c.Dock.MaxRunning = NormalizeDockMaxRunning(c.Dock.MaxRunning)
 	}
 	if upd.Desktop != nil {
 		c.Desktop = *upd.Desktop
@@ -360,17 +406,31 @@ type DesktopConfig struct {
 	MenuBarMode string `json:"menuBarMode"` // quota | quota_eta | cost | off
 }
 
+const (
+	DockOffloadAuto = "auto"
+	DockOffloadOn   = "on"
+	DockOffloadOff  = "off"
+
+	DockOverflowFallback = "fallback"
+	DockOverflowQueue    = "queue"
+
+	DefaultDockMaxRunning = 15
+)
+
 // DockConfig controls the built-in Pure Go Gemini.app Task mode background subagent engine.
 type DockConfig struct {
-	Enabled           bool     `json:"enabled"`
-	StateDir          string   `json:"stateDir"`
-	ParentRoots       []string `json:"parentRoots"`
-	MaxIdlePerMount   int      `json:"maxIdlePerMount"`
-	DefaultTimeoutMin float64  `json:"defaultTimeoutMin"`
-	AutoRestart       bool     `json:"autoRestart"`
-	NotifyOnDone      bool     `json:"notifyOnDone"`
-	NotifyOnAttention bool     `json:"notifyOnAttention"`
-	NotifyOnFailure   bool     `json:"notifyOnFailure"`
+	Enabled            bool     `json:"enabled"`
+	OffloadMode        string   `json:"offloadMode"`        // auto | on | off
+	SlotOverflowPolicy string   `json:"slotOverflowPolicy"` // fallback | queue
+	MaxRunning         int      `json:"maxRunning"`         // 1..15, default 15
+	StateDir           string   `json:"stateDir"`
+	ParentRoots        []string `json:"parentRoots"`
+	MaxIdlePerMount    int      `json:"maxIdlePerMount"`
+	DefaultTimeoutMin  float64  `json:"defaultTimeoutMin"`
+	AutoRestart        bool     `json:"autoRestart"`
+	NotifyOnDone       bool     `json:"notifyOnDone"`
+	NotifyOnAttention  bool     `json:"notifyOnAttention"`
+	NotifyOnFailure    bool     `json:"notifyOnFailure"`
 }
 
 // CDPConfig controls DevToolsActivePort discovery and Shadow-DOM HUD injection.
@@ -457,15 +517,18 @@ func DefaultConfig() Config {
 			LowBalanceCCU:     200.0,
 		},
 		Dock: DockConfig{
-			Enabled:           false,
-			StateDir:          "",
-			ParentRoots:       []string{},
-			MaxIdlePerMount:   3,
-			DefaultTimeoutMin: 15.0,
-			AutoRestart:       true,
-			NotifyOnDone:      true,
-			NotifyOnAttention: true,
-			NotifyOnFailure:   true,
+			Enabled:            true,
+			OffloadMode:        DockOffloadAuto,
+			SlotOverflowPolicy: DockOverflowFallback,
+			MaxRunning:         DefaultDockMaxRunning,
+			StateDir:           "",
+			ParentRoots:        []string{},
+			MaxIdlePerMount:    3,
+			DefaultTimeoutMin:  15.0,
+			AutoRestart:        true,
+			NotifyOnDone:       true,
+			NotifyOnAttention:  true,
+			NotifyOnFailure:    true,
 		},
 		Desktop: DesktopConfig{
 			MenuBarMode: "quota_eta",
@@ -737,6 +800,9 @@ func Load() (Config, error) {
 		}
 		return cfg, err
 	}
+	// Clear OffloadMode before unmarshaling so legacy configs specifying only
+	// {"dock":{"enabled":false}} normalize via NormalizeDockOffloadMode("", false) -> "off".
+	cfg.Dock.OffloadMode = ""
 	wrapper := struct {
 		*Config
 		Box   *PathsConfig `json:"box"`
@@ -898,6 +964,47 @@ func NormalizeWebhookFormat(format string) string {
 	}
 }
 
+// NormalizeDockOffloadMode validates dock offloadMode ("auto", "on", "off").
+// When mode is empty, legacyEnabled=false maps to "off" and legacyEnabled=true maps to "auto".
+func NormalizeDockOffloadMode(mode string, legacyEnabled bool) string {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "":
+		if !legacyEnabled {
+			return DockOffloadOff
+		}
+		return DockOffloadAuto
+	case DockOffloadAuto:
+		return DockOffloadAuto
+	case DockOffloadOn:
+		return DockOffloadOn
+	case DockOffloadOff:
+		return DockOffloadOff
+	default:
+		return DockOffloadAuto
+	}
+}
+
+// NormalizeDockOverflowPolicy validates dock slotOverflowPolicy ("fallback" or "queue"),
+// falling back to "fallback".
+func NormalizeDockOverflowPolicy(policy string) string {
+	switch strings.ToLower(strings.TrimSpace(policy)) {
+	case DockOverflowQueue:
+		return DockOverflowQueue
+	case DockOverflowFallback:
+		return DockOverflowFallback
+	default:
+		return DockOverflowFallback
+	}
+}
+
+// NormalizeDockMaxRunning clamps dock maxRunning into [1, 15], defaulting to 15.
+func NormalizeDockMaxRunning(n int) int {
+	if n <= 0 || n > DefaultDockMaxRunning {
+		return DefaultDockMaxRunning
+	}
+	return n
+}
+
 func applyDefaults(cfg *Config) {
 	def := DefaultConfig()
 	if cfg.ListenAddr == "" {
@@ -949,6 +1056,10 @@ func applyDefaults(cfg *Config) {
 	if cfg.Colab.LowBalanceCCU < 0 {
 		cfg.Colab.LowBalanceCCU = def.Colab.LowBalanceCCU
 	}
+	cfg.Dock.OffloadMode = NormalizeDockOffloadMode(cfg.Dock.OffloadMode, cfg.Dock.Enabled)
+	cfg.Dock.Enabled = cfg.Dock.OffloadMode != DockOffloadOff
+	cfg.Dock.SlotOverflowPolicy = NormalizeDockOverflowPolicy(cfg.Dock.SlotOverflowPolicy)
+	cfg.Dock.MaxRunning = NormalizeDockMaxRunning(cfg.Dock.MaxRunning)
 	if cfg.Dock.MaxIdlePerMount < 1 {
 		cfg.Dock.MaxIdlePerMount = def.Dock.MaxIdlePerMount
 	}

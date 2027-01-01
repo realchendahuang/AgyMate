@@ -701,3 +701,103 @@ func TestWorkspaceBindingsMergeAndResolve(t *testing.T) {
 		t.Fatalf("expected empty WorkspaceBindings normalized to nil, got %+v", cfg.WorkspaceBindings)
 	}
 }
+
+func TestDockOffloadModeAndOverflowConfigNormalization(t *testing.T) {
+	def := DefaultConfig()
+	if !def.Dock.Enabled || def.Dock.OffloadMode != DockOffloadAuto || def.Dock.SlotOverflowPolicy != DockOverflowFallback || def.Dock.MaxRunning != 15 {
+		t.Fatalf("unexpected DefaultConfig().Dock: %+v", def.Dock)
+	}
+
+	if got := NormalizeDockOffloadMode("", false); got != DockOffloadOff {
+		t.Fatalf("NormalizeDockOffloadMode(\"\", false) = %q, want off", got)
+	}
+	if got := NormalizeDockOffloadMode("", true); got != DockOffloadAuto {
+		t.Fatalf("NormalizeDockOffloadMode(\"\", true) = %q, want auto", got)
+	}
+	if got := NormalizeDockOffloadMode("ON", false); got != DockOffloadOn {
+		t.Fatalf("NormalizeDockOffloadMode(\"ON\", false) = %q, want on", got)
+	}
+	if got := NormalizeDockOffloadMode("bogus", false); got != DockOffloadAuto {
+		t.Fatalf("NormalizeDockOffloadMode(\"bogus\", false) = %q, want auto", got)
+	}
+
+	if got := NormalizeDockOverflowPolicy("queue"); got != DockOverflowQueue {
+		t.Fatalf("NormalizeDockOverflowPolicy(\"queue\") = %q, want queue", got)
+	}
+	if got := NormalizeDockOverflowPolicy("unknown"); got != DockOverflowFallback {
+		t.Fatalf("NormalizeDockOverflowPolicy(\"unknown\") = %q, want fallback", got)
+	}
+
+	if got := NormalizeDockMaxRunning(0); got != 15 {
+		t.Fatalf("NormalizeDockMaxRunning(0) = %d, want 15", got)
+	}
+	if got := NormalizeDockMaxRunning(-3); got != 15 {
+		t.Fatalf("NormalizeDockMaxRunning(-3) = %d, want 15", got)
+	}
+	if got := NormalizeDockMaxRunning(25); got != 15 {
+		t.Fatalf("NormalizeDockMaxRunning(25) = %d, want 15", got)
+	}
+	if got := NormalizeDockMaxRunning(8); got != 8 {
+		t.Fatalf("NormalizeDockMaxRunning(8) = %d, want 8", got)
+	}
+
+	// Legacy config file with only dock.enabled=false must normalize to offloadMode=off.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfgPath := filepath.Join(home, ".config", "agymate", "config.json")
+	t.Setenv("AGYMATE_CONFIG", cfgPath)
+	if err := os.MkdirAll(filepath.Dir(cfgPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfgPath, []byte(`{"dock":{"enabled":false}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := Load()
+	if err != nil {
+		t.Fatalf("Load legacy dock config: %v", err)
+	}
+	if loaded.Dock.Enabled || loaded.Dock.OffloadMode != DockOffloadOff {
+		t.Fatalf("expected legacy enabled=false -> offloadMode=off, got %+v", loaded.Dock)
+	}
+	if loaded.Dock.SlotOverflowPolicy != DockOverflowFallback || loaded.Dock.MaxRunning != 15 {
+		t.Fatalf("expected default overflow policy and maxRunning, got %+v", loaded.Dock)
+	}
+
+	// ApplyJSONUpdate linkage between offloadMode and enabled.
+	cfg := DefaultConfig()
+	if err := cfg.ApplyJSONUpdate([]byte(`{"dock":{"offloadMode":"off"}}`)); err != nil {
+		t.Fatalf("ApplyJSONUpdate offloadMode=off: %v", err)
+	}
+	if cfg.Dock.Enabled || cfg.Dock.OffloadMode != DockOffloadOff {
+		t.Fatalf("expected offloadMode=off -> Enabled=false, got %+v", cfg.Dock)
+	}
+
+	// Only enabled=true passed while previously off -> switches back to auto.
+	if err := cfg.ApplyJSONUpdate([]byte(`{"dock":{"enabled":true}}`)); err != nil {
+		t.Fatalf("ApplyJSONUpdate enabled=true: %v", err)
+	}
+	if !cfg.Dock.Enabled || cfg.Dock.OffloadMode != DockOffloadAuto {
+		t.Fatalf("expected enabled=true from off -> offloadMode=auto, got %+v", cfg.Dock)
+	}
+
+	// Explicit offloadMode=on -> Enabled=true; then only enabled=false -> offloadMode=off.
+	if err := cfg.ApplyJSONUpdate([]byte(`{"dock":{"offloadMode":"on","slotOverflowPolicy":"queue","maxRunning":10}}`)); err != nil {
+		t.Fatalf("ApplyJSONUpdate offloadMode=on: %v", err)
+	}
+	if !cfg.Dock.Enabled || cfg.Dock.OffloadMode != DockOffloadOn || cfg.Dock.SlotOverflowPolicy != DockOverflowQueue || cfg.Dock.MaxRunning != 10 {
+		t.Fatalf("unexpected Dock config after on update: %+v", cfg.Dock)
+	}
+	if err := cfg.ApplyJSONUpdate([]byte(`{"dock":{"enabled":false}}`)); err != nil {
+		t.Fatalf("ApplyJSONUpdate enabled=false: %v", err)
+	}
+	if cfg.Dock.Enabled || cfg.Dock.OffloadMode != DockOffloadOff {
+		t.Fatalf("expected enabled=false -> offloadMode=off, got %+v", cfg.Dock)
+	}
+	// Out-of-bounds maxRunning and invalid policy clamp cleanly.
+	if err := cfg.ApplyJSONUpdate([]byte(`{"dock":{"maxRunning":99,"slotOverflowPolicy":"bad"}}`)); err != nil {
+		t.Fatalf("ApplyJSONUpdate invalid bounds: %v", err)
+	}
+	if cfg.Dock.MaxRunning != 15 || cfg.Dock.SlotOverflowPolicy != DockOverflowFallback {
+		t.Fatalf("expected clamped maxRunning=15 & fallback policy, got %+v", cfg.Dock)
+	}
+}

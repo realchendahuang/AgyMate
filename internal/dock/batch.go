@@ -53,6 +53,7 @@ type BatchSpec struct {
 	BatchID       string          `json:"batch_id,omitempty"`
 	OutDir        string          `json:"out_dir,omitempty"`
 	MaxConcurrent int             `json:"max_concurrent,omitempty"`
+	OnFull        string          `json:"on_full,omitempty"`
 	Tasks         []BatchTaskSpec `json:"tasks"`
 }
 
@@ -77,11 +78,18 @@ type BatchTaskRecord struct {
 
 // BatchManifest is persisted at <stateDir>/batches/<batch_id>.json.
 type BatchManifest struct {
-	BatchID       string            `json:"batch_id"`
-	OutDir        string            `json:"out_dir,omitempty"`
-	CreatedAt     string            `json:"created_at"`
-	MaxConcurrent int               `json:"max_concurrent,omitempty"`
-	Tasks         []BatchTaskRecord `json:"tasks"`
+	BatchID        string            `json:"batch_id"`
+	OutDir         string            `json:"out_dir,omitempty"`
+	CreatedAt      string            `json:"created_at"`
+	MaxConcurrent  int               `json:"max_concurrent,omitempty"`
+	Tasks          []BatchTaskRecord `json:"tasks"`
+	FallbackAction string            `json:"fallback_action,omitempty"`
+	FallbackReason string            `json:"fallback_reason,omitempty"`
+	OverflowTasks  []string          `json:"overflow_tasks,omitempty"`
+	OverflowNotice string            `json:"overflow_notice,omitempty"`
+	SlotsRunning   int               `json:"slots_running,omitempty"`
+	SlotsMax       int               `json:"slots_max,omitempty"`
+	SlotsAvailable int               `json:"slots_available,omitempty"`
 }
 
 // BatchTaskStatus is the live status of one batch task.
@@ -146,20 +154,45 @@ func resolveStartBatchID(raw string) (string, error) {
 // StartBatch validates a batch spec, writes its manifest, and starts a
 // concurrency-limited scheduler inside the Hub process. It returns as soon as
 // the manifest is on disk; use WatchBatch/ReadBatch to observe progress.
+func batchTaskLabel(idx int, item BatchTaskSpec) string {
+	if s := firstNonEmptyStr(item.Name, item.ID, item.Topic); s != "" {
+		return s
+	}
+	if item.Brief != "" {
+		return filepath.Base(item.Brief)
+	}
+	return fmt.Sprintf("task-%d", idx+1)
+}
+
+func batchUsesDesktopBackend(tasks []BatchTaskSpec) bool {
+	for _, t := range tasks {
+		if !isNonDesktopBackendRequest(t.Backend) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *Manager) StartBatch(ctx context.Context, spec BatchSpec) (BatchManifest, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	engine := m.Engine()
+	if len(spec.Tasks) == 0 {
+		return BatchManifest{}, fmt.Errorf("batch 任务列表不能为空")
+	}
+	usesDesktop := batchUsesDesktopBackend(spec.Tasks)
+	if usesDesktop {
+		if blocked := engine.EvaluateOffloadGate(BackendDesktop, false); blocked != nil {
+			return BatchManifest{}, blocked
+		}
+	}
 	if paused, receipt := engine.IsPaused(); paused {
 		reason := "停工熔断生效中"
 		if receipt != nil && receipt.Reason != "" {
 			reason = fmt.Sprintf("停工熔断生效中（%s），请先恢复派发", receipt.Reason)
 		}
 		return BatchManifest{}, fmt.Errorf("%s", reason)
-	}
-	if len(spec.Tasks) == 0 {
-		return BatchManifest{}, fmt.Errorf("batch 任务列表不能为空")
 	}
 	maxConcurrent := ClampMaxConcurrent(spec.MaxConcurrent, DefaultBatchMaxConcurrent)
 
@@ -193,14 +226,6 @@ func (m *Manager) StartBatch(ctx context.Context, spec BatchSpec) (BatchManifest
 		validated = append(validated, item)
 	}
 
-	baseBatchID, err := resolveStartBatchID(spec.BatchID)
-	if err != nil {
-		return BatchManifest{}, err
-	}
-	batchID, err := m.uniqueBatchID(baseBatchID)
-	if err != nil {
-		return BatchManifest{}, err
-	}
 	records := make([]BatchTaskRecord, len(validated))
 	for i, item := range validated {
 		records[i] = BatchTaskRecord{
@@ -210,12 +235,90 @@ func (m *Manager) StartBatch(ctx context.Context, spec BatchSpec) (BatchManifest
 			ReportPath: item.ReportPath,
 		}
 	}
+
+	toRun := validated
+	effectiveConc := maxConcurrent
+	var fallbackAction, fallbackReason, overflowNotice string
+	var overflowTasks []string
+	var slotsRunning, slotsMax, slotsAvail int
+
+	if usesDesktop && engine.SlotOverflowPolicy(spec.OnFull) == OverflowPolicyFallback {
+		slotsRunning, slotsMax, slotsAvail = engine.SlotCapacity()
+		if slotsAvail <= 0 {
+			overflowTasks = make([]string, 0, len(validated))
+			for i, item := range validated {
+				overflowTasks = append(overflowTasks, batchTaskLabel(i, item))
+			}
+			overflowNotice = fmt.Sprintf("[FALLBACK_TO_NATIVE_SWARM] Gemini.app 运行槽位已满（%d/%d），全部 %d 个批处理任务已转原生接管（%s）。请立即使用原生 /swarm 或 invoke_subagent 并行承接。", slotsRunning, slotsMax, len(validated), strings.Join(overflowTasks, ", "))
+			for i := range records {
+				records[i].Status = "overflow"
+				records[i].Error = overflowNotice
+			}
+			manifest := BatchManifest{
+				BatchID:        strings.TrimSpace(spec.BatchID),
+				OutDir:         strings.TrimSpace(spec.OutDir),
+				CreatedAt:      time.Now().Format("2006-01-02T15:04:05"),
+				MaxConcurrent:  maxConcurrent,
+				Tasks:          records,
+				FallbackAction: "native_swarm",
+				FallbackReason: "slots_full",
+				OverflowTasks:  overflowTasks,
+				OverflowNotice: overflowNotice,
+				SlotsRunning:   slotsRunning,
+				SlotsMax:       slotsMax,
+				SlotsAvailable: 0,
+			}
+			return manifest, &DispatchBlockedError{
+				ExitCode:       ExitSlotsFull,
+				FallbackAction: "native_swarm",
+				FallbackReason: "slots_full",
+				SlotsRunning:   slotsRunning,
+				SlotsMax:       slotsMax,
+				SlotsAvailable: 0,
+				OverflowItems:  overflowTasks,
+				Message:        overflowNotice,
+			}
+		}
+		if slotsAvail < len(validated) {
+			toRun = validated[:slotsAvail]
+			if effectiveConc > slotsAvail {
+				effectiveConc = slotsAvail
+			}
+			overflowTasks = make([]string, 0, len(validated)-slotsAvail)
+			for i := slotsAvail; i < len(validated); i++ {
+				overflowTasks = append(overflowTasks, batchTaskLabel(i, validated[i]))
+			}
+			fallbackAction = "native_swarm"
+			fallbackReason = "slots_full"
+			overflowNotice = fmt.Sprintf("[FALLBACK_TO_NATIVE_SWARM] Gemini.app 当前剩余 %d 个槽位（%d/%d），前 %d 个任务已投入 Gemini.app，超出任务（%s）已立即溢出。请立即使用原生 /swarm 或 invoke_subagent 并行接管上述溢出任务。", slotsAvail, slotsRunning, slotsMax, slotsAvail, strings.Join(overflowTasks, ", "))
+			for i := slotsAvail; i < len(records); i++ {
+				records[i].Status = "overflow"
+				records[i].Error = overflowNotice
+			}
+		}
+	}
+
+	baseBatchID, err := resolveStartBatchID(spec.BatchID)
+	if err != nil {
+		return BatchManifest{}, err
+	}
+	batchID, err := m.uniqueBatchID(baseBatchID)
+	if err != nil {
+		return BatchManifest{}, err
+	}
 	manifest := BatchManifest{
-		BatchID:       batchID,
-		OutDir:        strings.TrimSpace(spec.OutDir),
-		CreatedAt:     time.Now().Format("2006-01-02T15:04:05"),
-		MaxConcurrent: maxConcurrent,
-		Tasks:         records,
+		BatchID:        batchID,
+		OutDir:         strings.TrimSpace(spec.OutDir),
+		CreatedAt:      time.Now().Format("2006-01-02T15:04:05"),
+		MaxConcurrent:  maxConcurrent,
+		Tasks:          records,
+		FallbackAction: fallbackAction,
+		FallbackReason: fallbackReason,
+		OverflowTasks:  overflowTasks,
+		OverflowNotice: overflowNotice,
+		SlotsRunning:   slotsRunning,
+		SlotsMax:       slotsMax,
+		SlotsAvailable: slotsAvail,
 	}
 	if err := m.writeBatchManifest(manifest); err != nil {
 		return BatchManifest{}, err
@@ -229,7 +332,7 @@ func (m *Manager) StartBatch(ctx context.Context, spec BatchSpec) (BatchManifest
 	m.batchCancels[batchID] = cancel
 	m.mu.Unlock()
 
-	go m.runBatch(batchCtx, manifest, validated, maxConcurrent)
+	go m.runBatch(batchCtx, manifest, toRun, effectiveConc)
 	return manifest, nil
 }
 
@@ -487,8 +590,8 @@ func (m *Manager) readBatchWithTasks(batchID string, states map[string]TaskState
 			} else if st.StartedTS > 0 {
 				item.ElapsedSec = float64(time.Now().Unix()) - st.StartedTS
 			}
-		} else if rec.Status == "failed" {
-			item.Status = "failed"
+		} else if rec.Status == "failed" || rec.Status == "overflow" {
+			item.Status = rec.Status
 			item.Error = rec.Error
 		}
 		switch {
@@ -674,7 +777,7 @@ func (m *Manager) ListBatches(limit int) []BatchStatus {
 
 func isTerminalTaskStatus(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "done", "failed", "timeout", "cancelled", "canceled", "exited":
+	case "done", "failed", "timeout", "cancelled", "canceled", "exited", "overflow", "fallback":
 		return true
 	}
 	return false

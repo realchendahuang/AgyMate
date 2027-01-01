@@ -170,9 +170,9 @@ func (e *Engine) WaitForGlobalRunningSlot(
 	}
 	for {
 		if err := ctx.Err(); err != nil {
-			return false, 0, GlobalMaxRunningTasks(), err
+			return false, 0, e.EffectiveMaxRunning(), err
 		}
-		maxRunning := GlobalMaxRunningTasks()
+		maxRunning := e.EffectiveMaxRunning()
 		pool := e.LoadPool()
 		ReapDeadPoolLeases(pool)
 		running := e.CountGlobalRunningTasks(pool)

@@ -131,7 +131,26 @@
       "type": "object",
       "description": "Built-in Pure Go Gemini.app Task mode background subagent engine (Apple Silicon macOS 15+).",
       "properties": {
-        "enabled": { "type": "boolean", "default": false },
+        "enabled": { "type": "boolean", "default": true },
+        "offloadMode": {
+          "type": "string",
+          "enum": ["auto", "on", "off"],
+          "default": "auto",
+          "description": "Three-state Gemini.app offload switch: auto (follow running Gemini.app without launching), on (force enable), off (force disable and fallback to native)."
+        },
+        "slotOverflowPolicy": {
+          "type": "string",
+          "enum": ["fallback", "queue"],
+          "default": "fallback",
+          "description": "Overflow policy when Gemini.app running slots are full: fallback (immediately return [FALLBACK_TO_NATIVE_SWARM]) or queue (wait for slot release)."
+        },
+        "maxRunning": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 15,
+          "default": 15,
+          "description": "Maximum concurrent running tasks allowed in Gemini.app (1..15, default 15)."
+        },
         "stateDir": {
           "type": "string",
           "default": "",
